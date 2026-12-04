@@ -157,19 +157,32 @@ export class TradeCopierEngine {
   async onMasterEvent(event) {
     const action = typeof event?.action === 'string' ? event.action.trim().toLowerCase() : '';
     const isClose = action === 'close';
+    const isReduce = action === 'reduce';
     const side = normalizeSide(event?.side);
     const qty = toNum(event?.qty);
 
     if (!event || event.id === undefined || event.id === '' || typeof event.symbol !== 'string' || !event.symbol.trim()) {
       return [{ status: 'invalid_event' }];
     }
-    if (!isClose && (!side || !(qty > 0))) {
+    if (!isClose && !(qty > 0)) {
+      return [{ status: 'invalid_event' }];
+    }
+    if (!isClose && !isReduce && !side) {
       return [{ status: 'invalid_event' }];
     }
 
-    // Master-only filtering: prevent double-sizing from follower-originated or non-master events
+    // Master-only filtering: prevent double-sizing from follower-originated, non-master, or unknown-account events
     const eventAccountId = normalizeAccountId(event.accountId);
     const configuredMasterId = normalizeAccountId(this.config.masterAccountId);
+    if (configuredMasterId && !eventAccountId) {
+      return [
+        this.#record({
+          masterEventId: event.id,
+          status: 'skipped',
+          reason: 'unknown_account',
+        }),
+      ];
+    }
     if (eventAccountId) {
       const matchesEnabledFollower = this.config.followers.some(
         (fl) => fl.enabled !== false && normalizeAccountId(fl.accountId) === eventAccountId,

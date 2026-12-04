@@ -4,7 +4,7 @@ import { DEFAULT_THEME } from '../shared/constants.js';
 import { t } from '../shared/i18n.js';
 import { WORKSPACE_COLORS, DEFAULT_WORKSPACE_COLOR, getWorkspaceColorHex } from '../shared/workspaces.js';
 import { h, showToast } from './dom-utils.js';
-import { dispatchBridgeCommand, parseBridgePayload, verifyBridgeNonce, getBridgeNonce } from './vest-live-adapter.js';
+import { dispatchBridgeCommand, parseBridgePayload } from './vest-live-adapter.js';
 
 export const TAB_LOCK_STORAGE_KEY = 'vpt_tab_locked_account';
 export const VEST_ACTIVE_ACCOUNT_PREFIX = 'vest-active-account:';
@@ -315,8 +315,7 @@ export function createAccountLock({
   const onOrderBlocked = (event) => {
     if (!active) return;
     const detail = parseBridgePayload(event?.detail);
-    const expectedNonce = getBridgeNonce();
-    if (!detail || (expectedNonce && !verifyBridgeNonce(detail, expectedNonce))) return;
+    if (!detail) return;
     const state = getState();
     const lockedLabel = labelFor(detail.lockedAccountId || state.lockedAccountId, state.label);
     const activeLabel = labelFor(detail.activeAccountId || state.currentAccountId, detail.activeAccountId || '');

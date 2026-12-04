@@ -9,7 +9,8 @@ import { t } from '../shared/i18n.js';
 import { setNativeValue, showToast, debounce } from './dom-utils.js';
 import { findCouponInputs } from './page-readers.js';
 
-const PAUSE_KEY = 'vpt.coupon.paused';
+export const DECLINED_SESSION_KEY = 'vpt_coupon_declined';
+const LEGACY_PAUSE_KEY = 'vpt.coupon.paused';
 const MAX_ATTEMPTS = 3; // React may re-render and clear the value; never fight it forever
 
 /**
@@ -35,18 +36,22 @@ export function shouldApplyCoupon({
   return true;
 }
 
-function readPaused() {
+function readDeclined(storage = globalThis.sessionStorage) {
   try {
-    return globalThis.sessionStorage?.getItem(PAUSE_KEY) === '1';
+    return storage?.getItem(DECLINED_SESSION_KEY) === '1' || storage?.getItem(LEGACY_PAUSE_KEY) === '1';
   } catch {
     return false;
   }
 }
 
-function writePaused(v) {
+function writeDeclined(v, storage = globalThis.sessionStorage) {
   try {
-    if (v) globalThis.sessionStorage?.setItem(PAUSE_KEY, '1');
-    else globalThis.sessionStorage?.removeItem(PAUSE_KEY);
+    if (v) {
+      storage?.setItem(DECLINED_SESSION_KEY, '1');
+    } else {
+      storage?.removeItem(DECLINED_SESSION_KEY);
+      storage?.removeItem(LEGACY_PAUSE_KEY);
+    }
   } catch {
     /* sessionStorage may be blocked; in-memory flag still applies */
   }
@@ -57,6 +62,7 @@ function writePaused(v) {
  *   getSettings: () => object,
  *   onTurnOff?: () => void,
  *   doc?: Document|object|null,
+ *   storage?: Storage|object|null,
  *   findInputs?: (doc: any) => Array<any>,
  *   notify?: (opts: object) => any,
  * }} deps
@@ -65,13 +71,15 @@ export function createCouponSwap({
   getSettings,
   onTurnOff,
   doc = null,
+  storage = null,
   findInputs = findCouponInputs,
   notify = showToast,
 }) {
   const records = new WeakMap(); // input -> { previousValue, userEdited, attempts, toasted }
   let observer = null;
   let interval = null;
-  let paused = readPaused();
+  const getStorage = () => storage || globalThis.sessionStorage;
+  let paused = readDeclined(getStorage());
   let running = false;
   let isSwapping = false;
 
@@ -102,6 +110,8 @@ export function createCouponSwap({
         if (isSwapping) return;
         if (ev?.isTrusted || ev?.userInitiated) {
           rec.userEdited = true;
+          paused = true;
+          writeDeclined(true, getStorage());
         }
       });
     }
@@ -112,7 +122,7 @@ export function createCouponSwap({
     writeValue(el, rec.previousValue);
     rec.userEdited = true;
     paused = true;
-    writePaused(true);
+    writeDeclined(true, getStorage());
     notify({ message: t(locale(), 'coupon.undone'), timeoutMs: 6000 });
   }
 
@@ -136,7 +146,7 @@ export function createCouponSwap({
           label: t(locale(), 'coupon.turnOff'),
           onClick: () => {
             undo(el, rec);
-            writePaused(false); // turn-off is persistent via settings; clear the session pause
+            writeDeclined(false, getStorage()); // turn-off is persistent via settings; clear the session pause
             onTurnOff?.();
           },
         },
@@ -148,6 +158,9 @@ export function createCouponSwap({
     if (!running) return;
     const d = getDoc();
     if (!d) return;
+    if (!paused && readDeclined(getStorage())) {
+      paused = true;
+    }
     const settings = getSettings();
     for (const el of findInputs(d)) {
       const rec = track(el);

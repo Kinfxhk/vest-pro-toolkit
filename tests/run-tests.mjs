@@ -967,7 +967,7 @@ describe('settings, consent & feature gating', () => {
   const S = settingsMod;
   const accepted = (extra = {}) => ({ ...S.mergeSettings({}), ...S.buildConsentRecord({ locale: 'zh-HK', now: new Date('2026-12-04T03:09:00Z') }), ...extra });
 
-  it('defaults: nothing consented, zh-HK, vest_native theme, desktop viewport, beta features off, dry-run', () => {
+  it('defaults: nothing consented, zh-HK, vest_native theme, desktop viewport, minimalist defaults, dry-run', () => {
     const d = S.mergeSettings({});
     assert.equal(d.termsAccepted, false);
     assert.equal(d.locale, 'zh-HK');
@@ -975,7 +975,8 @@ describe('settings, consent & feature gating', () => {
     assert.equal(d.viewportMode, 'desktop');
     assert.equal(d.hudPosition, null);
     assert.equal(d.autoBeEnabled, false);
-    assert.equal(d.tradeCopierEnabled, false);
+    assert.equal(d.tradeCopierEnabled, true);
+    assert.equal(d.copyMonitorEnabled, true);
     assert.equal(d.autoBe.liveExecution, false);
     assert.equal(d.copier.liveExecution, false);
     assert.equal(d.copier.killSwitch, false);
@@ -1014,10 +1015,10 @@ describe('settings, consent & feature gating', () => {
     const s = accepted({ autoBeEnabled: true });
     assert.equal(S.isConsentValid(s), true);
     assert.equal(S.isFeatureActive(s, 'couponSwap'), true);
-    assert.equal(S.isFeatureActive(s, 'translation'), true);
+    assert.equal(S.isFeatureActive(s, 'translation'), false);
     assert.equal(S.isFeatureActive(s, 'autoBe'), true);
-    assert.equal(S.isFeatureActive(s, 'tradeCopier'), false);
-    const off = accepted({ couponSwapEnabled: false });
+    assert.equal(S.isFeatureActive(s, 'tradeCopier'), true);
+    const off = accepted({ couponSwapEnabled: false, riskPanelEnabled: true });
     assert.equal(S.isFeatureActive(off, 'couponSwap'), false);
     assert.equal(S.isFeatureActive(off, 'riskPanel'), true);
     assert.equal(S.isFeatureActive(s, 'unknownFeature'), false);
@@ -1037,7 +1038,7 @@ describe('settings, consent & feature gating', () => {
     assert.equal(s.theme, 'vest_native');
     assert.equal(s.viewportMode, 'desktop');
     assert.equal(s.hudPosition, null);
-    assert.equal(s.translationEnabled, true);
+    assert.equal(s.translationEnabled, false);
     assert.equal(s.accountBalance, 10000);
     assert.equal(s.redFolderAlertMinutes, 15);
     assert.equal(s.hudDock, 'bottom-right');
@@ -2227,17 +2228,17 @@ describe('manifest & project hygiene', () => {
     assert.match(bg, /MSG\.checkUpdate/);
   });
 
-  it('version bump consistency across manifests, package.json, popup.html, and constants (1.2.2 / v1.2.2-beta.1)', () => {
+  it('version bump consistency across manifests, package.json, popup.html, and constants (1.2.3 / v1.2.3-beta.1)', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
     const ff = JSON.parse(readFileSync(join(ROOT, 'manifest.firefox.json'), 'utf8'));
     const popupHtml = readFileSync(join(ROOT, 'src/popup/popup.html'), 'utf8');
-    assert.equal(manifest.version, '1.2.2');
-    assert.equal(manifest.version_name, '1.2.2-beta.1 (Public Beta)');
-    assert.equal(ff.version, '1.2.2');
-    assert.equal(pkg.version, '1.2.2');
-    assert.equal(constants.EXT_VERSION, '1.2.2');
-    assert.equal(constants.RELEASE_TAG, 'v1.2.2-beta.1');
-    assert.match(popupHtml, /v1\.2\.2-beta\.1/);
+    assert.equal(manifest.version, '1.2.3');
+    assert.equal(manifest.version_name, '1.2.3-beta.1 (Public Beta)');
+    assert.equal(ff.version, '1.2.3');
+    assert.equal(pkg.version, '1.2.3');
+    assert.equal(constants.EXT_VERSION, '1.2.3');
+    assert.equal(constants.RELEASE_TAG, 'v1.2.3-beta.1');
+    assert.match(popupHtml, /v1\.2\.3-beta\.1/);
     assert.ok(manifest.web_accessible_resources[0].resources.includes('src/content/vest-page-bridge.js'));
     assert.ok(ff.web_accessible_resources[0].resources.includes('src/content/vest-page-bridge.js'));
   });
@@ -2287,7 +2288,7 @@ describe('v1.0.0-beta.1: 3-option consent flow (Live vs Dry-Run preview vs Decli
     assert.equal(S.isFeatureActive(merged, 'copyMonitor'), true);
   });
 
-  it('acceptConsent({ liveExecution: false }) enables UI/tools while keeping Copier & Auto-BE in Dry-Run', () => {
+  it('acceptConsent({ liveExecution: false }) keeps minimalist defaults and keeps Copier & Auto-BE in Dry-Run', () => {
     const rec = S.acceptConsent({ liveExecution: false, locale: 'en', now: new Date('2026-12-04T05:00:00Z') });
     const merged = S.mergeSettings(rec);
     assert.equal(S.isConsentValid(merged), true);
@@ -2296,10 +2297,13 @@ describe('v1.0.0-beta.1: 3-option consent flow (Live vs Dry-Run preview vs Decli
     assert.equal(merged.autoBe.liveExecution, false);
     assert.equal(merged.copier.liveExecution, false);
     assert.equal(merged.copyMonitorSamplePreview, true);
-    assert.equal(S.isFeatureActive(merged, 'riskPanel'), true);
-    assert.equal(S.isFeatureActive(merged, 'watchlist'), true);
-    assert.equal(S.isFeatureActive(merged, 'redFolder'), true);
-    assert.equal(S.isFeatureActive(merged, 'translation'), true);
+    assert.equal(S.isFeatureActive(merged, 'tradeCopier'), true);
+    assert.equal(S.isFeatureActive(merged, 'copyMonitor'), true);
+    assert.equal(S.isFeatureActive(merged, 'chartVisuals'), true);
+    assert.equal(S.isFeatureActive(merged, 'riskPanel'), false);
+    assert.equal(S.isFeatureActive(merged, 'watchlist'), false);
+    assert.equal(S.isFeatureActive(merged, 'redFolder'), false);
+    assert.equal(S.isFeatureActive(merged, 'translation'), false);
   });
 
   it('buildConsentChoice handles live, dry-run, and decline choices cleanly', () => {
@@ -2326,12 +2330,12 @@ describe('v1.0.0-beta.1: 3-option consent flow (Live vs Dry-Run preview vs Decli
     assert.equal(S.isFeatureActive(untouched, 'tradeCopier'), false);
   });
 
-  it('buildExecutionModePatch flips cleanly between Live and Dry-Run', () => {
+  it('buildExecutionModePatch flips cleanly between Live and Dry-Run (keeping Auto-BE dry-run unless explicitly enabled)', () => {
     const start = S.mergeSettings({});
     const toLive = S.mergeSettings({ ...start, ...S.buildExecutionModePatch(start, true) });
     assert.equal(toLive.liveExecution, true);
     assert.equal(toLive.executionMode, 'live');
-    assert.equal(toLive.autoBe.liveExecution, true);
+    assert.equal(toLive.autoBe.liveExecution, false);
     assert.equal(toLive.copier.liveExecution, true);
 
     const backToDry = S.mergeSettings({ ...toLive, ...S.buildExecutionModePatch(toLive, false) });
@@ -3162,23 +3166,23 @@ describe('v1.1.0-beta.1: vest-live-adapter chart state (fetchChartState & saveCh
 
   it('settings.uiTweaks and features.workspaces/accountLock default cleanly and respect consent gate', () => {
     const def = settingsMod.mergeSettings({});
-    assert.deepEqual(def.uiTweaks, { compactMode: false, accountAccentBar: true });
-    assert.equal(def.features.workspaces, true);
-    assert.equal(def.features.accountLock, true);
+    assert.deepEqual(def.uiTweaks, { compactMode: false, accountAccentBar: false });
+    assert.equal(def.features.workspaces, false);
+    assert.equal(def.features.accountLock, false);
     assert.equal(settingsMod.isFeatureActive(def, 'workspaces'), false);
     assert.equal(settingsMod.isFeatureActive(def, 'accountLock'), false);
 
     const consented = settingsMod.mergeSettings({
       ...settingsMod.buildConsentRecord({ locale: 'zh-HK' }),
-      uiTweaks: { compactMode: true, accountAccentBar: false },
+      uiTweaks: { compactMode: true, accountAccentBar: true },
       features: { workspaces: true, accountLock: false },
     });
-    assert.deepEqual(consented.uiTweaks, { compactMode: true, accountAccentBar: false });
+    assert.deepEqual(consented.uiTweaks, { compactMode: true, accountAccentBar: true });
     assert.equal(settingsMod.isFeatureActive(consented, 'workspaces'), true);
     assert.equal(settingsMod.isFeatureActive(consented, 'accountLock'), false);
 
-    const coerced = settingsMod.mergeSettings({ uiTweaks: { compactMode: 'yes', accountAccentBar: 0 } });
-    assert.deepEqual(coerced.uiTweaks, { compactMode: false, accountAccentBar: true });
+    const coerced = settingsMod.mergeSettings({ uiTweaks: { compactMode: 'yes', accountAccentBar: 1 } });
+    assert.deepEqual(coerced.uiTweaks, { compactMode: false, accountAccentBar: false });
 
     const css = readFileSync(join(ROOT, 'src/content/styles.css'), 'utf8');
     assert.match(css, /html\.vpt-tweak-compact/);
@@ -4237,11 +4241,13 @@ describe('v1.2.2-beta.1: Vest checkout coupon swap + Undo & zero-risk Partner Su
     } finally {
       ctrl.stop();
       globalThis.sessionStorage?.removeItem?.('vpt.coupon.paused');
+      globalThis.sessionStorage?.removeItem?.('vpt_coupon_declined');
     }
   });
 
   it('createCouponSwap swaps empty input, stops immediately on manual user edit or focus, and NEVER auto-clicks Apply/Pay', () => {
     globalThis.sessionStorage?.removeItem?.('vpt.coupon.paused');
+    globalThis.sessionStorage?.removeItem?.('vpt_coupon_declined');
     // 1. Empty input -> swaps to LQKINFX, manual user edit stops further swapping
     const emptyInput = makeMockInput('');
     const doc = { activeElement: null };
@@ -4269,6 +4275,7 @@ describe('v1.2.2-beta.1: Vest checkout coupon swap + Undo & zero-risk Partner Su
       assert.equal(emptyInput.value, 'MYOWN50');
     } finally {
       ctrl.stop();
+      globalThis.sessionStorage?.removeItem?.('vpt_coupon_declined');
     }
 
     // 2. Focused input must NEVER be swapped while focused
@@ -4408,6 +4415,497 @@ describe('v1.2.2-beta.1: Vest checkout coupon swap + Undo & zero-risk Partner Su
         const val = i18n.MESSAGES[loc]?.[k];
         assert.ok(typeof val === 'string' && val.trim().length > 0, `Missing ${loc}.${k}`);
       }
+    }
+  });
+});
+
+// ====================================================================== v1.2.3-beta.1: Final Stability Freeze (Minimalist Defaults + Fixes A/B/C/D)
+describe('v1.2.3-beta.1: Final Stability Freeze (Minimalist Defaults + Fixes A/B/C/D)', () => {
+  const S = settingsMod;
+
+  it('minimalist default feature flags & uiTweaks, and acceptConsent preserves saved toggles without flipping OFF features to true', () => {
+    const def = S.mergeSettings({});
+
+    // Core features ON by default
+    assert.equal(def.features.tradeCopier, true);
+    assert.equal(def.features.copyMonitor, true);
+    assert.equal(def.features.chartVisuals, true);
+    assert.equal(def.features.couponSwap, true);
+    assert.equal(def.features.updateNotifier, true);
+    assert.equal(def.features.partnerCodes, true);
+    assert.equal(def.tradeCopierEnabled, true);
+    assert.equal(def.copyMonitorEnabled, true);
+    assert.equal(def.couponSwapEnabled, true);
+
+    // Optional widgets & UI tweaks OFF by default
+    assert.equal(def.features.riskCalculator, false);
+    assert.equal(def.features.redFolder, false);
+    assert.equal(def.features.uiTranslate, false);
+    assert.equal(def.features.newsTranslate, false);
+    assert.equal(def.features.watchlistPresets, false);
+    assert.equal(def.features.autoBe, false);
+    assert.equal(def.features.workspaces, false);
+    assert.equal(def.features.accountLock, false);
+    assert.equal(def.riskPanelEnabled, false);
+    assert.equal(def.redFolderEnabled, false);
+    assert.equal(def.translationEnabled, false);
+    assert.equal(def.newsTranslateEnabled, false);
+    assert.equal(def.watchlistEnabled, false);
+    assert.equal(def.autoBeEnabled, false);
+    assert.deepEqual(def.uiTweaks, { compactMode: false, accountAccentBar: false });
+
+    // Fresh consent (both Live and Dry-Run) does NOT flip OFF-by-default features to true
+    const liveFresh = S.mergeSettings(S.acceptConsent({ liveExecution: true, locale: 'en' }));
+    for (const offKey of ['riskCalculator', 'redFolder', 'uiTranslate', 'newsTranslate', 'watchlistPresets', 'autoBe', 'workspaces', 'accountLock']) {
+      assert.equal(liveFresh.features[offKey], false, `liveFresh.features.${offKey} must remain false`);
+      assert.equal(S.isFeatureActive(liveFresh, offKey), false, `liveFresh active ${offKey} must remain false`);
+    }
+    for (const onKey of ['tradeCopier', 'copyMonitor', 'chartVisuals', 'couponSwap', 'updateNotifier', 'partnerCodes']) {
+      assert.equal(liveFresh.features[onKey], true, `liveFresh.features.${onKey} must remain true`);
+      assert.equal(S.isFeatureActive(liveFresh, onKey), true, `liveFresh active ${onKey} must be true`);
+    }
+
+    // Saved user toggles are preserved intact across acceptConsent
+    const savedBefore = S.mergeSettings({
+      riskPanelEnabled: true,
+      redFolderEnabled: true,
+      features: { riskCalculator: true, redFolder: true, workspaces: true, copyMonitor: false },
+    });
+    const afterConsent = S.mergeSettings(S.acceptConsent({ liveExecution: false, currentSettings: savedBefore, locale: 'zh-HK' }));
+    assert.equal(afterConsent.features.riskCalculator, true);
+    assert.equal(afterConsent.riskPanelEnabled, true);
+    assert.equal(afterConsent.features.redFolder, true);
+    assert.equal(afterConsent.features.workspaces, true);
+    assert.equal(afterConsent.features.copyMonitor, false);
+    assert.equal(afterConsent.copyMonitorEnabled, false);
+    assert.equal(afterConsent.features.uiTranslate, false);
+    assert.equal(afterConsent.features.accountLock, false);
+  });
+
+  it('Fix A: autoBe stays dry-run even when executionMode === "live" until explicitly enabled; zero UI/engine mismatch', () => {
+    // 1. Accepting Live sets executionMode='live' and copier.liveExecution=true, but keeps autoBe dry-run & OFF
+    const liveConsent = S.mergeSettings(S.acceptConsent({ liveExecution: true, locale: 'en' }));
+    assert.equal(liveConsent.executionMode, 'live');
+    assert.equal(liveConsent.copier.liveExecution, true);
+    assert.equal(liveConsent.autoBe.liveExecution, false);
+    assert.equal(liveConsent.features.autoBe, false);
+    assert.equal(S.isCopierLive(liveConsent), true);
+    assert.equal(S.isAutoBeLive(liveConsent), false);
+
+    // 2. Global executionMode='live' alone does NOT leak into autoBe.liveExecution or copier.liveExecution
+    const globalOnly = S.mergeSettings({ executionMode: 'live', liveExecution: true });
+    assert.equal(globalOnly.autoBe.liveExecution, false);
+    assert.equal(globalOnly.copier.liveExecution, false);
+    assert.equal(S.isAutoBeLive(globalOnly), false);
+    assert.equal(S.isCopierLive(globalOnly), false);
+
+    // 3. Turning on features.autoBe without autoBe.liveExecution still keeps Auto-BE dry-run
+    const autoBeOnDry = S.mergeSettings({ ...liveConsent, ...S.buildFeatureTogglePatch(liveConsent, 'autoBeEnabled', true) });
+    assert.equal(autoBeOnDry.features.autoBe, true);
+    assert.equal(autoBeOnDry.autoBe.liveExecution, false);
+    assert.equal(S.isAutoBeLive(autoBeOnDry), false);
+
+    // 4. Setting autoBe.liveExecution=true while features.autoBe=false still keeps isAutoBeLive false
+    const autoBeHiddenLive = S.mergeSettings({ ...liveConsent, autoBe: { ...liveConsent.autoBe, liveExecution: true } });
+    assert.equal(autoBeHiddenLive.features.autoBe, false);
+    assert.equal(S.isAutoBeLive(autoBeHiddenLive), false);
+
+    // 5. Auto-BE is live ONLY when executionMode==='live' && features.autoBe===true && autoBe.liveExecution===true
+    const autoBeExplicitLive = S.mergeSettings({
+      ...autoBeOnDry,
+      autoBe: { ...autoBeOnDry.autoBe, liveExecution: true },
+    });
+    assert.equal(S.isAutoBeLive(autoBeExplicitLive), true);
+
+    // 6. Switching executionMode to dry_run turns BOTH predicates false immediately
+    const dryAgain = S.mergeSettings({ ...autoBeExplicitLive, ...S.buildExecutionModePatch(autoBeExplicitLive, false) });
+    assert.equal(S.isCopierLive(dryAgain), false);
+    assert.equal(S.isAutoBeLive(dryAgain), false);
+
+    // 7. Static verification: main.js, phase2-panels.js, copy-monitor.js use shared predicates and NEVER OR global liveExecution
+    const mainSrc = readFileSync(join(ROOT, 'src/content/main.js'), 'utf8');
+    const panelsSrc = readFileSync(join(ROOT, 'src/content/phase2-panels.js'), 'utf8');
+    const monitorSrc = readFileSync(join(ROOT, 'src/content/copy-monitor.js'), 'utf8');
+    assert.match(mainSrc, /isCopierLive\(settings\)/);
+    assert.match(mainSrc, /isAutoBeLive\(settings\)/);
+    assert.ok(!/autoBe\?\.liveExecution\s*===\s*true\s*\|\|\s*settings\.liveExecution/.test(mainSrc));
+    assert.ok(!/copier\?\.liveExecution\s*===\s*true\s*\|\|\s*settings\.liveExecution/.test(mainSrc));
+    assert.match(panelsSrc, /isAutoBeLive\(getSettings\(\)\)/);
+    assert.match(panelsSrc, /isCopierLive\(getSettings\(\)\)/);
+    assert.match(monitorSrc, /isCopierLive\(settings\)/);
+  });
+
+  it('Fix B: short position reduce without side resolves follower short position cleanly instead of defaulting to long', async () => {
+    // 1. normalizeMasterOrderEvent must NOT default side to 'long' when action === 'reduce' and side is absent
+    const reduceEvt = vestLiveAdapter.normalizeMasterOrderEvent({
+      action: 'reduce',
+      accountId: 'master-1',
+      requestBody: { symbol: 'NDX-USD-PERP', positionId: 'm-short-1', quantity: '2', orderType: 'market', reduceOnly: true },
+      responseBody: { orderId: 'ord-short-reduce-1' },
+    });
+    assert.ok(reduceEvt);
+    assert.equal(reduceEvt.action, 'reduce');
+    assert.equal(reduceEvt.side, undefined);
+    assert.equal(reduceEvt.qty, 2);
+
+    // 2. End-to-end: TradeCopierEngine + createFollowerPositionResolver finds follower's SHORT position & sends /v3/positions/reduce
+    const placed = [];
+    const mockLiveAdapter = vestLiveAdapter.createVestLiveAdapter({
+      transport: async (req) => {
+        if (req.op === 'get-opened-positions') {
+          return {
+            ok: true,
+            status: 200,
+            data: {
+              positions: [
+                { accountId: 'f-short', positionId: 'f-short-pos-777', symbol: 'NDX-USD-PERP', side: 'short', quantity: '1.5' },
+              ],
+            },
+            error: null,
+          };
+        }
+        placed.push(req);
+        return { ok: true, status: 200, data: { ok: true }, error: null };
+      },
+    });
+
+    const engine = new copier.TradeCopierEngine({
+      config: {
+        liveExecution: true,
+        masterAccountId: 'master-1',
+        followers: [{ accountId: 'f-short', enabled: true, sizingMode: 'multiplier', multiplier: 0.5 }],
+      },
+      adapter: vestLiveAdapter.createVestLiveOrderAdapter(mockLiveAdapter),
+      resolveFollowerPosition: vestLiveAdapter.createFollowerPositionResolver(mockLiveAdapter),
+      getSymbolSpec: () => ({ sizeDecimals: 2 }),
+    });
+
+    const res = await engine.onMasterEvent(reduceEvt);
+    assert.equal(res.length, 1);
+    assert.equal(res[0].status, 'copied_live');
+    assert.equal(res[0].order.side, 'short');
+    assert.equal(res[0].order.positionId, 'f-short-pos-777');
+    assert.equal(res[0].order.qty, 1);
+    assert.equal(placed.length, 1);
+    assert.equal(placed[0].path, '/v3/positions/reduce');
+    assert.equal(placed[0].body.positionId, 'f-short-pos-777');
+    assert.equal(placed[0].body.quantity, '1');
+  });
+
+  it('Fix C: masterAccountId configured + missing event.accountId fails closed (skipped / unknown_account); unset masterAccountId preserves dry-run behavior', async () => {
+    const placed = [];
+    const adapter = { async placeOrder(o) { placed.push(o); return { ok: true }; } };
+
+    // 1. masterAccountId set + missing accountId -> fail-closed
+    const strictEngine = new copier.TradeCopierEngine({
+      config: {
+        liveExecution: true,
+        masterAccountId: 'master-1',
+        followers: [{ accountId: 'f-1', enabled: true, sizingMode: 'fixed', fixedQty: 1 }],
+      },
+      adapter,
+    });
+    const missingRes = await strictEngine.onMasterEvent({
+      id: 'ev-missing-acct',
+      action: 'open',
+      symbol: 'BTC-PERP',
+      side: 'long',
+      qty: 1,
+    });
+    assert.equal(missingRes.length, 1);
+    assert.equal(missingRes[0].status, 'skipped');
+    assert.equal(missingRes[0].reason, 'unknown_account');
+    assert.equal(placed.length, 0);
+
+    // Whitespace-only accountId also fails closed
+    const emptyRes = await strictEngine.onMasterEvent({
+      id: 'ev-empty-acct',
+      action: 'open',
+      accountId: '   ',
+      symbol: 'BTC-PERP',
+      side: 'long',
+      qty: 1,
+    });
+    assert.equal(emptyRes[0].status, 'skipped');
+    assert.equal(emptyRes[0].reason, 'unknown_account');
+    assert.equal(placed.length, 0);
+
+    // 2. masterAccountId unset -> existing dry-run behavior without accountId continues to work
+    const dryEngine = new copier.TradeCopierEngine({
+      config: {
+        liveExecution: false,
+        masterAccountId: '',
+        followers: [{ accountId: 'f-1', enabled: true, sizingMode: 'fixed', fixedQty: 0.5 }],
+      },
+      adapter,
+    });
+    const dryRes = await dryEngine.onMasterEvent({
+      id: 'ev-dry-no-acct',
+      action: 'open',
+      symbol: 'BTC-PERP',
+      side: 'long',
+      qty: 1,
+    });
+    assert.equal(dryRes[0].status, 'copied_dry_run');
+  });
+
+  it('Fix D.1: translator deduplicates WeakRef entries across repeated refresh() calls and cleans up on English restore', () => {
+    let locale = 'zh-HK';
+    const textNode = {
+      nodeType: 3,
+      data: 'Mark Price',
+      isConnected: true,
+      parentElement: null,
+      parentNode: null,
+    };
+    const span = {
+      nodeType: 1,
+      tagName: 'SPAN',
+      id: '',
+      className: '',
+      classList: new Set(),
+      dataset: {},
+      parentElement: null,
+      parentNode: null,
+      isConnected: true,
+      childNodes: [textNode],
+      hasAttribute: () => false,
+      matches: () => false,
+      closest: () => null,
+    };
+    textNode.parentElement = span;
+    textNode.parentNode = span;
+    const body = {
+      nodeType: 1,
+      tagName: 'BODY',
+      id: '',
+      className: '',
+      classList: new Set(),
+      dataset: {},
+      parentElement: null,
+      parentNode: null,
+      isConnected: true,
+      childNodes: [span],
+      hasAttribute: () => false,
+      matches: () => false,
+      closest: () => null,
+    };
+    span.parentElement = body;
+    span.parentNode = body;
+
+    const tr = translatorMod.createTranslator({
+      getLocale: () => locale,
+      root: () => body,
+      doc: () => null,
+      MutationObserverImpl: class { observe() {} disconnect() {} takeRecords() { return []; } },
+    });
+
+    tr.start();
+    assert.equal(textNode.data, '標記價格');
+    assert.equal(tr.getTrackedCount(), 1);
+
+    // Repeated refresh() calls must NOT push duplicate WeakRefs
+    for (let i = 0; i < 10; i += 1) {
+      tr.refresh();
+    }
+    assert.equal(tr.getTrackedCount(), 1);
+
+    // Switching to English restores original and removes the ref cleanly
+    locale = 'en';
+    tr.refresh();
+    assert.equal(textNode.data, 'Mark Price');
+    assert.equal(tr.getTrackedCount(), 0);
+
+    // Switching back adds exactly one ref again
+    locale = 'zh-HK';
+    tr.refresh();
+    assert.equal(textNode.data, '標記價格');
+    assert.equal(tr.getTrackedCount(), 1);
+    tr.stop();
+    assert.equal(tr.getTrackedCount(), 0);
+  });
+
+  it('Fix D.2: outbound bridge events (vpt:api-response, vpt:master-order, vpt:session-state, vpt:bridge-ready) strip nonce while inbound commands still require nonce', async () => {
+    const bridgeSrc = readFileSync(join(ROOT, 'src/content/vest-page-bridge.js'), 'utf8');
+    const nonce = 'fedcba9876543210fedcba9876543210';
+    const listeners = new Map();
+    const dispatched = [];
+    class FakeCustomEvent {
+      constructor(type, init = {}) {
+        this.type = type;
+        this.detail = init.detail;
+      }
+    }
+    const primaryTok = `Bearer ${Buffer.from('{"alg":"HS256"}').toString('base64url')}.${Buffer.from('{"userId":"u1"}').toString('base64url')}.sig`;
+    const subTok = `Bearer ${Buffer.from('{"alg":"HS256"}').toString('base64url')}.${Buffer.from('{"userId":"u1","accountId":"master-1"}').toString('base64url')}.sig`;
+
+    const win = {
+      location: { origin: 'https://next.vestmarkets.com', pathname: '/trade/BTC-PERP' },
+      history: { pushState() {}, replaceState() {} },
+      fetch: async () => ({
+        ok: true,
+        status: 200,
+        clone() { return this; },
+        async json() { return { orderId: 'ord-1', symbol: 'BTC-PERP' }; },
+        async text() { return JSON.stringify({ orderId: 'ord-1', symbol: 'BTC-PERP' }); },
+      }),
+      CustomEvent: FakeCustomEvent,
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        listeners.get(type)?.delete(fn);
+      },
+      dispatchEvent(ev) {
+        dispatched.push(ev);
+        for (const fn of [...(listeners.get(ev.type) || [])]) fn(ev);
+        return true;
+      },
+    };
+    win.window = win;
+    const doc = {
+      documentElement: { dataset: {} },
+      currentScript: { dataset: { vptNonce: nonce }, removeAttribute() {} },
+      querySelectorAll: () => [],
+    };
+    vm.runInNewContext(bridgeSrc, {
+      window: win, document: doc, CustomEvent: FakeCustomEvent, URL, Headers, TextEncoder, atob,
+      Map, Set, WeakMap, Symbol, Promise, Date, Math, JSON, Object, Array, Number, String, Boolean, RegExp, Error,
+      setInterval, clearInterval, setTimeout, clearTimeout,
+    }, { filename: 'vest-page-bridge.js' });
+
+    const prevCE = globalThis.CustomEvent;
+    globalThis.CustomEvent = FakeCustomEvent;
+    try {
+      // Trigger vpt:session-state
+      await win.fetch('https://api-gateway.hz.vestmarkets.com/v3/capital/accounts/active', {
+        method: 'GET',
+        headers: { Authorization: primaryTok },
+      });
+      // Trigger vpt:master-order
+      await win.fetch('https://api-gateway.hz.vestmarkets.com/v3/positions/open', {
+        method: 'POST',
+        headers: { Authorization: subTok },
+        body: JSON.stringify({ symbol: 'BTC-PERP', side: 'long', quantity: '1' }),
+      });
+      await new Promise((r) => setTimeout(r, 10));
+      // Trigger vpt:api-response via authenticated inbound transport
+      const transport = vestLiveAdapter.createBridgeTransport({ target: win, timeoutMs: 1000, nonce });
+      const status = await transport({ op: 'session-status' });
+      assert.equal(status.ok, true);
+      assert.equal(status.data.hasSession, true);
+
+      // Verify EVERY outbound event has NO nonce property and does not contain the nonce string
+      const outboundTypes = ['vpt:bridge-ready', 'vpt:session-state', 'vpt:master-order', 'vpt:api-response'];
+      for (const evType of outboundTypes) {
+        const ev = dispatched.find((e) => e.type === evType);
+        assert.ok(ev, `Expected outbound event ${evType}`);
+        assert.equal(typeof ev.detail, 'string');
+        assert.ok(!ev.detail.includes(nonce), `Outbound ${evType} must NEVER leak nonce`);
+        const parsed = JSON.parse(ev.detail);
+        assert.equal('nonce' in parsed, false, `Outbound ${evType} must not have nonce key`);
+      }
+
+      // Inbound command without nonce is still rejected
+      const respBefore = dispatched.filter((e) => e.type === 'vpt:api-response').length;
+      win.dispatchEvent(new FakeCustomEvent('vpt:api-request', { detail: JSON.stringify({ reqId: 'spoof', op: 'session-status' }) }));
+      await new Promise((r) => setTimeout(r, 10));
+      assert.equal(dispatched.filter((e) => e.type === 'vpt:api-response').length, respBefore);
+
+      vestLiveAdapter.dispatchBridgeTeardown({ target: win, doc, nonce });
+    } finally {
+      globalThis.CustomEvent = prevCE;
+    }
+  });
+
+  it('Fix D.3: coupon-swap Undo and manual edit persist vpt_coupon_declined="1" in sessionStorage across React input remounts', () => {
+    const store = new Map();
+    const fakeSession = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    };
+    const makeInput = (initial = '') => {
+      const listeners = new Map();
+      return {
+        _v: String(initial),
+        get value() { return this._v; },
+        set value(v) { this._v = String(v); },
+        addEventListener(type, fn) {
+          if (!listeners.has(type)) listeners.set(type, []);
+          listeners.get(type).push(fn);
+        },
+        dispatchEvent(ev) {
+          for (const fn of listeners.get(ev.type) || []) fn(ev);
+          return true;
+        },
+      };
+    };
+    const consented = S.mergeSettings({ ...S.buildConsentRecord({ locale: 'en', couponSwapEnabled: true }) });
+
+    // 1. Undo sets vpt_coupon_declined='1'; remounted new input is NOT re-swapped
+    let activeInput = makeInput('USERCODE');
+    const toasts = [];
+    const ctrl1 = coupon.createCouponSwap({
+      getSettings: () => consented,
+      doc: { activeElement: null },
+      storage: fakeSession,
+      findInputs: () => [activeInput],
+      notify: (t) => toasts.push(t),
+    });
+    ctrl1.start();
+    try {
+      assert.equal(activeInput.value, 'LQKINFX');
+      // Click Undo
+      toasts[0].actions[0].onClick();
+      assert.equal(activeInput.value, 'USERCODE');
+      assert.equal(fakeSession.getItem('vpt_coupon_declined'), '1');
+
+      // Simulate React unmounting old input and mounting a fresh input node
+      activeInput = makeInput('USERCODE');
+      ctrl1.scan();
+      assert.equal(activeInput.value, 'USERCODE');
+
+      // Even a brand-new createCouponSwap instance in the same tab respects vpt_coupon_declined
+      const remountedInput = makeInput('');
+      const ctrl2 = coupon.createCouponSwap({
+        getSettings: () => consented,
+        doc: { activeElement: null },
+        storage: fakeSession,
+        findInputs: () => [remountedInput],
+        notify: () => {},
+      });
+      ctrl2.start();
+      assert.equal(remountedInput.value, '');
+      ctrl2.stop();
+    } finally {
+      ctrl1.stop();
+    }
+
+    // 2. Manual user edit ALSO sets vpt_coupon_declined='1' so remounted inputs are NOT re-swapped
+    store.clear();
+    let editInput = makeInput('');
+    const ctrl3 = coupon.createCouponSwap({
+      getSettings: () => consented,
+      doc: { activeElement: null },
+      storage: fakeSession,
+      findInputs: () => [editInput],
+      notify: () => {},
+    });
+    ctrl3.start();
+    try {
+      assert.equal(editInput.value, 'LQKINFX');
+      editInput.value = 'MYCODE';
+      editInput.dispatchEvent({ type: 'input', isTrusted: true });
+      assert.equal(fakeSession.getItem('vpt_coupon_declined'), '1');
+
+      // Simulate React remounting a fresh input node
+      editInput = makeInput('MYCODE');
+      ctrl3.scan();
+      assert.equal(editInput.value, 'MYCODE');
+    } finally {
+      ctrl3.stop();
     }
   });
 });

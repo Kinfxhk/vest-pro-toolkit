@@ -55,18 +55,25 @@ export const DEFAULT_COPIER = Object.freeze({
 });
 
 export const DEFAULT_FEATURES = Object.freeze({
-  updateNotifier: true,
-  workspaces: true,
-  accountLock: true,
+  tradeCopier: true,
+  copyMonitor: true,
   chartVisuals: true,
-  autoBe: false,
   couponSwap: true,
+  updateNotifier: true,
   partnerCodes: true,
+  riskCalculator: false,
+  redFolder: false,
+  uiTranslate: false,
+  newsTranslate: false,
+  watchlistPresets: false,
+  autoBe: false,
+  workspaces: false,
+  accountLock: false,
 });
 
 export const DEFAULT_UI_TWEAKS = Object.freeze({
   compactMode: false,
-  accountAccentBar: true,
+  accountAccentBar: false,
 });
 
 export const DEFAULT_SETTINGS = Object.freeze({
@@ -81,20 +88,20 @@ export const DEFAULT_SETTINGS = Object.freeze({
   viewportMode: DEFAULT_VIEWPORT_MODE,
 
   hudVisible: true,
-  translationEnabled: true,
+  translationEnabled: false,
   newsTranslateEnabled: false,
   newsTranslateEngine: DEFAULT_NEWS_TRANSLATE_ENGINE,
   deeplApiKey: '',
-  riskPanelEnabled: true,
-  watchlistEnabled: true,
+  riskPanelEnabled: false,
+  watchlistEnabled: false,
   watchlistSymbols: DEFAULT_WATCHLIST_SYMBOLS,
-  redFolderEnabled: true,
-  copyMonitorEnabled: false,
+  redFolderEnabled: false,
+  copyMonitorEnabled: true,
   copyMonitorMode: DEFAULT_COPY_MONITOR_MODE,
   copyMonitorPosition: null,
   copyMonitorSamplePreview: true,
   autoBeEnabled: false,
-  tradeCopierEnabled: false,
+  tradeCopierEnabled: true,
 
   accountBalance: 10000,
   isFunded: false,
@@ -194,13 +201,20 @@ export function sanitizeCopier(raw) {
 export function sanitizeFeatures(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
   return {
+    tradeCopier: bool(r.tradeCopier, DEFAULT_FEATURES.tradeCopier),
+    copyMonitor: bool(r.copyMonitor, DEFAULT_FEATURES.copyMonitor),
+    chartVisuals: bool(r.chartVisuals, DEFAULT_FEATURES.chartVisuals),
+    couponSwap: bool(r.couponSwap, DEFAULT_FEATURES.couponSwap),
     updateNotifier: bool(r.updateNotifier, DEFAULT_FEATURES.updateNotifier),
+    partnerCodes: bool(r.partnerCodes, DEFAULT_FEATURES.partnerCodes),
+    riskCalculator: bool(r.riskCalculator, DEFAULT_FEATURES.riskCalculator),
+    redFolder: bool(r.redFolder, DEFAULT_FEATURES.redFolder),
+    uiTranslate: bool(r.uiTranslate, DEFAULT_FEATURES.uiTranslate),
+    newsTranslate: bool(r.newsTranslate, DEFAULT_FEATURES.newsTranslate),
+    watchlistPresets: bool(r.watchlistPresets, DEFAULT_FEATURES.watchlistPresets),
+    autoBe: bool(r.autoBe, DEFAULT_FEATURES.autoBe),
     workspaces: bool(r.workspaces, DEFAULT_FEATURES.workspaces),
     accountLock: bool(r.accountLock, DEFAULT_FEATURES.accountLock),
-    chartVisuals: bool(r.chartVisuals, DEFAULT_FEATURES.chartVisuals),
-    autoBe: bool(r.autoBe, DEFAULT_FEATURES.autoBe),
-    couponSwap: bool(r.couponSwap, DEFAULT_FEATURES.couponSwap),
-    partnerCodes: bool(r.partnerCodes, DEFAULT_FEATURES.partnerCodes),
   };
 }
 
@@ -216,62 +230,117 @@ export function sanitizeUiTweaks(raw) {
   };
 }
 
+function resolvePairedFlag(topVal, featVal, defaultVal) {
+  const hasTop = typeof topVal === 'boolean';
+  const hasFeat = typeof featVal === 'boolean';
+  if (hasTop && hasFeat) {
+    if (topVal === featVal) return topVal;
+    if (topVal !== defaultVal && featVal === defaultVal) return topVal;
+    if (featVal !== defaultVal && topVal === defaultVal) return featVal;
+    return topVal;
+  }
+  if (hasTop) return topVal;
+  if (hasFeat) return featVal;
+  return defaultVal;
+}
+
+const PAIRED_TOP_TO_FEAT = Object.freeze({
+  tradeCopierEnabled: 'tradeCopier',
+  copyMonitorEnabled: 'copyMonitor',
+  couponSwapEnabled: 'couponSwap',
+  riskPanelEnabled: 'riskCalculator',
+  redFolderEnabled: 'redFolder',
+  translationEnabled: 'uiTranslate',
+  newsTranslateEnabled: 'newsTranslate',
+  watchlistEnabled: 'watchlistPresets',
+  autoBeEnabled: 'autoBe',
+});
+
+/** Build a synchronized settings patch when toggling any top-level flag or features.* key. */
+export function buildFeatureTogglePatch(currentSettings, key, enabled) {
+  const val = enabled === true;
+  const curFeatures = sanitizeFeatures(currentSettings?.features);
+  if (key in PAIRED_TOP_TO_FEAT) {
+    const featKey = PAIRED_TOP_TO_FEAT[key];
+    return {
+      [key]: val,
+      features: { ...curFeatures, [featKey]: val },
+    };
+  }
+  const matchedTop = Object.entries(PAIRED_TOP_TO_FEAT).find(([, f]) => f === key)?.[0];
+  if (matchedTop) {
+    return {
+      [matchedTop]: val,
+      features: { ...curFeatures, [key]: val },
+    };
+  }
+  if (key in DEFAULT_FEATURES) {
+    return {
+      features: { ...curFeatures, [key]: val },
+    };
+  }
+  return { [key]: val };
+}
+
 /** Merge raw stored values with defaults, coercing invalid values back to defaults. */
 export function mergeSettings(stored) {
   const s = stored && typeof stored === 'object' ? stored : {};
   const d = DEFAULT_SETTINGS;
-  const copierEnabled = typeof s.tradeCopierEnabled === 'boolean' ? s.tradeCopierEnabled : bool(s.copierEnabled, d.tradeCopierEnabled);
   const rawAutoBe = sanitizeAutoBe(s.autoBe);
   const rawCopier = sanitizeCopier(s.copier);
-  const autoBeEnabled =
-    typeof s.autoBeEnabled === 'boolean'
-      ? s.autoBeEnabled
-      : typeof s.features?.autoBe === 'boolean'
-        ? s.features.autoBe
-        : d.autoBeEnabled;
-  const hasTopCoupon = typeof s.couponSwapEnabled === 'boolean';
-  const hasFeatCoupon = typeof s.features?.couponSwap === 'boolean';
-  const couponSwapEnabled =
-    hasTopCoupon && hasFeatCoupon
-      ? s.couponSwapEnabled && s.features.couponSwap
-      : hasTopCoupon
-        ? s.couponSwapEnabled
-        : hasFeatCoupon
-          ? s.features.couponSwap
-          : d.couponSwapEnabled;
+  const tradeCopierTop =
+    typeof s.tradeCopierEnabled === 'boolean'
+      ? s.tradeCopierEnabled
+      : typeof s.copierEnabled === 'boolean'
+        ? s.copierEnabled
+        : undefined;
+  const tradeCopierEnabled = resolvePairedFlag(tradeCopierTop, s.features?.tradeCopier, d.tradeCopierEnabled);
+  const copyMonitorEnabled = resolvePairedFlag(s.copyMonitorEnabled, s.features?.copyMonitor, d.copyMonitorEnabled);
+  const couponSwapEnabled = resolvePairedFlag(s.couponSwapEnabled, s.features?.couponSwap, d.couponSwapEnabled);
+  const riskPanelEnabled = resolvePairedFlag(s.riskPanelEnabled, s.features?.riskCalculator, d.riskPanelEnabled);
+  const redFolderEnabled = resolvePairedFlag(s.redFolderEnabled, s.features?.redFolder, d.redFolderEnabled);
+  const translationEnabled = resolvePairedFlag(s.translationEnabled, s.features?.uiTranslate, d.translationEnabled);
+  const newsTranslateEnabled = resolvePairedFlag(s.newsTranslateEnabled, s.features?.newsTranslate, d.newsTranslateEnabled);
+  const watchlistEnabled = resolvePairedFlag(s.watchlistEnabled, s.features?.watchlistPresets, d.watchlistEnabled);
+  const autoBeEnabled = resolvePairedFlag(s.autoBeEnabled, s.features?.autoBe, d.autoBeEnabled);
+
   const features = {
     ...sanitizeFeatures(s.features),
-    autoBe: autoBeEnabled,
+    tradeCopier: tradeCopierEnabled,
+    copyMonitor: copyMonitorEnabled,
     couponSwap: couponSwapEnabled,
+    riskCalculator: riskPanelEnabled,
+    redFolder: redFolderEnabled,
+    uiTranslate: translationEnabled,
+    newsTranslate: newsTranslateEnabled,
+    watchlistPresets: watchlistEnabled,
+    autoBe: autoBeEnabled,
   };
   const uiTweaks = sanitizeUiTweaks(s.uiTweaks);
   const chartVisuals = sanitizeChartVisuals(s.chartVisuals);
   const dismissedUpdateVersion =
     typeof s.dismissedUpdateVersion === 'string' ? s.dismissedUpdateVersion.trim().slice(0, 64) : d.dismissedUpdateVersion;
-  let liveExecution;
-  if (typeof s.liveExecution === 'boolean') {
-    liveExecution = s.liveExecution;
-  } else if (s.executionMode === 'live') {
-    liveExecution = true;
-  } else if (s.executionMode === 'dry_run') {
-    liveExecution = false;
+
+  let executionMode;
+  if (EXECUTION_MODES.includes(s.executionMode)) {
+    executionMode = s.executionMode;
+  } else if (typeof s.liveExecution === 'boolean') {
+    executionMode = s.liveExecution ? 'live' : 'dry_run';
+  } else if (rawCopier.liveExecution === true || rawAutoBe.liveExecution === true) {
+    executionMode = 'live';
   } else {
-    liveExecution = rawCopier.liveExecution === true || rawAutoBe.liveExecution === true;
+    executionMode = DEFAULT_EXECUTION_MODE;
   }
-  const executionMode = liveExecution ? 'live' : oneOf(s.executionMode, EXECUTION_MODES, DEFAULT_EXECUTION_MODE);
-  const autoBe =
-    s.autoBe && typeof s.autoBe === 'object' && typeof s.autoBe.liveExecution === 'boolean'
-      ? rawAutoBe
-      : { ...rawAutoBe, liveExecution };
-  const copier =
-    s.copier && typeof s.copier === 'object' && typeof s.copier.liveExecution === 'boolean'
-      ? rawCopier
-      : { ...rawCopier, liveExecution };
+  const liveExecution = executionMode === 'live';
+  // Explicit per-module live flags: never leak global executionMode/liveExecution into autoBe or copier implicitly.
+  const autoBe = rawAutoBe;
+  const copier = rawCopier;
+
   return {
     termsAccepted: s.termsAccepted === true,
     termsVersion: typeof s.termsVersion === 'string' ? s.termsVersion : null,
     acceptedAt: typeof s.acceptedAt === 'string' ? s.acceptedAt : null,
-    executionMode: liveExecution ? 'live' : executionMode === 'live' ? 'live' : 'dry_run',
+    executionMode,
     liveExecution,
     couponSwapEnabled,
     locale: normalizeLocale(s.locale, d.locale),
@@ -279,20 +348,20 @@ export function mergeSettings(stored) {
     viewportMode: oneOf(s.viewportMode, VIEWPORT_MODES, d.viewportMode),
 
     hudVisible: bool(s.hudVisible, d.hudVisible),
-    translationEnabled: bool(s.translationEnabled, d.translationEnabled),
-    newsTranslateEnabled: bool(s.newsTranslateEnabled, d.newsTranslateEnabled),
+    translationEnabled,
+    newsTranslateEnabled,
     newsTranslateEngine: oneOf(s.newsTranslateEngine, NEWS_TRANSLATE_ENGINES, d.newsTranslateEngine),
     deeplApiKey: typeof s.deeplApiKey === 'string' ? s.deeplApiKey.trim().slice(0, 128) : d.deeplApiKey,
-    riskPanelEnabled: bool(s.riskPanelEnabled, d.riskPanelEnabled),
-    watchlistEnabled: bool(s.watchlistEnabled, d.watchlistEnabled),
+    riskPanelEnabled,
+    watchlistEnabled,
     watchlistSymbols: sanitizeWatchlistSymbols(s.watchlistSymbols),
-    redFolderEnabled: bool(s.redFolderEnabled, d.redFolderEnabled),
-    copyMonitorEnabled: bool(s.copyMonitorEnabled, d.copyMonitorEnabled),
+    redFolderEnabled,
+    copyMonitorEnabled,
     copyMonitorMode: oneOf(s.copyMonitorMode, COPY_MONITOR_MODES, d.copyMonitorMode),
     copyMonitorPosition: sanitizeHudPosition(s.copyMonitorPosition),
     copyMonitorSamplePreview: bool(s.copyMonitorSamplePreview, d.copyMonitorSamplePreview),
     autoBeEnabled,
-    tradeCopierEnabled: copierEnabled,
+    tradeCopierEnabled,
 
     accountBalance: num(s.accountBalance, d.accountBalance, 0),
     isFunded: bool(s.isFunded, d.isFunded),
@@ -320,41 +389,56 @@ export function isConsentValid(settings) {
   return !!settings && settings.termsAccepted === true && settings.termsVersion === TERMS_VERSION;
 }
 
-const FEATURE_FLAGS = {
-  hudVisible: 'hudVisible',
-  translation: 'translationEnabled',
-  newsTranslate: 'newsTranslateEnabled',
-  riskPanel: 'riskPanelEnabled',
-  watchlist: 'watchlistEnabled',
-  redFolder: 'redFolderEnabled',
-  copyMonitor: 'copyMonitorEnabled',
-  autoBe: 'autoBeEnabled',
-  tradeCopier: 'tradeCopierEnabled',
-  couponSwap: 'couponSwapEnabled',
-};
+/**
+ * Explicit, 1:1 per-module live execution predicates (shared by engines and all UI badges).
+ * Zero OR-leak between global executionMode and individual module engines.
+ */
+export function isCopierLive(settings) {
+  return !!settings && settings.executionMode === 'live' && settings.copier?.liveExecution === true;
+}
+
+export function isAutoBeLive(settings) {
+  if (!settings || settings.executionMode !== 'live') return false;
+  const autoBeOn = resolvePairedFlag(settings.autoBeEnabled, settings.features?.autoBe, DEFAULT_FEATURES.autoBe);
+  return autoBeOn === true && settings.autoBe?.liveExecution === true;
+}
+
+const FEATURE_SPECS = Object.freeze({
+  hudVisible: { top: 'hudVisible' },
+  translation: { top: 'translationEnabled', feat: 'uiTranslate' },
+  uiTranslate: { top: 'translationEnabled', feat: 'uiTranslate' },
+  newsTranslate: { top: 'newsTranslateEnabled', feat: 'newsTranslate' },
+  riskPanel: { top: 'riskPanelEnabled', feat: 'riskCalculator' },
+  riskCalculator: { top: 'riskPanelEnabled', feat: 'riskCalculator' },
+  watchlist: { top: 'watchlistEnabled', feat: 'watchlistPresets' },
+  watchlistPresets: { top: 'watchlistEnabled', feat: 'watchlistPresets' },
+  redFolder: { top: 'redFolderEnabled', feat: 'redFolder' },
+  copyMonitor: { top: 'copyMonitorEnabled', feat: 'copyMonitor' },
+  autoBe: { top: 'autoBeEnabled', feat: 'autoBe' },
+  tradeCopier: { top: 'tradeCopierEnabled', feat: 'tradeCopier' },
+  couponSwap: { top: 'couponSwapEnabled', feat: 'couponSwap' },
+  updateNotifier: { feat: 'updateNotifier' },
+  workspaces: { feat: 'workspaces' },
+  accountLock: { feat: 'accountLock' },
+  chartVisuals: { feat: 'chartVisuals' },
+  partnerCodes: { feat: 'partnerCodes' },
+});
 
 /** Every feature (including coupon swap) is blocked until consent is valid. */
 export function isFeatureActive(settings, feature) {
-  if (
-    feature === 'updateNotifier' ||
-    feature === 'workspaces' ||
-    feature === 'accountLock' ||
-    feature === 'chartVisuals' ||
-    feature === 'partnerCodes'
-  ) {
-    return isConsentValid(settings) && settings?.features?.[feature] === true;
+  if (!isConsentValid(settings)) return false;
+  const spec = FEATURE_SPECS[feature];
+  if (!spec) return false;
+  if (spec.top && spec.feat) {
+    return resolvePairedFlag(settings?.[spec.top], settings?.features?.[spec.feat], DEFAULT_FEATURES[spec.feat]) === true;
   }
-  if (feature === 'couponSwap') {
-    if (!isConsentValid(settings)) return false;
-    if (settings?.couponSwapEnabled === false || settings?.features?.couponSwap === false) return false;
-    return settings?.couponSwapEnabled === true || settings?.features?.couponSwap === true;
+  if (spec.feat) {
+    return settings?.features?.[spec.feat] === true;
   }
-  const flag = FEATURE_FLAGS[feature];
-  if (!flag) return false;
-  return isConsentValid(settings) && settings[flag] === true;
+  return settings?.[spec.top] === true;
 }
 
-/** Build a synchronized patch to flip between Live and Dry-Run execution modes. */
+/** Build a synchronized patch to flip between Live and Dry-Run execution modes (keeps Auto-BE dry-run unless explicitly enabled). */
 export function buildExecutionModePatch(currentSettings, liveExecution) {
   const isLive = liveExecution === true;
   const autoBe = sanitizeAutoBe(currentSettings?.autoBe);
@@ -362,7 +446,7 @@ export function buildExecutionModePatch(currentSettings, liveExecution) {
   return {
     liveExecution: isLive,
     executionMode: isLive ? 'live' : 'dry_run',
-    autoBe: { ...autoBe, liveExecution: isLive },
+    autoBe: { ...autoBe, liveExecution: isLive ? autoBe.liveExecution === true : false },
     copier: { ...copier, liveExecution: isLive },
     ...(isLive ? { copyMonitorSamplePreview: false } : {}),
   };
@@ -386,42 +470,35 @@ export function buildConsentRecord({ locale, couponSwapEnabled = true, liveExecu
 
 /**
  * First-run consent helper for the 3-option startup modal:
- * - acceptConsent({ liveExecution: true }) -> Accept & Enable Live (keeps Auto-BE OFF until user configures symbol-appropriate trigger)
- * - acceptConsent({ liveExecution: false }) -> Preview First (UI/tools enabled, Copier & Auto-BE in Dry-Run)
+ * - acceptConsent({ liveExecution: true }) -> Accept & Enable Live (sets executionMode: 'live' + copier.liveExecution: true,
+ *   keeps autoBe.liveExecution: false & features.autoBe: false, and preserves all saved/minimalist feature toggles intact)
+ * - acceptConsent({ liveExecution: false }) -> Preview First (Copier & Auto-BE in Dry-Run; preserves saved/minimalist feature toggles)
  */
 export function acceptConsent({ liveExecution = false, locale, couponSwapEnabled = true, currentSettings = null, now = new Date() } = {}) {
   const isLive = liveExecution === true;
+  const cur = currentSettings ? mergeSettings(currentSettings) : mergeSettings({});
   const record = buildConsentRecord({ locale, couponSwapEnabled, liveExecution: isLive, now });
-  const modePatch = buildExecutionModePatch(currentSettings, isLive);
-  const baseFeatures = sanitizeFeatures(currentSettings?.features);
-  if (isLive) {
-    return {
-      ...record,
-      ...modePatch,
-      autoBe: { ...modePatch.autoBe, liveExecution: false },
-      features: { ...baseFeatures, autoBe: false, couponSwap: record.couponSwapEnabled },
-      hudVisible: true,
-      translationEnabled: true,
-      riskPanelEnabled: true,
-      watchlistEnabled: true,
-      redFolderEnabled: true,
-      copyMonitorEnabled: true,
-      autoBeEnabled: false,
-      tradeCopierEnabled: true,
-      copyMonitorSamplePreview: false,
-    };
-  }
+  const modePatch = buildExecutionModePatch(cur, isLive);
+  const preservedFeatures = {
+    ...cur.features,
+    autoBe: false,
+    couponSwap: record.couponSwapEnabled,
+  };
   return {
     ...record,
     ...modePatch,
-    features: { ...baseFeatures, autoBe: false, couponSwap: record.couponSwapEnabled },
-    hudVisible: true,
-    translationEnabled: true,
-    riskPanelEnabled: true,
-    watchlistEnabled: true,
-    redFolderEnabled: true,
+    autoBe: { ...modePatch.autoBe, liveExecution: false },
+    features: preservedFeatures,
+    hudVisible: cur.hudVisible,
+    translationEnabled: preservedFeatures.uiTranslate,
+    newsTranslateEnabled: preservedFeatures.newsTranslate,
+    riskPanelEnabled: preservedFeatures.riskCalculator,
+    watchlistEnabled: preservedFeatures.watchlistPresets,
+    redFolderEnabled: preservedFeatures.redFolder,
+    copyMonitorEnabled: preservedFeatures.copyMonitor,
+    tradeCopierEnabled: preservedFeatures.tradeCopier,
     autoBeEnabled: false,
-    copyMonitorSamplePreview: true,
+    copyMonitorSamplePreview: !isLive,
   };
 }
 

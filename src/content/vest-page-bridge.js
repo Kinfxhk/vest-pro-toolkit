@@ -67,10 +67,13 @@
   }
 
   // ---- JSON-string CustomEvent helpers (Firefox XrayWrapper safe) & Nonce authentication ----
+  // Outbound events NEVER include `nonce` — nonce is strictly for INBOUND command authentication only.
   function dispatchBridgeEvent(eventName, payload) {
     if (tornDown) return;
     try {
-      const serialized = JSON.stringify({ ...(payload && typeof payload === 'object' ? payload : {}), nonce: activeNonce });
+      const clean = payload && typeof payload === 'object' ? { ...payload } : {};
+      delete clean.nonce;
+      const serialized = JSON.stringify(clean);
       window.dispatchEvent(new CustomEvent(eventName, { detail: serialized }));
     } catch {
       /* ignore serialization errors */

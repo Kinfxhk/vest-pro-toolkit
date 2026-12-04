@@ -89,7 +89,7 @@ export function syncUiTweaks(uiTweaks, { accentColor = null } = {}) {
   const doc = globalThis.document;
   if (!doc?.documentElement) return;
   const compact = uiTweaks?.compactMode === true;
-  const showAccentBar = uiTweaks?.accountAccentBar !== false && !!accentColor;
+  const showAccentBar = uiTweaks?.accountAccentBar === true && !!accentColor;
   doc.documentElement.classList.toggle('vpt-tweak-compact', compact);
   doc.documentElement.classList.toggle('vpt-tweak-accent-bar', showAccentBar);
   if (showAccentBar) {

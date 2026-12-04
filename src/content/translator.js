@@ -88,6 +88,7 @@ export function createTranslator({
         withApplying(() => {
           node.data = orig; // restore (e.g. switched to English)
         });
+        if (rec.ref) refs.delete(rec.ref);
         records.delete(node);
       }
       return true;
@@ -97,8 +98,13 @@ export function createTranslator({
         node.data = result;
       });
     }
-    records.set(node, { orig, translated: result });
-    refs.add(new WeakRef(node));
+    if (!records.has(node)) {
+      const ref = new WeakRef(node);
+      refs.add(ref);
+      records.set(node, { orig, translated: result, ref });
+    } else {
+      records.set(node, { orig, translated: result, ref: rec?.ref });
+    }
     return true;
   }
 
@@ -266,6 +272,9 @@ export function createTranslator({
       observer = null;
       queue.clear();
       restoreTranslations();
+    },
+    getTrackedCount() {
+      return refs.size;
     },
   };
 }

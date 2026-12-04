@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Vest Pro Toolkit [Public Beta] (by KINFX / Propfirms Drama)",
   "short_name": "Vest Toolkit Beta",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "[Public Beta] Open-source, zero-telemetry toolkit for Vest Markets: Chart Visuals (clean execution arrows & translucent position tags), Vest Native theme, Named Workspaces & Chart Snapshots, Per-Tab Account Lock, UI Tweaks, Live Vest v3 Copy Monitor & Auto-BE, 6-lang UI + news translator, risk calculator, Red Folder.",
   "browser_specific_settings": {
     "gecko": {

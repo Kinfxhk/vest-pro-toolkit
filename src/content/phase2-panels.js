@@ -5,7 +5,7 @@ import { parseNumber, fmtNum } from '../shared/format.js';
 import { h, showToast } from './dom-utils.js';
 import { AutoBeEngine } from './auto-be.js';
 import { TradeCopierEngine } from './trade-copier.js';
-import { sanitizeFollower } from '../shared/settings.js';
+import { sanitizeFollower, isCopierLive, isAutoBeLive, buildFeatureTogglePatch } from '../shared/settings.js';
 import { shouldShowUpdateBanner, sanitizeReleaseUrl } from '../shared/update-checker.js';
 import { CHART_MARKER_STYLES, DEFAULT_CHART_VISUALS, normalizeChartVisuals } from '../shared/chart-visuals.js';
 import { PARTNER_CODES, sanitizePartnerUrl } from '../shared/partner-codes.js';
@@ -65,23 +65,25 @@ export function buildAutoBeTab({ getSettings, saveSettings, getSymbol, getSymbol
   const log = logBox();
   const sim = { side: 'long', entry: '', qty: '1', stop: '', mark: '' };
 
-  const badgeHolder = h('div', {}, dryBadge(loc, cfg().liveExecution));
+  const badgeHolder = h('div', {}, dryBadge(loc, isAutoBeLive(getSettings())));
   const refreshBadge = () => {
     badgeHolder.textContent = '';
-    badgeHolder.append(dryBadge(loc, cfg().liveExecution));
+    badgeHolder.append(dryBadge(loc, isAutoBeLive(getSettings())));
   };
 
-  const liveBox = checkbox(tr('abe.live'), cfg().liveExecution, (on, el) => {
+  const liveBox = checkbox(tr('abe.live'), isAutoBeLive(getSettings()), (on, el) => {
     if (on && !globalThis.confirm(tr('abe.liveConfirm'))) {
       el.checked = false;
       return;
     }
-    const nextCopierLive = getSettings().copier?.liveExecution === true;
+    const cur = getSettings();
+    const nextCopierLive = isCopierLive(cur);
     const anyLive = on || nextCopierLive;
     saveSettings({
       liveExecution: anyLive,
       executionMode: anyLive ? 'live' : 'dry_run',
       autoBe: { ...cfg(), liveExecution: on },
+      ...(on ? buildFeatureTogglePatch(cur, 'autoBeEnabled', true) : {}),
     }).then(() => setTimeout(refreshBadge, 150));
   });
 
@@ -167,7 +169,7 @@ export function buildCopierTab({ getSettings, saveSettings, getSymbol, getSymbol
   let localFollowers = cfg().followers.map(sanitizeFollower);
   let localKill = cfg().killSwitch;
 
-  const badgeHolder = h('div', {}, dryBadge(loc, cfg().liveExecution));
+  const badgeHolder = h('div', {}, dryBadge(loc, isCopierLive(getSettings())));
   const killBanner = h('div', { class: 'vpt-kill-banner' }, tr('cp.killOn'));
   const killBtn = h('button', { type: 'button', class: 'vpt-btn vpt-btn-danger', onClick: toggleKill });
   const followersEl = h('div', { class: 'vpt-followers' });
@@ -219,12 +221,13 @@ export function buildCopierTab({ getSettings, saveSettings, getSymbol, getSymbol
     });
   }
 
-  const liveBox = checkbox(tr('cp.live'), cfg().liveExecution, (on, el) => {
+  const liveBox = checkbox(tr('cp.live'), isCopierLive(getSettings()), (on, el) => {
     if (on && !globalThis.confirm(tr('cp.liveConfirm'))) {
       el.checked = false;
       return;
     }
-    const nextAutoBeLive = getSettings().autoBe?.liveExecution === true;
+    const cur = getSettings();
+    const nextAutoBeLive = isAutoBeLive(cur);
     const anyLive = on || nextAutoBeLive;
     saveSettings({
       liveExecution: anyLive,
@@ -256,6 +259,7 @@ export function buildCopierTab({ getSettings, saveSettings, getSymbol, getSymbol
     const current = parseNumber(sim.current);
     const results = await sandbox.onMasterEvent({
       id: sim.id,
+      accountId: cfg().masterAccountId || undefined,
       symbol: getSymbol() || 'SIM',
       side: sim.side,
       qty: parseNumber(sim.qty),
@@ -284,7 +288,7 @@ export function buildCopierTab({ getSettings, saveSettings, getSymbol, getSymbol
         {
           type: 'button',
           class: 'vpt-btn vpt-btn-ghost',
-          onClick: () => saveSettings({ copyMonitorEnabled: true, copyMonitorMode: 'expanded' }),
+          onClick: () => saveSettings({ ...buildFeatureTogglePatch(getSettings(), 'copyMonitorEnabled', true), copyMonitorMode: 'expanded' }),
         },
         tr('cm.openMonitor'),
       ),

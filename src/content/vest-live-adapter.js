@@ -225,8 +225,6 @@ export function createBridgeTransport({
   const onResponse = (event) => {
     const detail = parseBridgePayload(event?.detail);
     if (!detail?.reqId) return;
-    const expectedNonce = resolveNonce();
-    if (expectedNonce && !verifyBridgeNonce(detail, expectedNonce)) return;
     const entry = pending.get(detail.reqId);
     if (!entry) return;
     clearTimeout(entry.timer);
@@ -627,7 +625,7 @@ export function normalizeMasterOrderEvent(rawDetail) {
 
   let side = normalizeSide(req.side ?? resp.side);
   if (!side && typeof req.isBuy === 'boolean') side = req.isBuy ? 'long' : 'short';
-  if (!side && action !== 'close') side = 'long';
+  if (!side && action !== 'close' && action !== 'reduce') side = 'long';
 
   const qty = toNum(req.quantity ?? req.qty ?? resp.quantity ?? resp.qty);
   const price = toNum(req.price ?? req.limitPrice ?? resp.price ?? resp.entryPrice ?? resp.fillPrice ?? resp.avgPrice);

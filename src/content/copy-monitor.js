@@ -6,7 +6,7 @@
 import { DEFAULT_THEME, DEFAULT_COPY_MONITOR_MODE } from '../shared/constants.js';
 import { t } from '../shared/i18n.js';
 import { fmtUsd, fmtNum, fmtQty, parseNumber } from '../shared/format.js';
-import { buildExecutionModePatch, isFeatureActive } from '../shared/settings.js';
+import { buildExecutionModePatch, buildFeatureTogglePatch, isFeatureActive, isCopierLive } from '../shared/settings.js';
 import {
   summarizeAccounts,
   applyAccountAction,
@@ -51,7 +51,7 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
 
   function isLiveRequested() {
     if (!settings) return false;
-    return settings.liveExecution === true || settings.copier?.liveExecution === true;
+    return isCopierLive(settings);
   }
 
   function isLiveConnected() {
@@ -457,7 +457,7 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
 
   function setMode(nextMode) {
     if (nextMode === 'hidden') {
-      saveSettings({ copyMonitorEnabled: false });
+      saveSettings(buildFeatureTogglePatch(settings, 'copyMonitorEnabled', false));
       return;
     }
     mode = nextMode;

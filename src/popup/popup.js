@@ -15,7 +15,16 @@ import {
   NEWS_TRANSLATE_ENGINES,
   DEFAULT_NEWS_TRANSLATE_ENGINE,
 } from '../shared/constants.js';
-import { loadSettings, saveSettings, isConsentValid, buildWithdrawPatch, buildExecutionModePatch } from '../shared/settings.js';
+import {
+  loadSettings,
+  saveSettings,
+  isConsentValid,
+  isCopierLive,
+  isAutoBeLive,
+  buildWithdrawPatch,
+  buildExecutionModePatch,
+  buildFeatureTogglePatch,
+} from '../shared/settings.js';
 import { parseNumber } from '../shared/format.js';
 import { buildSanitizedDiagnostics, formatDiagnosticsMarkdown, buildGitHubIssueUrl, MAX_DIAGNOSTICS_ERRORS } from '../shared/diagnostics.js';
 import { ERROR_LOG_KEY, getErrorLog, clearErrorLog, installGlobalErrorCapture } from '../shared/error-log.js';
@@ -261,7 +270,9 @@ function render() {
   }
 
   // Execution mode badge & 1-click switcher (LIVE emerald/amber vs DRY-RUN blue)
-  const isLive = settings.liveExecution === true || settings.copier?.liveExecution === true;
+  const copierLive = isCopierLive(settings);
+  const autoBeLive = isAutoBeLive(settings);
+  const isLive = copierLive || autoBeLive;
   const execBadge = $('#exec-mode-badge');
   const execSwitchBtn = $('#toggle-exec-mode');
   if (execBadge) {
@@ -274,7 +285,7 @@ function render() {
   }
   for (const el of document.querySelectorAll('[data-mode-badge]')) {
     const scope = el.dataset.modeBadge;
-    const scopeLive = scope === 'autoBe' ? settings.autoBe?.liveExecution === true : settings.copier?.liveExecution === true;
+    const scopeLive = scope === 'autoBe' ? autoBeLive : copierLive;
     el.textContent = scopeLive ? 'LIVE' : 'DRY-RUN';
     el.className = `badge ${scopeLive ? 'live' : 'dry'}`;
   }
@@ -389,14 +400,7 @@ function wire() {
   $('#locale').addEventListener('change', (e) => saveSettings({ locale: normalizeLocale(e.target.value) }));
   for (const box of document.querySelectorAll('input[data-flag]')) {
     box.addEventListener('change', () => {
-      if (box.dataset.flag === 'couponSwapEnabled') {
-        saveSettings({
-          couponSwapEnabled: box.checked,
-          features: { ...(settings?.features || {}), couponSwap: box.checked },
-        });
-      } else {
-        saveSettings({ [box.dataset.flag]: box.checked });
-      }
+      saveSettings(buildFeatureTogglePatch(settings, box.dataset.flag, box.checked));
     });
   }
   $('#partner-toggle')?.addEventListener('click', () => {
@@ -406,7 +410,7 @@ function wire() {
   for (const box of document.querySelectorAll('input[data-feature]')) {
     box.addEventListener('change', () => {
       if (!settings) return;
-      saveSettings({ features: { ...(settings.features || {}), [box.dataset.feature]: box.checked } });
+      saveSettings(buildFeatureTogglePatch(settings, box.dataset.feature, box.checked));
     });
   }
   for (const box of document.querySelectorAll('input[data-tweak]')) {
@@ -420,7 +424,7 @@ function wire() {
   });
   $('#toggle-exec-mode')?.addEventListener('click', () => {
     if (!settings) return;
-    const nextLive = !(settings.liveExecution === true || settings.copier?.liveExecution === true);
+    const nextLive = !(isCopierLive(settings) || isAutoBeLive(settings));
     saveSettings(buildExecutionModePatch(settings, nextLive)).then(() => {
       flashMessage(t(loc(), nextLive ? 'mode.switchedLive' : 'mode.switchedDryRun'));
     });

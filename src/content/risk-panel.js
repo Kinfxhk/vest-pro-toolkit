@@ -15,7 +15,14 @@ import { t, SUPPORTED_LOCALES, LOCALE_LABELS, normalizeLocale } from '../shared/
 import { calcRiskMetrics, calcQtyFromRisk, getSizeDecimals, getPriceDecimals } from '../shared/risk-math.js';
 import { fmtUsd, fmtNum, fmtPct, fmtQty, parseNumber } from '../shared/format.js';
 import { findSymbolSpec } from '../shared/data-sources.js';
-import { isFeatureActive, DOCK_POSITIONS, buildExecutionModePatch } from '../shared/settings.js';
+import {
+  isFeatureActive,
+  isCopierLive,
+  isAutoBeLive,
+  DOCK_POSITIONS,
+  buildExecutionModePatch,
+  buildFeatureTogglePatch,
+} from '../shared/settings.js';
 import { buildSanitizedDiagnostics, formatDiagnosticsMarkdown, buildGitHubIssueUrl, MAX_DIAGNOSTICS_ERRORS } from '../shared/diagnostics.js';
 import { getErrorLog, clearErrorLog } from '../shared/error-log.js';
 import {
@@ -694,7 +701,7 @@ export function createHud({
         type: 'button',
         class: 'vpt-btn vpt-btn-xs',
         onClick: () => {
-          const nextLive = !(ctx.settings.liveExecution === true);
+          const nextLive = !(isCopierLive(ctx.settings) || isAutoBeLive(ctx.settings));
           saveSettings(buildExecutionModePatch(ctx.settings, nextLive));
           showToast({
             message: tr(nextLive ? 'mode.switchedLive' : 'mode.switchedDryRun'),
@@ -756,6 +763,7 @@ export function createHud({
 
     const toggleDefs = [
       ['hudVisible', tr('popup.feat.hudVisible')],
+      ['riskPanelEnabled', tr('popup.feat.risk')],
       ['translationEnabled', tr('popup.feat.translation')],
       ['newsTranslateEnabled', tr('popup.feat.newsTranslate')],
       ['redFolderEnabled', tr('popup.feat.redFolder')],
@@ -769,14 +777,7 @@ export function createHud({
     const toggleEls = toggleDefs.map(([flag, label]) => {
       const box = h('input', { type: 'checkbox' });
       box.addEventListener('change', () => {
-        if (flag === 'couponSwapEnabled') {
-          saveSettings({
-            couponSwapEnabled: box.checked,
-            features: { ...(ctx.settings?.features || {}), couponSwap: box.checked },
-          });
-        } else {
-          saveSettings({ [flag]: box.checked });
-        }
+        saveSettings(buildFeatureTogglePatch(ctx.settings, flag, box.checked));
       });
       toggleBoxes[flag] = box;
       return h('label', { class: 'vpt-check' }, box, h('span', {}, label));
@@ -1003,7 +1004,7 @@ export function createHud({
 
     function sync() {
       const s = ctx.settings;
-      const isLive = s.liveExecution === true || s.copier?.liveExecution === true;
+      const isLive = isCopierLive(s) || isAutoBeLive(s);
       execModeBadge.textContent = isLive ? tr('mode.live') : tr('mode.dryRun');
       execModeBadge.className = `vpt-mode-badge ${isLive ? 'vpt-mode-live' : 'vpt-mode-dry'}`;
       execSwitchBtn.textContent = isLive ? tr('mode.switchToDryRun') : tr('mode.switchToLive');
@@ -1030,7 +1031,7 @@ export function createHud({
       chartVisualsSection.sync();
       partnerCodesSection.sync();
       compactModeBox.checked = s.uiTweaks?.compactMode === true;
-      accountAccentBarBox.checked = s.uiTweaks?.accountAccentBar !== false;
+      accountAccentBarBox.checked = s.uiTweaks?.accountAccentBar === true;
       const lockCtrl = getAccountLock?.();
       const lockState = lockCtrl?.getState?.();
       if (lockState?.locked) {
@@ -1332,7 +1333,7 @@ export function createHud({
 
     const tabBar = h('div', { class: 'vpt-tabs' });
     for (const [id, label] of tabs) {
-      const isLiveTab = (id === 'autoBe' && s.autoBe?.liveExecution === true) || (id === 'copier' && s.copier?.liveExecution === true);
+      const isLiveTab = (id === 'autoBe' && isAutoBeLive(s)) || (id === 'copier' && isCopierLive(s));
       tabBtns[id] = h(
         'button',
         { type: 'button', class: 'vpt-tab', onClick: () => show(id) },
@@ -1380,8 +1381,9 @@ export function createHud({
         isFeatureActive(s, 'accountLock'),
         isFeatureActive(s, 'autoBe'),
         isFeatureActive(s, 'tradeCopier'),
-        s.autoBe?.liveExecution === true,
-        s.copier?.liveExecution === true,
+        s.executionMode,
+        isAutoBeLive(s),
+        isCopierLive(s),
       ].join('|');
       if (key !== uiKey) {
         uiKey = key;

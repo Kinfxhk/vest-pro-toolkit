@@ -2,7 +2,7 @@
 // Zero telemetry: the only chrome.* usage is local storage, plus one refresh message to our own service worker.
 import { CACHE_KEYS, MSG } from '../shared/constants.js';
 import { ERROR_LOG_KEY, installGlobalErrorCapture, recordError } from '../shared/error-log.js';
-import { loadSettings, saveSettings, isConsentValid, isFeatureActive } from '../shared/settings.js';
+import { loadSettings, saveSettings, isConsentValid, isFeatureActive, isCopierLive, isAutoBeLive } from '../shared/settings.js';
 import { DEFAULT_CHART_VISUALS, normalizeChartVisuals } from '../shared/chart-visuals.js';
 import { WORKSPACES_STORAGE_KEY, loadWorkspaces, saveWorkspaces, getWorkspaceColorHex } from '../shared/workspaces.js';
 import { findSymbolSpec } from '../shared/data-sources.js';
@@ -32,8 +32,6 @@ import {
   dispatchBridgeCommand,
   dispatchBridgeTeardown,
   parseBridgePayload,
-  verifyBridgeNonce,
-  getBridgeNonce,
 } from './vest-live-adapter.js';
 
 const CONTEXT_CHECK_INTERVAL_MS = 3000;
@@ -190,8 +188,7 @@ export function createController() {
   function onBridgeReady(event) {
     if (!ensureContextOrTeardown()) return;
     const detail = parseBridgePayload(event?.detail);
-    const expectedNonce = getBridgeNonce();
-    if (expectedNonce && detail && !verifyBridgeNonce(detail, expectedNonce)) return;
+    if (!detail || detail.ready !== true) return;
     syncChartVisuals();
     f.accountLock?.syncBridge?.();
   }
@@ -237,8 +234,8 @@ export function createController() {
 
   function syncEngineAdapters() {
     if (!settings) return;
-    const copierLive = (settings.copier?.liveExecution === true || settings.liveExecution === true) && hasVestSession && !!liveAdapter;
-    const autoBeLive = (settings.autoBe?.liveExecution === true || settings.liveExecution === true) && hasVestSession && !!liveAdapter;
+    const copierLive = isCopierLive(settings) && hasVestSession && !!liveAdapter;
+    const autoBeLive = isAutoBeLive(settings) && hasVestSession && !!liveAdapter;
 
     engines.copier.adapter = copierLive ? createVestLiveOrderAdapter(liveAdapter) : simOrderAdapter;
     engines.copier.resolveFollowerPosition = copierLive
@@ -259,8 +256,7 @@ export function createController() {
   function onSessionState(event) {
     if (!ensureContextOrTeardown()) return;
     const detail = parseBridgePayload(event?.detail);
-    const expectedNonce = getBridgeNonce();
-    if (!detail || (expectedNonce && !verifyBridgeNonce(detail, expectedNonce))) return;
+    if (!detail) return;
     if ((detail.hasSession === true || detail.hasPrimarySession === true) && !hasVestSession) {
       hasVestSession = true;
       cachedBridgeStatus.hasPrimarySession = true;
@@ -274,8 +270,7 @@ export function createController() {
     if (!settings || !isConsentValid(settings) || !isFeatureActive(settings, 'tradeCopier')) return;
 
     const detail = parseBridgePayload(event?.detail);
-    const expectedNonce = getBridgeNonce();
-    if (!detail || (expectedNonce && !verifyBridgeNonce(detail, expectedNonce))) return;
+    if (!detail) return;
 
     const masterEvt = normalizeMasterOrderEvent(detail);
     if (!masterEvt) return;
