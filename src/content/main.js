@@ -522,13 +522,17 @@ export function createController() {
       f.coupon = null;
     }
 
-    // Red Folder banner
-    if (isFeatureActive(settings, 'redFolder')) {
-      f.redFolder ||= createRedFolder();
-      f.redFolder.update({ settings, econCalendar: econ });
-    } else if (f.redFolder) {
-      f.redFolder.destroy();
-      f.redFolder = null;
+    // Red Folder banner (isolated so any calendar/DOM edge case can NEVER block Copy Monitor or HUD)
+    try {
+      if (isFeatureActive(settings, 'redFolder')) {
+        f.redFolder ||= createRedFolder();
+        f.redFolder.update({ settings, econCalendar: econ });
+      } else if (f.redFolder) {
+        f.redFolder.destroy();
+        f.redFolder = null;
+      }
+    } catch (err) {
+      recordError('red-folder', err);
     }
 
     // Independent Floating Trade Copy Monitor Window

@@ -399,7 +399,11 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
 
   function isInteractiveControlFocused() {
     const active = globalThis.document?.activeElement;
-    if (!active || !root || !isInteractiveControl(active)) return false;
+    if (!active || !root) return false;
+    // Only defer re-render while typing in an INPUT/TEXTAREA inside Copy Monitor;
+    // never freeze PnL updates just because a <select> or button retained focus.
+    const tag = String(active.tagName || '').toUpperCase();
+    if (tag !== 'INPUT' && tag !== 'TEXTAREA') return false;
     return typeof root.contains === 'function' ? root.contains(active) : false;
   }
 
