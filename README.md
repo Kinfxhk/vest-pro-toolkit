@@ -7,28 +7,31 @@
 **免費、開源、零遙測的 Vest Markets 多功能交易助手與中文跟單監控套件**
 *Free, Open-Source, Zero-Telemetry Multi-Language Toolkit & Copy Monitor for [Vest Markets](https://next.vestmarkets.com/)*
 
-`Public Beta v1.2.8-beta.1` · `Chrome & Firefox Manifest V3` · `MIT License` · `Zero Telemetry` · `226/226 Tests Passing` · `4-Tab Categorized Settings` · `Dynamic Island Copy Monitor` · `Zero-Obstruction Header Docking` · `Persistent Capsule Toggle` · `Real Mobile/Tablet Window` · `SC/EN -> TC Auto-Translation` · `Minimalist Defaults` · `Chart Visuals` · `Vest Native Theme` · `6 Locales`
+`Public Beta v1.3.0-beta.1` · `Chrome & Firefox Manifest V3` · `MIT License` · `Zero Telemetry` · `100% Full-Page SC/EN -> TC` · `Anti-Sleep Keep-Awake` · `Local MCP Bridge (127.0.0.1)` · `4-Tab Categorized Settings` · `Dynamic Island Copy Monitor` · `Zero-Obstruction Header Docking` · `Chart Visuals` · `Vest Native Theme` · `6 Locales`
 
 </div>
 
 ---
 
-> **公測版本聲明｜Public Beta Notice（v1.2.8-beta.1）**
-> 本版本為 **v1.2.8-beta.1 分類設定分頁與對齊視覺拋光版（Categorized Settings Sub-Tabs + Alignment Polish）**：徹底重構 HUD **設定 / Settings** 頁面，引入 Vest 原生四段分類子分頁列（**一般 / General**、**功能開關 / Modules**、**圖表視覺 / Chart**、**支援與診斷 / Support**），同一次工作階段自動記住目前子分頁；將模組開關整潔分組為「核心功能（預設開啟）」與「進階選配（按需開啟）」；全面升級控制項對齊系統——所有開關列固定左右對齊絕不換行、所有滑桿改為獨立兩行佈局（上行標籤＋等寬數值膠囊、下行全寬軌道無垂直偏移）、全寬下拉選單零裁切、預設按鈕列等寬格線對齊。
+> **公測版本聲明｜Public Beta Notice（v1.3.0-beta.1）**
+> 本版本為 **v1.3.0-beta.1（100% 全頁繁體翻譯 ＋ 交易防休眠 Keep-Awake ＋ 本機 AI/MCP 橋接與內建教學）**：
+> 1. **100% 全頁無卡頓繁中翻譯**：將翻譯掃描升級為「每批 200 節點 + 16ms 非同步分批續掃（單輪上限 3,000 節點）」，補齊 Vest 實盤介面詞彙與 550+ 簡繁字元映射，確保整個頁面零簡體殘留且絕不卡住 K 線圖表。
+> 2. **Anti-Tab-Sleep 交易防休眠（`features.keepAwake`，預設開啟）**：結合 Screen Wake Lock、無害 Web Lock 與每 25 秒本機 MV3 Service Worker 心跳，零音訊、零聯網、開關即時乾淨釋放，並於「一般」設定提供 `chrome://settings/performance` 一鍵複製白名單提示。
+> 3. **本機 AI / MCP 橋接伺服器（`mcp/vest-mcp-server.mjs`，預設關閉）**：零外部依賴 Node 20+ stdio MCP 伺服器，嚴格僅綁定 `127.0.0.1` 並以隨機 Token 驗證，開放 7 個安全工具（查帳、查倉、查/改跟單、受控落單/平倉/全平）；落單工具預設唯讀（`allowTrade: false`），強制檢查單筆上限（預設 `$100`）、緊急停止與分頁鎖帳，Vest Token 絕不離開瀏覽器 RAM。設定 →「支援與診斷」內建 3 步教學與一鍵複製 MCP JSON。
 >
-> *This is **v1.2.8-beta.1 (Categorized Settings Sub-Tabs + Alignment Polish)** by **KINFX / Propfirms Drama** (codename Project Usurper). Reorganizes the HUD Settings panel into a crisp Vest-native 4-tab segmented bar (**General**, **Modules**, **Chart**, **Support**) with in-memory session persistence, groups toggles cleanly into **Core Modules (Default ON)** and **Optional Modules (On Demand)**, and polishes control alignment across the HUD (non-wrapping toggle rows, dedicated 2-line slider blocks with tabular-nums value pills and zero-offset thumbs, full-width non-clipping `<select>` dropdowns, and equal-width grid preset button rows).*
+> *This is **v1.3.0-beta.1 (100% Full-Page SC/EN->TC Translation + Anti-Sleep Keep-Awake + Local MCP Server & In-App Setup Guide)** by **KINFX / Propfirms Drama** (codename Project Usurper). Upgrades UI translation to smooth chunked async scanning (200 nodes per 16ms chunk, up to 3,000 nodes/pass) with expanded Vest SC->TC glossary & 550+ character coverage, adds zero-network Anti-Tab-Sleep Keep-Awake (`features.keepAwake: true` by default), and introduces an opt-in zero-dependency local-only (`127.0.0.1`) MCP server (`mcp/vest-mcp-server.mjs`) with an in-app 3-step setup guide, read-only default, and hard notional/Kill-Switch/Account-Lock risk gates.*
 
 ---
 
 ## 快速下載與安裝 / Quick Download & Install（1 分鐘完成）
 
 ### ⬇️ 第一步：直接下載插件套件（Chrome ZIP / Firefox XPI）
-- 👉 **[一鍵下載 Chrome 公測版 ZIP（vest-pro-toolkit-v1.2.8-beta.1-chrome.zip）](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.2.8-beta.1/vest-pro-toolkit-v1.2.8-beta.1-chrome.zip)**
-- 👉 **[一鍵下載 Firefox 公測版 XPI（vest-pro-toolkit-v1.2.8-beta.1-firefox.xpi）](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.2.8-beta.1/vest-pro-toolkit-v1.2.8-beta.1-firefox.xpi)**
-*(或前往 [Releases 頁面](https://github.com/Kinfxhk/vest-pro-toolkit/releases/tag/v1.2.8-beta.1) 下載；右鍵點擊連結選「另存連結為…」即可直接保存。)*
+- 👉 **[一鍵下載 Chrome 公測版 ZIP（vest-pro-toolkit-v1.3.0-beta.1-chrome.zip）](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.3.0-beta.1/vest-pro-toolkit-v1.3.0-beta.1-chrome.zip)**
+- 👉 **[一鍵下載 Firefox 公測版 XPI（vest-pro-toolkit-v1.3.0-beta.1-firefox.xpi）](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.3.0-beta.1/vest-pro-toolkit-v1.3.0-beta.1-firefox.xpi)**
+*(或前往 [Releases 頁面](https://github.com/Kinfxhk/vest-pro-toolkit/releases/tag/v1.3.0-beta.1) 下載；右鍵點擊連結選「另存連結為…」即可直接保存。)*
 
 ### 🧩 第二步：載入到 Chrome / Brave / Edge
-1. **解壓縮**剛下載的 `vest-pro-toolkit-v1.2.8-beta.1-chrome.zip`（Mac 雙擊 / Windows 右鍵「全部解壓縮」），會出現一個叫 **`vest-pro-toolkit-chrome`** 的資料夾（裡面只有插件檔案，已幫你整理好）。
+1. **解壓縮**剛下載的 `vest-pro-toolkit-v1.3.0-beta.1-chrome.zip`（Mac 雙擊 / Windows 右鍵「全部解壓縮」），會出現一個叫 **`vest-pro-toolkit-chrome`** 的資料夾（裡面只有插件檔案，已幫你整理好）。
 2. 在瀏覽器網址列輸入 **`chrome://extensions`** 並按 Enter。
 3. 打開頁面右上角的 **「開發人員模式（Developer mode）」** 開關。
 4. 點擊左上角的 **「載入未封裝項目（Load unpacked）」**，直接選取剛才解壓出來的整個 **`vest-pro-toolkit-chrome`** 資料夾（不用再點進子資料夾）→ 按「選取」。
@@ -37,7 +40,7 @@
    - **「先看一下（安全模擬模式）/ Preview First (Dry-Run Mode)」**：啟用所有介面、計算器、翻譯、自選與紅色新聞功能，跟單與自動保本維持安全模擬模式，隨時可一鍵切換為實盤。
    - **「暫時退出 / Decline & Exit」**：關閉彈窗，本次不啟用任何功能（隨時可由彈窗或右下角膠囊重新開啟）。
 
-> *Quick English Install (Chrome/Brave/Edge): Download [`vest-pro-toolkit-v1.2.8-beta.1-chrome.zip`](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.2.8-beta.1/vest-pro-toolkit-v1.2.8-beta.1-chrome.zip) → unzip to get `vest-pro-toolkit-chrome/` → open `chrome://extensions` → toggle **Developer mode** ON → click **Load unpacked** and select `vest-pro-toolkit-chrome/` → visit `next.vestmarkets.com` and choose **Accept & Enable Live**, **Preview First (Dry-Run Mode)**, or **Decline & Exit**. For **Firefox 121+**, download [`vest-pro-toolkit-v1.2.8-beta.1-firefox.xpi`](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.2.8-beta.1/vest-pro-toolkit-v1.2.8-beta.1-firefox.xpi) or see the Firefox installation section below.*
+> *Quick English Install (Chrome/Brave/Edge): Download [`vest-pro-toolkit-v1.3.0-beta.1-chrome.zip`](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.3.0-beta.1/vest-pro-toolkit-v1.3.0-beta.1-chrome.zip) → unzip to get `vest-pro-toolkit-chrome/` → open `chrome://extensions` → toggle **Developer mode** ON → click **Load unpacked** and select `vest-pro-toolkit-chrome/` → visit `next.vestmarkets.com` and choose **Accept & Enable Live**, **Preview First (Dry-Run Mode)**, or **Decline & Exit**. For **Firefox 121+**, download [`vest-pro-toolkit-v1.3.0-beta.1-firefox.xpi`](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.3.0-beta.1/vest-pro-toolkit-v1.3.0-beta.1-firefox.xpi) or see the Firefox installation section below.*
 
 ---
 
@@ -94,7 +97,7 @@ An open-source Chrome & Firefox WebExtension (Manifest V3) for [Vest Markets](ht
 
 > *註：同類工具 A 代表主流閉源瀏覽器跟單擴充，同類工具 B 代表常見收費／社群跟單腳本；下表僅以常見公開功能形態作一般參考，實際規格以各工具最新發佈為準。*
 
-| 功能項目 / Feature | **Vest Pro Toolkit**<br>(`v1.2.8-beta.1`) | 同類工具 A<br>*(閉源跟單擴充)* | 同類工具 B<br>*(收費／社群腳本)* |
+| 功能項目 / Feature | **Vest Pro Toolkit**<br>(`v1.3.0-beta.1`) | 同類工具 A<br>*(閉源跟單擴充)* | 同類工具 B<br>*(收費／社群腳本)* |
 |---|:---:|:---:|:---:|
 | 免費且 MIT 全開源（源碼公開可審計）<br>*Free & MIT Open Source* | **✓** | ✗ | ✗ |
 | 零遙測・零第三方伺服器・Token 僅留分頁 RAM<br>*Zero Telemetry / RAM-Only Token* | **✓** | 部分 | ✗ |
@@ -134,7 +137,26 @@ An open-source Chrome & Firefox WebExtension (Manifest V3) for [Vest Markets](ht
 | **全模組獨立開關與非遮擋佈局**<br>Universal Toggles & Layout Safety | `src/popup/*`, `src/content/styles.css`, `src/shared/data-sources.js` | 每個視窗與功能（HUD、介面翻譯、公告翻譯、紅色新聞、自選組合、跟單監控、Auto-BE、Copier、支持碼 `LQKINFX`）皆可於 Popup 與 HUD 獨立開關。內建雙向合約別名映射（`NQ-PERP` ↔ `NDX-USD-PERP`、`ES-PERP` ↔ `SPX-USD-PERP`、`RTY-PERP` ↔ `RTY-USD-PERP`），預設停靠避開 Vest 圖表與右側下單區。 |
 | **透明支持碼機制 (`LQKINFX`) ＋ 合作平台優惠碼卡片**<br>Transparent Support Code & Zero-Risk Partner Codes Card | `src/content/consent.js`, `src/content/coupon-swap.js`, `src/shared/partner-codes.js`, `src/content/phase2-panels.js`, `src/popup/popup.js` | 首次使用須閱讀並捲動同意條款後才啟用所有功能。於 `next.vestmarkets.com` 結帳頁自動套用 `LQKINFX`（記住原代碼並即時彈出含 **還原 / Undo** 按鈕的提示，手動輸入或聚焦即停，絕不代點「套用」或付款）。另於彈窗及設定內建可折疊、可隱藏的「支持免費開源 · 合作平台優惠碼」卡片（9 間已核實 KINFX 合作平台，純點擊／複製，零跨站權限與注入）。 |
 | **私隱優先 GitHub 問題回報與本機去敏錯誤日誌**<br>Privacy-First Issue Reporting & Local Error Log | `src/shared/diagnostics.js`, `src/shared/error-log.js`, `.github/ISSUE_TEMPLATE/*` | 內建「前往 GitHub 回報」、「複製匿名診斷資料」及「檢視／清除本機錯誤日誌」控制項。僅於本機 `chrome.storage.local` 保留最多 50 筆（診斷附帶最近 8 筆）擴充功能專屬的去敏錯誤紀錄，**自動遮蔽 Token、JWT、電郵、URL 查詢字串、`0x` 地址及 6 位以上長數字，嚴格排除任何賬戶結餘、跟隨賬戶、價位或持倉**。 |
+| **交易防休眠保持喚醒**<br>Anti-Tab-Sleep Keep-Awake | `src/content/keep-awake.js`, `src/background.js` | 預設開啟（`features.keepAwake: true`）。透過 Screen Wake Lock（視窗可見時自動獲取／恢復）、無害 Web Lock 與每 25 秒本機 MV3 Service Worker 心跳防止分頁睡眠斷線；零聯網、零音訊、關閉即時釋放，並於設定提供 `chrome://settings/performance` 白名單複製提示。 |
+| **本機 AI / MCP 橋接伺服器**<br>Local MCP Server & Bridge | `mcp/vest-mcp-server.mjs`, `src/shared/mcp-config.js`, `src/content/mcp-bridge.js` | 預設關閉（`features.mcpBridge: false`）。零依賴 Node 20+ stdio MCP 伺服器，僅綁定 `127.0.0.1` 並以隨機 Token 驗證，開放 7 個工具（查帳、查倉、查/改跟單、受控落單/平倉/全平）。預設唯讀（`allowTrade: false`），落單強制受名義上限（預設 `$100`）、緊急停止與分頁鎖帳保護；設定 →「支援與診斷」內建一鍵複製 MCP JSON。 |
 | **唯讀新版本通知（不自動更新）**<br>Read-Only Update Notifier | `src/shared/update-checker.js`, `src/content/phase2-panels.js`, `src/popup/popup.js` | 僅在同意條款且啟用「新版本提示」時，每 12 小時以不帶 Cookie 的公開唯讀 GET 檢查 GitHub Releases 是否有新版本，**絕不自動下載、絕不自動更新、絕不自動開頁**。通知列提供「前往 GitHub 查看」、「略過此版本」與「不再提示」，亦可於設定／彈窗完全關閉。 |
+
+---
+
+## 本機 AI / MCP 橋接（Claude Desktop / Cursor / Hermes）
+
+`mcp/vest-mcp-server.mjs` 為零外部依賴的 Node 20+ 本機 MCP stdio 伺服器，僅綁定 `127.0.0.1`（預設埠 `39123`），絕不監聽 `0.0.0.0` 或對外開放。Vest 登入 Token 始終留在瀏覽器分頁 RAM 內，AI 僅能透過授權的 7 個工具與插件互動：
+
+- **唯讀工具**：`vest_list_accounts`、`vest_get_positions`、`vest_get_copier_config`
+- **跟單設定**：`vest_set_copier_followers`
+- **受控交易（預設關閉，需開啟 `allowTrade` 並強制驗證 `notionalUsd <= maxOrderNotionalUsd`、Account Lock 與 Kill-Switch）**：`vest_open_order`、`vest_close_position`、`vest_flatten_all`
+
+快速接駁 3 步驟：
+1. 於 Vest 交易頁打開 HUD **設定 → 支援與診斷 →「AI / MCP 本機接入與教學」**，打開「啟用本機 MCP 橋接」。
+2. 點擊 **「一鍵複製 MCP 設定 JSON」**，貼入 Claude Desktop / Cursor / Hermes 的 `mcpServers` 設定並將 `args[0]` 改為本機 `mcp/vest-mcp-server.mjs` 的絕對路徑。
+3. 重新載入你的 AI 客戶端，即可讓 AI 查倉、調整跟單或於單筆上限內受控落單。
+
+> *Local MCP Bridge (`mcp/vest-mcp-server.mjs`): Zero-dependency Node 20+ stdio MCP server strictly bound to `127.0.0.1` (default port `39123`, authenticated via `VPT_MCP_TOKEN`). Disabled by default (`features.mcpBridge: false`, `allowTrade: false`). Enable in HUD Settings → Support → AI / MCP Local Bridge and click **Copy MCP Config JSON**.*
 
 ---
 
@@ -160,7 +182,7 @@ node tools/build-packages.mjs
 
 這會於 `dist/` 建立：
 - `dist/vest-pro-toolkit-firefox/`（已將 `manifest.firefox.json` 複製為 `manifest.json` 的乾淨插件資料夾）
-- `dist/vest-pro-toolkit-v1.2.8-beta.1-firefox.xpi`（Firefox 封裝檔）
+- `dist/vest-pro-toolkit-v1.3.0-beta.1-firefox.xpi`（Firefox 封裝檔）
 
 ### 方式一：標準版 Firefox 121+（載入暫用附加元件 / Load Temporary Add-on）
 1. 在 Firefox 網址列輸入 **`about:debugging#/runtime/this-firefox`** 並按 Enter。
@@ -170,7 +192,7 @@ node tools/build-packages.mjs
 
 ### 方式二：Firefox Developer Edition / Nightly（安裝 `.xpi` 檔）
 1. 於 `about:config` 將 `xpinstall.signatures.required` 設為 `false`（未簽署公測包所需）。
-2. 開啟 **`about:addons`** → 點擊右上角齒輪圖示 → **「從檔案安裝附加元件…（Install Add-on From File…）」** → 選取 **`dist/vest-pro-toolkit-v1.2.8-beta.1-firefox.xpi`**（或直接拖曳 `.xpi` 至視窗）。
+2. 開啟 **`about:addons`** → 點擊右上角齒輪圖示 → **「從檔案安裝附加元件…（Install Add-on From File…）」** → 選取 **`dist/vest-pro-toolkit-v1.3.0-beta.1-firefox.xpi`**（或直接拖曳 `.xpi` 至視窗）。
 
 > **Firefox 公告翻譯提示 / Note on Announcement Translation in Firefox:**
 > Firefox 並未內建 Chrome 的本機 `Translator` API；於 Firefox 開啟公告／新聞翻譯時，插件會自動提示並引導你於設定中切換為可選的 **Google Free** 或 **DeepL Free**（並於擴充功能彈出視窗點按授權可選網域權限）。

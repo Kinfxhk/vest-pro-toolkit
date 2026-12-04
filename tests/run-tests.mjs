@@ -44,6 +44,10 @@ const partnerCodes = await src('shared/partner-codes.js');
 const phase2Panels = await src('content/phase2-panels.js');
 const copyMonitorMod = await src('content/copy-monitor.js');
 const redFolderMod = await src('content/red-folder.js');
+const keepAwakeMod = await src('content/keep-awake.js');
+const mcpConfigMod = await src('shared/mcp-config.js');
+const mcpBridgeMod = await src('content/mcp-bridge.js');
+const mcpServerMod = await import(pathToFileURL(join(ROOT, 'mcp/vest-mcp-server.mjs')).href);
 
 const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) <= eps, `expected ${a} ≈ ${b}`);
 
@@ -2163,8 +2167,9 @@ describe('manifest & project hygiene', () => {
       'src/content/risk-panel.js', 'src/content/copy-monitor.js', 'src/content/news-translator.js',
       'src/content/workspace-panel.js', 'src/content/account-lock.js',
       'src/content/viewport-mode.js', 'src/content/red-folder.js', 'src/content/translator.js',
+      'src/content/keep-awake.js', 'src/content/mcp-bridge.js', 'mcp/vest-mcp-server.mjs',
       'src/content/auto-be.js', 'src/content/trade-copier.js', 'src/content/styles.css',
-      'src/shared/workspaces.js', 'src/shared/chart-visuals.js', 'src/shared/partner-codes.js', 'src/shared/copy-monitor-state.js', 'src/shared/watchlist-presets.js', 'src/shared/news-translate.js',
+      'src/shared/workspaces.js', 'src/shared/chart-visuals.js', 'src/shared/partner-codes.js', 'src/shared/mcp-config.js', 'src/shared/copy-monitor-state.js', 'src/shared/watchlist-presets.js', 'src/shared/news-translate.js',
       'src/shared/diagnostics.js', 'src/shared/error-log.js', 'src/shared/risk-math.js', 'src/shared/econ-calendar.js',
       'src/shared/update-checker.js', 'src/shared/i18n.js', 'src/shared/glossary.js', 'src/popup/popup.html', 'src/popup/popup.js',
       'src/popup/popup.css', 'tests/run-tests.mjs',
@@ -2191,7 +2196,14 @@ describe('manifest & project hygiene', () => {
       const rel = relative(ROOT, f);
       const text = readFileSync(f, 'utf8');
       const isPageBridge = rel.endsWith('vest-page-bridge.js');
-      assert.ok(!/sendBeacon|new WebSocket|EventSource|gtag|google-analytics|sentry|mixpanel|segment\.io|amplitude/i.test(text), `${rel}: forbidden network/telemetry API`);
+      const isMcpBridge = rel.endsWith('mcp-bridge.js');
+      const isMcpConfig = rel.endsWith('mcp-config.js');
+      assert.ok(!/sendBeacon|EventSource|gtag|google-analytics|sentry|mixpanel|segment\.io|amplitude/i.test(text), `${rel}: forbidden network/telemetry API`);
+      if (!isMcpBridge) {
+        assert.ok(!/new WebSocket/i.test(text), `${rel}: unexpected WebSocket outside opt-in local mcp-bridge.js`);
+      } else {
+        assert.match(text, /isStrictLoopbackWsUrl/, 'mcp-bridge.js must enforce strict 127.0.0.1 loopback validation');
+      }
       if (!isPageBridge) {
         assert.ok(!/XMLHttpRequest/i.test(text), `${rel}: unexpected XMLHttpRequest outside vest-page-bridge.js`);
       }
@@ -2202,6 +2214,8 @@ describe('manifest & project hygiene', () => {
       for (const m of text.matchAll(/\b(?:https?|wss?):\/\/([a-z0-9.-]+)/gi)) {
         const host = m[1].toLowerCase();
         if (host === 'www.w3.org' || host === 'example.com') continue;
+        // Opt-in local MCP bridge strictly permits loopback 127.0.0.1 only in mcp-config.js / mcp-bridge.js.
+        if (host === '127.0.0.1' && (isMcpConfig || isMcpBridge)) continue;
         // github.com is allowed ONLY in diagnostics.js (user-clicked issue links) and update-checker.js (user-clicked release link fallback, never fetched).
         if (host === 'github.com' && (rel.endsWith('diagnostics.js') || rel.endsWith('update-checker.js'))) continue;
         // api.github.com is allowed ONLY in constants.js / update-checker.js as read-only release check (credentials: omit).
@@ -2230,17 +2244,17 @@ describe('manifest & project hygiene', () => {
     assert.match(bg, /MSG\.checkUpdate/);
   });
 
-  it('version bump consistency across manifests, package.json, popup.html, and constants (1.2.8 / v1.2.8-beta.1)', () => {
+  it('version bump consistency across manifests, package.json, popup.html, and constants (1.3.0 / v1.3.0-beta.1)', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
     const ff = JSON.parse(readFileSync(join(ROOT, 'manifest.firefox.json'), 'utf8'));
     const popupHtml = readFileSync(join(ROOT, 'src/popup/popup.html'), 'utf8');
-    assert.equal(manifest.version, '1.2.8');
-    assert.equal(manifest.version_name, '1.2.8-beta.1 (Public Beta)');
-    assert.equal(ff.version, '1.2.8');
-    assert.equal(pkg.version, '1.2.8');
-    assert.equal(constants.EXT_VERSION, '1.2.8');
-    assert.equal(constants.RELEASE_TAG, 'v1.2.8-beta.1');
-    assert.match(popupHtml, /v1\.2\.8-beta\.1/);
+    assert.equal(manifest.version, '1.3.0');
+    assert.equal(manifest.version_name, '1.3.0-beta.1 (Public Beta)');
+    assert.equal(ff.version, '1.3.0');
+    assert.equal(pkg.version, '1.3.0');
+    assert.equal(constants.EXT_VERSION, '1.3.0');
+    assert.equal(constants.RELEASE_TAG, 'v1.3.0-beta.1');
+    assert.match(popupHtml, /v1\.3\.0-beta\.1/);
     assert.ok(manifest.web_accessible_resources[0].resources.includes('src/content/vest-page-bridge.js'));
     assert.ok(ff.web_accessible_resources[0].resources.includes('src/content/vest-page-bridge.js'));
   });
@@ -2258,6 +2272,8 @@ describe('manifest & project hygiene', () => {
       'content/phase2-panels.js',
       'content/red-folder.js',
       'content/translator.js',
+      'content/keep-awake.js',
+      'content/mcp-bridge.js',
       'content/coupon-swap.js',
       'content/consent.js',
     ]) {
@@ -5144,14 +5160,18 @@ describe('v1.2.4-beta.1: Live Real-Account Verified Polish (Fixes 1–4)', () =>
   });
 
   it('Fix 3: formats human-readable Vest account labels, auto-detects active Master account, syncs copier followers, and maintains 6-locale i18n parity', () => {
-    // 1. Human-readable label from exact real Vest active account item
+    // 1. Human-readable label from exact real Vest active account item (1-based: attempt_index + 1)
     assert.equal(
       vestLiveAdapter.formatVestAccountLabel(REAL_VEST_ACCOUNTS_FIXTURE.accounts[0]),
-      'Account 16 ($500)',
+      'Account 17 ($500)',
     );
     assert.equal(
       vestLiveAdapter.formatVestAccountLabel(REAL_VEST_ACCOUNTS_FIXTURE.accounts[2]),
-      'Account 3 ($10K)',
+      'Account 4 ($10K)',
+    );
+    assert.equal(
+      vestLiveAdapter.formatVestAccountLabel({ attempt_index: 14, initial_capital: '500.00000000' }),
+      'Account 15 ($500)',
     );
     assert.equal(
       vestLiveAdapter.formatVestAccountLabel({ id: '04dfa437-9f3b-5b14-806c-77a290b92207' }),
@@ -5165,11 +5185,11 @@ describe('v1.2.4-beta.1: Live Real-Account Verified Polish (Fixes 1–4)', () =>
       { masterAccountId: 'master', followers: [] },
       { livePricesBySymbol: { 'BTC-PERP': 50393.35 }, activeAccountId: '0ac68d81-4421-4c91-9b30-112233445566' },
     );
-    assert.equal(autoMasterRows[0].name, 'Account 16 ($500)');
+    assert.equal(autoMasterRows[0].name, 'Account 17 ($500)');
     assert.equal(autoMasterRows[0].role, 'follower');
-    assert.equal(autoMasterRows[1].name, 'Account 17 ($500)');
+    assert.equal(autoMasterRows[1].name, 'Account 18 ($500)');
     assert.equal(autoMasterRows[1].role, 'master');
-    assert.equal(autoMasterRows[2].name, 'Account 3 ($10K)');
+    assert.equal(autoMasterRows[2].name, 'Account 4 ($10K)');
     assert.equal(autoMasterRows[2].role, 'follower');
 
     // 3. 1-Click "Load My Vest Accounts" builder sets active account as Master & populates all other real accounts
@@ -5179,11 +5199,11 @@ describe('v1.2.4-beta.1: Live Real-Account Verified Polish (Fixes 1–4)', () =>
     });
     assert.ok(synced);
     assert.equal(synced.masterAccountId, '04dfa437-9f3b-5b14-806c-77a290b92207');
-    assert.equal(synced.masterLabel, 'Account 16 ($500)');
+    assert.equal(synced.masterLabel, 'Account 17 ($500)');
     assert.equal(synced.masterEquity, 500);
     assert.equal(synced.followers.length, 2);
     assert.equal(synced.followers[0].accountId, '0ac68d81-4421-4c91-9b30-112233445566');
-    assert.equal(synced.followers[0].label, 'Account 17 ($500)');
+    assert.equal(synced.followers[0].label, 'Account 18 ($500)');
     assert.equal(synced.followers[0].enabled, true);
     assert.equal(synced.followers[0].sizingMode, 'multiplier');
     assert.equal(synced.followers[0].multiplier, 1);
@@ -5195,7 +5215,7 @@ describe('v1.2.4-beta.1: Live Real-Account Verified Polish (Fixes 1–4)', () =>
 
     // sanitizeFollower preserves human-readable label
     const sanitized = settingsMod.sanitizeFollower(synced.followers[0], 0);
-    assert.equal(sanitized.label, 'Account 17 ($500)');
+    assert.equal(sanitized.label, 'Account 18 ($500)');
 
     // 4. 6-locale i18n parity for all new Fix 1 & Fix 3 keys
     const newKeys = [
@@ -6281,5 +6301,676 @@ describe('v1.2.8-beta.1: Categorized 4-Tab Settings Sub-Tabs & Strict Alignment 
     ];
     assert.deepEqual([...chromeManifest.host_permissions].sort(), expectedHosts);
     assert.deepEqual([...ff.host_permissions].sort(), expectedHosts);
+  });
+});
+
+// ====================================================================== v1.3.0-beta.1: 100% Full-Page Translation + Keep-Awake + Local MCP Server & Bridge
+describe('v1.3.0-beta.1: Full-Page Chunked SC->TC Translation, Keep-Awake & Local MCP Bridge', () => {
+  function makeChunkFakeDom() {
+    function makeEl(tag, attrs = {}) {
+      const el = {
+        nodeType: 1,
+        tagName: tag.toUpperCase(),
+        id: attrs.id || '',
+        className: attrs.className || '',
+        dataset: attrs.dataset || {},
+        childNodes: [],
+        parentNode: null,
+        parentElement: null,
+        isConnected: true,
+        append(child) {
+          child.parentNode = el;
+          child.parentElement = el;
+          el.childNodes.push(child);
+          return child;
+        },
+        hasAttribute(name) {
+          return name === 'data-vpt-ui' && el.dataset.vptUi !== undefined;
+        },
+        matches() {
+          return false;
+        },
+        closest() {
+          return null;
+        },
+      };
+      return el;
+    }
+    function makeText(data, parent) {
+      const n = { nodeType: 3, data, parentNode: parent, parentElement: parent, isConnected: true };
+      parent.childNodes.push(n);
+      return n;
+    }
+    return { makeEl, makeText };
+  }
+
+  it('translates >200 nodes completely across 16ms async chunks up to MAX_TOTAL_NODES_PER_PASS and cancels cleanly on stop()', async () => {
+    assert.equal(translatorMod.MAX_NODES_PER_SCAN, 200);
+    assert.equal(translatorMod.MAX_TOTAL_NODES_PER_PASS, 3000);
+    assert.equal(translatorMod.CHUNK_DELAY_MS, 16);
+
+    const { makeEl, makeText } = makeChunkFakeDom();
+    const body = makeEl('body');
+    const container = makeEl('div');
+    body.append(container);
+
+    const texts = [];
+    for (let i = 0; i < 460; i += 1) {
+      const span = makeEl('span');
+      container.append(span);
+      texts.push(makeText(i % 2 === 0 ? '推广' : '剩余最大回撤', span));
+    }
+
+    const tr = translatorMod.createTranslator({
+      getLocale: () => 'zh-HK',
+      root: () => body,
+      doc: () => null,
+      chunkDelayMs: 10,
+    });
+
+    tr.start();
+    // Chunk 1 runs synchronously and caps at 200 nodes to prevent UI jank
+    const afterChunk1 = texts.filter((n) => n.data === '推廣' || n.data === '剩餘最大回撤').length;
+    assert.equal(afterChunk1, 200);
+
+    // Wait for chunks 2 & 3 to finish automatically
+    await new Promise((r) => setTimeout(r, 90));
+    const afterAll = texts.filter((n) => n.data === '推廣' || n.data === '剩餘最大回撤').length;
+    assert.equal(afterAll, 460, 'All 460 nodes across 3 chunks must be translated');
+
+    // stop() restores originals cleanly
+    tr.stop();
+    assert.equal(texts[0].data, '推广');
+    assert.equal(texts[459].data, '剩余最大回撤');
+
+    // Verify stop() cancellation guard: cancelling mid-pass stops subsequent chunks
+    const tr2 = translatorMod.createTranslator({
+      getLocale: () => 'zh-HK',
+      root: () => body,
+      doc: () => null,
+      chunkDelayMs: 25,
+    });
+    tr2.start();
+    assert.equal(texts.filter((n) => n.data === '推廣' || n.data === '剩餘最大回撤').length, 200);
+    tr2.stop();
+    await new Promise((r) => setTimeout(r, 70));
+    assert.equal(texts.filter((n) => n.data === '推廣' || n.data === '剩餘最大回撤').length, 0);
+  });
+
+  it('translates all real Vest Simplified Chinese UI terms cleanly into Traditional Chinese (zh-HK & zh-TW)', () => {
+    const cases = [
+      ['推广', '推廣', '推廣'],
+      ['剩余', '剩餘', '剩餘'],
+      ['剩余最大回撤', '剩餘最大回撤', '剩餘最大回撤'],
+      ['常见', '常見', '常見'],
+      ['常见问题', '常見問題', '常見問題'],
+      ['占用', '佔用', '佔用'],
+      ['仓位占用', '倉位佔用', '倉位佔用'],
+      ['价格', '價格', '價格'],
+      ['数量', '數量', '數量'],
+      ['总计', '總計', '總計'],
+      ['价差', '價差', '價差'],
+      ['在线', '在線', '線上'],
+      ['文档', '文檔', '文件'],
+      ['支持', '支援', '支援'],
+      ['资产', '資產', '資產'],
+      ['历史', '歷史', '歷史'],
+      ['委托', '委託', '委託'],
+      ['强平', '強平', '強平'],
+      ['保证金', '保證金', '保證金'],
+      ['杠杆', '槓桿', '槓桿'],
+      ['余额', '結餘', '餘額'],
+      ['净值', '淨值', '淨值'],
+      ['收益率', '收益率', '收益率'],
+      ['划转', '劃轉', '劃轉'],
+      ['充值', '充值', '儲值'],
+      ['提现', '提款', '提款'],
+      ['设置', '設定', '設定'],
+      ['确认', '確認', '確認'],
+      ['取消', '取消', '取消'],
+      ['全部', '全部', '全部'],
+      ['平仓', '平倉', '平倉'],
+      ['开仓', '開倉', '開倉'],
+      ['持仓', '持倉', '持倉'],
+      ['挂单', '掛單', '掛單'],
+      ['成交', '成交', '成交'],
+      ['订单', '訂單', '委託'],
+      ['止损', '止蝕', '停損'],
+      ['止盈', '止盈', '停利'],
+      ['资金费率', '資金費率', '資金費率'],
+      ['未平仓量', '未平倉量', '未平倉量'],
+      ['深度', '深度', '深度'],
+      ['市价', '市價', '市價'],
+      ['限价', '限價', '限價'],
+    ];
+    for (const [sc, expectedHk, expectedTw] of cases) {
+      assert.equal(glossary.translateUiString(sc, 'zh-HK'), expectedHk, `zh-HK mismatch for "${sc}"`);
+      assert.equal(glossary.translateUiString(sc, 'zh-TW'), expectedTw, `zh-TW mismatch for "${sc}"`);
+    }
+    // Expanded SC->TC fallback converter covers unseen composite strings cleanly
+    assert.equal(glossary.convertSimplifiedToTraditional('推广奖励总计与常见问题', 'zh-HK'), '推廣獎勵總計與常見問題');
+    assert.equal(glossary.convertSimplifiedToTraditional('剩余最大回撤与仓位占用', 'zh-TW'), '剩餘最大回撤與倉位佔用');
+    assert.equal(glossary.convertSimplifiedToTraditional('在线客服支持文档', 'zh-HK'), '在線客服支援文檔');
+    assert.equal(glossary.convertSimplifiedToTraditional('在线客服支持文档', 'zh-TW'), '線上客服支援文件');
+  });
+
+  it('keep-awake.js imports cleanly, defaults features.keepAwake to true, manages Wake Lock + Web Lock + 25s heartbeat, and tears down cleanly', async () => {
+    assert.equal(settingsMod.DEFAULT_FEATURES.keepAwake, true);
+    assert.equal(settingsMod.DEFAULT_SETTINGS.features.keepAwake, true);
+    assert.equal(settingsMod.mergeSettings({}).features.keepAwake, true);
+    assert.equal(settingsMod.mergeSettings({ features: { keepAwake: false } }).features.keepAwake, false);
+    assert.equal(constants.MSG.heartbeat, 'vpt:heartbeat');
+    assert.equal(keepAwakeMod.HEARTBEAT_INTERVAL_MS, 25_000);
+    assert.equal(keepAwakeMod.KEEP_AWAKE_LOCK_NAME, 'vpt-keep-awake');
+    assert.equal(keepAwakeMod.CHROME_PERFORMANCE_SETTINGS_URL, 'chrome://settings/performance');
+
+    const listeners = {};
+    const fakeDoc = {
+      visibilityState: 'visible',
+      addEventListener(ev, fn) {
+        listeners[ev] = fn;
+      },
+      removeEventListener(ev, fn) {
+        if (listeners[ev] === fn) delete listeners[ev];
+      },
+    };
+    let wakeRequests = 0;
+    let wakeReleased = 0;
+    let webLockHeld = false;
+    let webLockResolved = false;
+    const heartbeats = [];
+    const intervals = new Map();
+    let nextTimerId = 1;
+
+    const fakeNav = {
+      wakeLock: {
+        async request(type) {
+          assert.equal(type, 'screen');
+          wakeRequests += 1;
+          return {
+            addEventListener() {},
+            async release() {
+              wakeReleased += 1;
+            },
+          };
+        },
+      },
+      locks: {
+        request(name, _opts, cb) {
+          assert.equal(name, 'vpt-keep-awake');
+          webLockHeld = true;
+          return Promise.resolve(cb({ name })).then(() => {
+            webLockHeld = false;
+            webLockResolved = true;
+          });
+        },
+      },
+    };
+    const fakeRuntime = {
+      id: 'ext-id',
+      async sendMessage(msg) {
+        heartbeats.push(msg);
+        return { ok: true, ts: Date.now() };
+      },
+    };
+
+    const ka = keepAwakeMod.createKeepAwake({
+      doc: () => fakeDoc,
+      nav: () => fakeNav,
+      runtime: () => fakeRuntime,
+      setIntervalFn(fn, ms) {
+        const id = nextTimerId++;
+        intervals.set(id, { fn, ms });
+        return id;
+      },
+      clearIntervalFn(id) {
+        intervals.delete(id);
+      },
+    });
+
+    ka.start();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(ka.isRunning(), true);
+    assert.equal(wakeRequests, 1);
+    assert.equal(webLockHeld, true);
+    assert.equal(heartbeats.length, 1);
+    assert.equal(heartbeats[0].type, 'vpt:heartbeat');
+    assert.equal(intervals.size, 1);
+    assert.equal([...intervals.values()][0].ms, 25_000);
+
+    // Tick interval sends another heartbeat
+    [...intervals.values()][0].fn();
+    assert.equal(heartbeats.length, 2);
+
+    // Stop releases wake lock, web lock, interval & visibility listener cleanly
+    ka.stop();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(ka.isRunning(), false);
+    assert.equal(wakeReleased, 1);
+    assert.equal(webLockResolved, true);
+    assert.equal(intervals.size, 0);
+    assert.equal(listeners.visibilitychange, undefined);
+
+    // Verify background.js handles MSG.heartbeat with { ok: true, ts: Date.now() }
+    const bgSrc = readFileSync(join(ROOT, 'src/background.js'), 'utf8');
+    assert.match(bgSrc, /msg\?\.type\s*===\s*MSG\.heartbeat/);
+    assert.match(bgSrc, /sendResponse\(\{\s*ok:\s*true,\s*ts:\s*Date\.now\(\)\s*\}\)/);
+  });
+
+  it('mcp-config.js enforces DEFAULT_MCP_SETTINGS, strict 127.0.0.1-only URLs, client JSON builder, and hard-risk gates', () => {
+    assert.deepEqual(mcpConfigMod.DEFAULT_MCP_SETTINGS, {
+      enabled: false,
+      port: 39123,
+      token: '',
+      allowTrade: false,
+      maxOrderNotionalUsd: 100,
+    });
+    assert.equal(settingsMod.DEFAULT_FEATURES.mcpBridge, false);
+    assert.equal(settingsMod.mergeSettings({}).mcp.enabled, false);
+    assert.equal(settingsMod.mergeSettings({}).mcp.allowTrade, false);
+    assert.equal(settingsMod.mergeSettings({}).mcp.maxOrderNotionalUsd, 100);
+
+    const tok = mcpConfigMod.generateMcpToken();
+    assert.match(tok, /^[0-9a-f]{32}$/);
+
+    // Strict 127.0.0.1-only URL invariant
+    const wsUrl = mcpConfigMod.buildMcpWsUrl({ port: 39123, token: tok });
+    assert.equal(wsUrl, `ws://127.0.0.1:39123/?token=${tok}`);
+    assert.equal(mcpConfigMod.isStrictLoopbackWsUrl(wsUrl), true);
+    assert.equal(mcpConfigMod.isStrictLoopbackWsUrl(`ws://0.0.0.0:39123/?token=${tok}`), false);
+    assert.equal(mcpConfigMod.isStrictLoopbackWsUrl(`ws://localhost:39123/?token=${tok}`), false);
+    assert.equal(mcpConfigMod.isStrictLoopbackWsUrl(`ws://192.168.1.5:39123/?token=${tok}`), false);
+    assert.equal(mcpConfigMod.isStrictLoopbackWsUrl(`wss://evil.example:39123/?token=${tok}`), false);
+    assert.equal(mcpConfigMod.buildMcpWsUrl({ port: 39123, token: '' }), null);
+
+    // Client config JSON builder
+    const cfgJson = mcpConfigMod.buildMcpClientConfigJson({
+      serverPath: '/abs/path/mcp/vest-mcp-server.mjs',
+      port: 39123,
+      token: tok,
+    });
+    const parsed = JSON.parse(cfgJson);
+    assert.equal(parsed.mcpServers['vest-pro-toolkit'].command, 'node');
+    assert.deepEqual(parsed.mcpServers['vest-pro-toolkit'].args, ['/abs/path/mcp/vest-mcp-server.mjs']);
+    assert.equal(parsed.mcpServers['vest-pro-toolkit'].env.VPT_MCP_PORT, '39123');
+    assert.equal(parsed.mcpServers['vest-pro-toolkit'].env.VPT_MCP_TOKEN, tok);
+
+    // Hard-risk gate: validateMcpOrderRisk
+    assert.deepEqual(
+      mcpConfigMod.validateMcpOrderRisk({ notionalUsd: 50, allowTrade: false, maxOrderNotionalUsd: 100, killSwitch: false }),
+      { allowed: false, reason: 'trade_disabled' },
+    );
+    assert.deepEqual(
+      mcpConfigMod.validateMcpOrderRisk({ notionalUsd: 50, allowTrade: true, maxOrderNotionalUsd: 100, killSwitch: true }),
+      { allowed: false, reason: 'kill_switch_active' },
+    );
+    assert.deepEqual(
+      mcpConfigMod.validateMcpOrderRisk({
+        notionalUsd: 50,
+        allowTrade: true,
+        maxOrderNotionalUsd: 100,
+        killSwitch: false,
+        accountLockMismatch: true,
+      }),
+      { allowed: false, reason: 'account_lock_mismatch' },
+    );
+    assert.deepEqual(
+      mcpConfigMod.validateMcpOrderRisk({ notionalUsd: 100.01, allowTrade: true, maxOrderNotionalUsd: 100, killSwitch: false }),
+      { allowed: false, reason: 'exceeds_max_notional' },
+    );
+    assert.deepEqual(
+      mcpConfigMod.validateMcpOrderRisk({ notionalUsd: 0, allowTrade: true, maxOrderNotionalUsd: 100, killSwitch: false }),
+      { allowed: false, reason: 'invalid_notional' },
+    );
+    assert.deepEqual(
+      mcpConfigMod.validateMcpOrderRisk({ notionalUsd: 100, allowTrade: true, maxOrderNotionalUsd: 100, killSwitch: false }),
+      { allowed: true, reason: null },
+    );
+  });
+
+  it('mcp/vest-mcp-server.mjs exposes 7 MCP tools over JSON-RPC 2.0, binds strictly to 127.0.0.1, and mcp-bridge.js enforces all risk gates', async () => {
+    assert.equal(mcpServerMod.LOCAL_BIND_HOST, '127.0.0.1');
+    assert.equal(mcpServerMod.MCP_TOOLS.length, 7);
+    assert.deepEqual(
+      mcpServerMod.MCP_TOOLS.map((t) => t.name),
+      [
+        'vest_list_accounts',
+        'vest_get_positions',
+        'vest_get_copier_config',
+        'vest_set_copier_followers',
+        'vest_open_order',
+        'vest_close_position',
+        'vest_flatten_all',
+      ],
+    );
+
+    const serverSrc = readFileSync(join(ROOT, 'mcp/vest-mcp-server.mjs'), 'utf8');
+    assert.doesNotMatch(serverSrc, /['"]0\.0\.0\.0['"]/);
+    assert.match(serverSrc, /timingSafeEqual/);
+
+    // JSON-RPC 2.0 initialize / notifications/initialized / tools/list / tools/call
+    const forwarded = [];
+    const rpc = mcpServerMod.createMcpStdioHandler({
+      async callExtensionTool(name, args) {
+        forwarded.push({ name, args });
+        return { ok: true, data: { mocked: name } };
+      },
+    });
+    const initRes = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } });
+    assert.equal(initRes.result.serverInfo.version, '1.3.0');
+    assert.equal(await rpc({ jsonrpc: '2.0', method: 'notifications/initialized' }), null);
+    const listRes = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+    assert.equal(listRes.result.tools.length, 7);
+    const callRes = await rpc({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: { name: 'vest_list_accounts', arguments: {} },
+    });
+    assert.equal(callRes.result.isError, false);
+    assert.equal(forwarded.length, 1);
+    assert.equal(forwarded[0].name, 'vest_list_accounts');
+
+    // Bridge tool dispatcher risk gate checks
+    let savedPatch = null;
+    const placedOrders = [];
+    const baseSettings = settingsMod.mergeSettings({
+      termsAccepted: true,
+      termsVersion: constants.TERMS_VERSION,
+      features: { mcpBridge: true },
+      mcp: { enabled: true, port: 39123, token: mcpConfigMod.generateMcpToken(), allowTrade: false, maxOrderNotionalUsd: 100 },
+    });
+    const fakeAdapter = {
+      async placeOrder(req) {
+        placedOrders.push(req);
+        return { ok: true, data: { orderId: 'ord-1' } };
+      },
+      async fetchActiveAccounts() {
+        return { ok: true, data: [{ accountId: 'acc-1', initial_capital: 5000 }] };
+      },
+      async fetchAccountBalances() {
+        return { ok: true, data: [{ account_id: 'acc-1', balance: 5025, collateral: 0 }] };
+      },
+      async fetchOpenedPositions() {
+        return { ok: true, data: [] };
+      },
+      async fetchTicker24hr() {
+        return { ok: true, data: [{ symbol: 'BTC-PERP', markPrice: 50000 }] };
+      },
+    };
+
+    // 1. Read-only vest_list_accounts works even with allowTrade=false
+    const listAcc = await mcpBridgeMod.handleMcpToolCall('vest_list_accounts', {}, {
+      getSettings: () => baseSettings,
+      liveAdapter: fakeAdapter,
+    });
+    assert.equal(listAcc.ok, true);
+    assert.equal(listAcc.data.accounts[0].balanceUsd, 5025);
+
+    // 2. vest_open_order blocked when allowTrade=false
+    const blockedTrade = await mcpBridgeMod.handleMcpToolCall(
+      'vest_open_order',
+      { symbol: 'BTC-PERP', side: 'long', qty: 0.001, notionalUsd: 50 },
+      { getSettings: () => baseSettings, liveAdapter: fakeAdapter },
+    );
+    assert.equal(blockedTrade.ok, false);
+    assert.equal(blockedTrade.error, 'trade_disabled');
+    assert.equal(placedOrders.length, 0);
+
+    // 3. vest_open_order blocked when notionalUsd > maxOrderNotionalUsd even with allowTrade=true
+    const tradeEnabledSettings = settingsMod.mergeSettings({
+      ...baseSettings,
+      mcp: { ...baseSettings.mcp, allowTrade: true, maxOrderNotionalUsd: 100 },
+    });
+    const overCap = await mcpBridgeMod.handleMcpToolCall(
+      'vest_open_order',
+      { symbol: 'BTC-PERP', side: 'long', qty: 0.01, notionalUsd: 500 },
+      { getSettings: () => tradeEnabledSettings, liveAdapter: fakeAdapter },
+    );
+    assert.equal(overCap.ok, false);
+    assert.equal(overCap.error, 'exceeds_max_notional');
+    assert.equal(placedOrders.length, 0);
+
+    // 4. vest_open_order blocked when Account Lock mismatches
+    const lockBlocked = await mcpBridgeMod.handleMcpToolCall(
+      'vest_open_order',
+      { accountId: 'acc-2', symbol: 'BTC-PERP', side: 'long', qty: 0.001, notionalUsd: 50 },
+      {
+        getSettings: () => tradeEnabledSettings,
+        liveAdapter: fakeAdapter,
+        getAccountLock: () => ({ getState: () => ({ locked: true, lockedAccountId: 'acc-1', mismatch: false }) }),
+      },
+    );
+    assert.equal(lockBlocked.ok, false);
+    assert.equal(lockBlocked.error, 'account_lock_mismatch');
+
+    // 5. vest_open_order succeeds when allowTrade=true, within cap, no killSwitch, no lock mismatch
+    const allowedOrder = await mcpBridgeMod.handleMcpToolCall(
+      'vest_open_order',
+      { accountId: 'acc-1', symbol: 'BTC-PERP', side: 'long', qty: 0.001, notionalUsd: 50 },
+      {
+        getSettings: () => tradeEnabledSettings,
+        liveAdapter: fakeAdapter,
+        getAccountLock: () => ({ getState: () => ({ locked: true, lockedAccountId: 'acc-1', mismatch: false }) }),
+      },
+    );
+    assert.equal(allowedOrder.ok, true);
+    assert.equal(placedOrders.length, 1);
+
+    // 6. vest_set_copier_followers persists sanitized copier config
+    const setCopierRes = await mcpBridgeMod.handleMcpToolCall(
+      'vest_set_copier_followers',
+      { masterAccountId: 'acc-1', followers: [{ accountId: 'follower-1', enabled: false, multiplier: 2 }] },
+      {
+        getSettings: () => baseSettings,
+        saveSettings: async (p) => {
+          savedPatch = p;
+        },
+      },
+    );
+    assert.equal(setCopierRes.ok, true);
+    assert.equal(savedPatch.copier.masterAccountId, 'acc-1');
+    assert.equal(savedPatch.copier.followers[0].enabled, false);
+    assert.equal(savedPatch.copier.followers[0].multiplier, 2);
+  });
+
+  it('has complete 6-locale i18n parity for Keep-Awake & MCP keys, wires Settings UI, and preserves zero innerHTML / zero telemetry / zero extra host_permissions', () => {
+    const v130Keys = [
+      'keepAwake.title',
+      'keepAwake.toggle',
+      'keepAwake.chromeTip',
+      'keepAwake.copyChromeUrl',
+      'keepAwake.copiedChromeUrl',
+      'mcp.title',
+      'mcp.status.connected',
+      'mcp.status.connecting',
+      'mcp.status.disconnected',
+      'mcp.enable',
+      'mcp.allowTrade',
+      'mcp.maxNotional',
+      'mcp.step1',
+      'mcp.step2',
+      'mcp.step3',
+      'mcp.copyConfig',
+      'mcp.copiedConfig',
+      'mcp.regenToken',
+      'mcp.tokenRegenerated',
+      'mcp.securityNote',
+    ];
+    for (const loc of i18n.SUPPORTED_LOCALES) {
+      for (const k of v130Keys) {
+        const val = i18n.MESSAGES[loc]?.[k];
+        assert.ok(typeof val === 'string' && val.trim().length > 0, `Missing v1.3.0 i18n key ${k} for locale ${loc}`);
+      }
+    }
+    assert.equal(i18n.t('zh-HK', 'mcp.title'), 'AI / MCP 本機接入與教學');
+    assert.equal(i18n.t('zh-HK', 'mcp.copyConfig'), '一鍵複製 MCP 設定 JSON');
+
+    const p2Src = readFileSync(join(ROOT, 'src/content/phase2-panels.js'), 'utf8');
+    const rpSrc = readFileSync(join(ROOT, 'src/content/risk-panel.js'), 'utf8');
+    const kaSrc = readFileSync(join(ROOT, 'src/content/keep-awake.js'), 'utf8');
+    const mbSrc = readFileSync(join(ROOT, 'src/content/mcp-bridge.js'), 'utf8');
+    const mcSrc = readFileSync(join(ROOT, 'src/shared/mcp-config.js'), 'utf8');
+
+    assert.match(rpSrc, /buildKeepAwakeSection/);
+    assert.match(rpSrc, /buildMcpSection/);
+    assert.match(p2Src, /chrome:\/\/settings\/performance|CHROME_PERFORMANCE_SETTINGS_URL/);
+    assert.match(p2Src, /buildMcpClientConfigJson/);
+    assert.match(p2Src, /generateMcpToken/);
+
+    for (const code of [p2Src, rpSrc, kaSrc, mbSrc, mcSrc]) {
+      assert.doesNotMatch(code, /\.innerHTML\s*=/);
+      assert.doesNotMatch(code, /insertAdjacentHTML/);
+      assert.doesNotMatch(code, /outerHTML/);
+      assert.doesNotMatch(code, /navigator\.sendBeacon/);
+    }
+
+    const chromeManifest = JSON.parse(readFileSync(join(ROOT, 'manifest.json'), 'utf8'));
+    const ff = JSON.parse(readFileSync(join(ROOT, 'manifest.firefox.json'), 'utf8'));
+    const expectedHosts = [
+      'https://api.github.com/*',
+      'https://next.vestmarkets.com/*',
+      'https://propfirmsdrama.com/*',
+      'https://server-prod.hz.vestmarkets.com/*',
+    ];
+    assert.deepEqual([...chromeManifest.host_permissions].sort(), expectedHosts);
+    assert.deepEqual([...ff.host_permissions].sort(), expectedHosts);
+    assert.deepEqual(chromeManifest.permissions, ['storage', 'alarms', 'notifications']);
+    assert.deepEqual(ff.permissions, ['storage', 'alarms', 'notifications']);
+  });
+});
+
+// ====================================================================== v1.3.0-beta.1 live-device polish fixes
+describe('v1.3.0-beta.1 live-device polish: /v3/accounts amount, 1-based numbering, 1-click star Master switcher', () => {
+  it('Fix 1: normalizeVestAccountsAndPositions prefers /v3/accounts `amount` field over balance/availableBalance/walletBalance', () => {
+    const accountsFixture = {
+      accounts: [
+        { id: 'acc-14', plan_name: 'Vest Capital Instant Funded | 500', initial_capital: '500.00000000', attempt_index: 14 },
+        { id: 'acc-15', plan_name: 'Vest Capital Instant Funded | 500', initial_capital: '500.00000000', attempt_index: 15 },
+        { id: 'acc-avail', plan_name: 'Vest Capital Instant Funded | 500', initial_capital: '500.00000000', attempt_index: 0 },
+        { id: 'acc-wallet', plan_name: 'Vest Capital Instant Funded | 500', initial_capital: '500.00000000', attempt_index: 1 },
+      ],
+    };
+    const balancesFixture = {
+      accounts: [
+        // Exact real Vest /v3/accounts payload shape: `amount` string with 18 decimals
+        { account_id: 'acc-14', amount: '499.952134000000000000', active: true },
+        // When both `amount` and `balance` exist, `amount` takes precedence
+        { account_id: 'acc-15', amount: '500.140000000000000000', balance: '500.00', active: true },
+        // Fallback chain: availableBalance and walletBalance
+        { account_id: 'acc-avail', availableBalance: '498.50', active: true },
+        { account_id: 'acc-wallet', walletBalance: '502.25', active: true },
+      ],
+    };
+
+    const rows = vestLiveAdapter.normalizeVestAccountsAndPositions(
+      accountsFixture,
+      { positions: [] },
+      {},
+      { balancesResp: balancesFixture },
+    );
+
+    assert.equal(rows.length, 4);
+
+    // acc-14: attempt_index 14 -> Account 15 ($500), amount 499.952134 -> realized -0.047866 (~ -$0.05)
+    const r14 = rows.find((r) => r.accountId === 'acc-14');
+    assert.equal(r14.name, 'Account 15 ($500)');
+    near(r14.balanceUsd, 499.952134, 1e-6);
+    near(r14.equityUsd, 499.952134, 1e-6);
+    near(r14.realizedPnlUsd, -0.047866, 1e-6);
+    assert.equal(format.fmtUsd(r14.equityUsd), '$499.95');
+    assert.equal(format.fmtUsd(r14.realizedPnlUsd, { sign: true }), '-$0.05');
+
+    // acc-15: attempt_index 15 -> Account 16 ($500), prefers amount 500.14 over balance 500.00 -> realized +$0.14
+    const r15 = rows.find((r) => r.accountId === 'acc-15');
+    assert.equal(r15.name, 'Account 16 ($500)');
+    near(r15.balanceUsd, 500.14, 1e-6);
+    near(r15.realizedPnlUsd, 0.14, 1e-6);
+    assert.equal(format.fmtUsd(r15.equityUsd), '$500.14');
+    assert.equal(format.fmtUsd(r15.realizedPnlUsd, { sign: true }), '+$0.14');
+
+    // Fallbacks: availableBalance & walletBalance + 1-based numbering for 0 & 1
+    const rAvail = rows.find((r) => r.accountId === 'acc-avail');
+    assert.equal(rAvail.name, 'Account 1 ($500)');
+    near(rAvail.balanceUsd, 498.5, 1e-6);
+    near(rAvail.realizedPnlUsd, -1.5, 1e-6);
+
+    const rWallet = rows.find((r) => r.accountId === 'acc-wallet');
+    assert.equal(rWallet.name, 'Account 2 ($500)');
+    near(rWallet.balanceUsd, 502.25, 1e-6);
+    near(rWallet.realizedPnlUsd, 2.25, 1e-6);
+  });
+
+  it('Fix 2: formatVestAccountLabel maps 0-based attempt_index to 1-based Vest UI account numbers', () => {
+    assert.equal(vestLiveAdapter.formatVestAccountLabel({ attempt_index: 0, initial_capital: '500' }), 'Account 1 ($500)');
+    assert.equal(vestLiveAdapter.formatVestAccountLabel({ attempt_index: 14, initial_capital: '500.00000000' }), 'Account 15 ($500)');
+    assert.equal(vestLiveAdapter.formatVestAccountLabel({ attempt_index: 14 }), 'Account 15');
+    assert.equal(vestLiveAdapter.formatVestAccountLabel({ attemptIndex: 9, initialCapital: 10000 }), 'Account 10 ($10K)');
+  });
+
+  it('Fix 3: buildSwitchMasterCopierPatch promotes target to Master, demotes previous Master to enabled Follower, and removes new Master from followers', () => {
+    const accounts = [
+      { accountId: 'acc-15', name: 'Account 15 ($500)', role: 'master', initialCapital: 500, balanceUsd: 499.95 },
+      { accountId: 'acc-16', name: 'Account 16 ($500)', role: 'follower', initialCapital: 500, balanceUsd: 500.14 },
+      { accountId: 'acc-17', name: 'Account 17 ($10K)', role: 'follower', initialCapital: 10000, balanceUsd: 10010 },
+    ];
+    const currentCopier = {
+      masterAccountId: 'acc-15',
+      masterEquity: 500,
+      followers: [
+        { accountId: 'acc-16', label: 'Account 16 ($500)', enabled: true, paused: false, sizingMode: 'multiplier', multiplier: 1, equity: 500 },
+        { accountId: 'acc-17', label: 'Account 17 ($10K)', enabled: true, paused: false, sizingMode: 'multiplier', multiplier: 2, equity: 10000 },
+      ],
+      maxSlippageBps: 15,
+      killSwitch: false,
+      liveExecution: true,
+    };
+
+    const switched = copyMonitorMod.buildSwitchMasterCopierPatch(currentCopier, accounts[1], accounts);
+    assert.ok(switched);
+    assert.equal(switched.masterAccountId, 'acc-16');
+    assert.equal(switched.masterEquity, 500);
+    // New Master is removed from followers
+    assert.ok(!switched.followers.some((f) => f.accountId === 'acc-16'));
+    // Previous Master is ensured as an enabled Follower
+    const demoted = switched.followers.find((f) => f.accountId === 'acc-15');
+    assert.ok(demoted);
+    assert.equal(demoted.enabled, true);
+    assert.equal(demoted.paused, false);
+    assert.equal(demoted.label, 'Account 15 ($500)');
+    // Other follower config is preserved
+    const other = switched.followers.find((f) => f.accountId === 'acc-17');
+    assert.ok(other);
+    assert.equal(other.multiplier, 2);
+
+    // Also works when currentCopier.masterAccountId is default 'master' and Master was auto-detected from accounts list
+    const fromDefault = copyMonitorMod.buildSwitchMasterCopierPatch(
+      { ...settingsMod.DEFAULT_COPIER },
+      accounts[1],
+      accounts,
+    );
+    assert.equal(fromDefault.masterAccountId, 'acc-16');
+    assert.ok(!fromDefault.followers.some((f) => f.accountId === 'acc-16'));
+    const autoPrev = fromDefault.followers.find((f) => f.accountId === 'acc-15');
+    assert.ok(autoPrev);
+    assert.equal(autoPrev.enabled, true);
+
+    // Verify Copy Monitor star UI, Master row highlight CSS, 6-locale i18n keys, and zero innerHTML
+    const cmSrc = readFileSync(join(ROOT, 'src/content/copy-monitor.js'), 'utf8');
+    const cssSrc = readFileSync(join(ROOT, 'src/content/styles.css'), 'utf8');
+    assert.match(cmSrc, /vpt-cm-row-master/);
+    assert.match(cmSrc, /vpt-cm-star/);
+    assert.match(cmSrc, /vpt-cm-acct-name-btn/);
+    assert.match(cmSrc, /onSwitchMaster/);
+    assert.doesNotMatch(cmSrc, /\.innerHTML\s*=/);
+    assert.match(cssSrc, /\.vpt-cm-row-master\s*\{[^}]*rgba\(16,\s*185,\s*129,\s*0\.10\)/);
+    assert.match(cssSrc, /\.vpt-cm-row-master\s*\{[^}]*border-left:\s*3px solid var\(--vpt-accent\)/);
+
+    for (const loc of i18n.SUPPORTED_LOCALES) {
+      for (const k of ['cm.star.isMaster', 'cm.star.setMaster', 'cm.toast.masterSwitched']) {
+        assert.ok(i18n.MESSAGES[loc]?.[k], `Missing i18n key ${k} for locale ${loc}`);
+      }
+    }
+    assert.match(i18n.t('en', 'cm.toast.masterSwitched', { account: 'Account 15 ($500)' }), /Account 15 \(\$500\)/);
   });
 });

@@ -48,6 +48,8 @@ import {
   buildCopyMonitorSettingsSection,
   buildPartnerCodesSection,
   buildLayoutAndDeviceSection,
+  buildKeepAwakeSection,
+  buildMcpSection,
   DEFAULT_SETTINGS_SUBTAB,
   createSettingsSubtabState,
   buildSettingsSubtabsBar,
@@ -146,6 +148,7 @@ export function createHud({
   persistWorkspaces = async () => {},
   setActiveWorkspaceId = () => {},
   getAccountLock = () => null,
+  getMcpStatus = () => 'disconnected',
 }) {
   let ctx = { settings: null, symbols: [], updateState: null, workspaces: [], activeWorkspaceId: null };
   let root = null;
@@ -823,6 +826,10 @@ export function createHud({
       getSettings: () => ctx.settings,
       saveSettings,
     });
+    const keepAwakeSection = buildKeepAwakeSection({
+      getSettings: () => ctx.settings,
+      saveSettings,
+    });
 
     // News translator engine & optional DeepL key (compact card in General)
     const ntEngineSel = h(
@@ -926,6 +933,11 @@ export function createHud({
     const updateNotifierToggle = makeFeatToggle('updateNotifier', tr('popup.feat.updateNotifier'));
     const partnerCodesSection = buildPartnerCodesSection({
       getSettings: () => ctx.settings,
+    });
+    const mcpSection = buildMcpSection({
+      getSettings: () => ctx.settings,
+      saveSettings,
+      getMcpStatus,
     });
 
     const makeDiag = async () => {
@@ -1072,6 +1084,7 @@ export function createHud({
         h('p', { class: 'vpt-note' }, tr('viewport.shortcutHint')),
       ),
       layoutAndDeviceSection.el,
+      keepAwakeSection.el,
       copyMonitorSettingsSection.el,
       h(
         'div',
@@ -1118,6 +1131,7 @@ export function createHud({
         updateNotifierToggle.row,
       ),
       partnerCodesSection.el,
+      mcpSection.el,
       h(
         'div',
         { class: 'vpt-section-card' },
@@ -1193,9 +1207,11 @@ export function createHud({
       accountAccentBarToggle.input.checked = s.uiTweaks?.accountAccentBar === true;
 
       layoutAndDeviceSection.sync();
+      keepAwakeSection.sync();
       chartVisualsSection.sync();
       copyMonitorSettingsSection.sync();
       partnerCodesSection.sync();
+      mcpSection.sync();
 
       const lockActive = isFeatureActive(s, 'accountLock');
       lockActionRow.style.display = lockActive ? 'flex' : 'none';
@@ -1239,9 +1255,11 @@ export function createHud({
       sync,
       destroy() {
         layoutAndDeviceSection.destroy();
+        keepAwakeSection.destroy();
         chartVisualsSection.destroy();
         copyMonitorSettingsSection.destroy();
         partnerCodesSection.destroy();
+        mcpSection.destroy();
       },
     };
   }

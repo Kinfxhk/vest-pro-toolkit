@@ -19,6 +19,8 @@ import { createHud } from './risk-panel.js';
 import { createCopyMonitor } from './copy-monitor.js';
 import { createViewportMode } from './viewport-mode.js';
 import { createAccountLock } from './account-lock.js';
+import { createKeepAwake } from './keep-awake.js';
+import { createMcpBridge } from './mcp-bridge.js';
 import { readActiveWorkspaceId, writeActiveWorkspaceId } from './workspace-panel.js';
 import { AutoBeEngine, createSimulatedStopAdapter } from './auto-be.js';
 import { TradeCopierEngine, createSimulatedOrderAdapter } from './trade-copier.js';
@@ -71,6 +73,8 @@ export function createController() {
     copyMonitor: null,
     viewport: null,
     accountLock: null,
+    keepAwake: null,
+    mcpBridge: null,
   };
 
   const getSymbolSpec = (s) => findSymbolSpec(symbols, s);
@@ -374,6 +378,8 @@ export function createController() {
     f.copyMonitor?.destroy();
     f.viewport?.destroy();
     f.accountLock?.destroy();
+    f.keepAwake?.stop();
+    f.mcpBridge?.stop();
     if (bridgeListenersAttached && typeof globalThis.window?.removeEventListener === 'function') {
       globalThis.window.removeEventListener('vpt:session-state', onSessionState);
       globalThis.window.removeEventListener('vpt:master-order', onMasterOrder);
@@ -384,7 +390,7 @@ export function createController() {
       syncChartVisuals(true);
     }
     clearDocumentTheme();
-    f.translator = f.newsTranslator = f.coupon = f.redFolder = f.hud = f.copyMonitor = f.viewport = f.accountLock = null;
+    f.translator = f.newsTranslator = f.coupon = f.redFolder = f.hud = f.copyMonitor = f.viewport = f.accountLock = f.keepAwake = f.mcpBridge = null;
     lastNewsTranslateKey = '';
   }
 
@@ -545,6 +551,34 @@ export function createController() {
       f.copyMonitor = null;
     }
 
+    // Anti-Tab-Sleep / Keep-Awake (Screen Wake Lock + Web Lock + 25s MV3 heartbeat)
+    if (isFeatureActive(settings, 'keepAwake')) {
+      f.keepAwake ||= createKeepAwake();
+      f.keepAwake.start();
+    } else if (f.keepAwake) {
+      f.keepAwake.stop();
+      f.keepAwake = null;
+    }
+
+    // Opt-in Local MCP Bridge (127.0.0.1 only; strictly OFF by default)
+    if (isFeatureActive(settings, 'mcpBridge') && settings.mcp?.enabled === true && settings.mcp?.token) {
+      f.mcpBridge ||= createMcpBridge({
+        getSettings: () => settings,
+        saveSettings: save,
+        liveAdapter,
+        getHasSession: () => hasVestSession,
+        getAccountLock: () => f.accountLock,
+        getCopyMonitor: () => f.copyMonitor,
+        onStatusChange: () => {
+          if (settings && f.hud) f.hud.update({ settings, symbols, updateState, workspaces, activeWorkspaceId });
+        },
+      });
+      f.mcpBridge.sync();
+    } else if (f.mcpBridge) {
+      f.mcpBridge.stop();
+      f.mcpBridge = null;
+    }
+
     // Floating HUD & Persistent Floating Capsule:
     // Even when HUD (and all other floating windows) are closed, keep the compact KINFX · Vest capsule mounted
     // as long as features.floatingCapsule === true. Hide completely only when both are off.
@@ -557,6 +591,7 @@ export function createController() {
         persistWorkspaces,
         setActiveWorkspaceId,
         getAccountLock: () => f.accountLock,
+        getMcpStatus: () => f.mcpBridge?.getStatus?.() || 'disconnected',
       });
       f.hud.update({ settings, symbols, updateState, workspaces, activeWorkspaceId });
     } else if (f.hud) {

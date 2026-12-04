@@ -177,6 +177,10 @@ async function handleOpenDeviceWindow(msg) {
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // Only our own extension pages / content scripts may message the service worker.
   if (sender.id !== chrome.runtime.id) return false;
+  if (msg?.type === MSG.heartbeat) {
+    sendResponse({ ok: true, ts: Date.now() });
+    return false;
+  }
   if (msg?.type === MSG.openDeviceWindow) {
     handleOpenDeviceWindow(msg)
       .then(sendResponse)

@@ -18,8 +18,9 @@ import {
 } from './constants.js';
 import { normalizeLocale, DEFAULT_LOCALE } from './i18n.js';
 import { DEFAULT_CHART_VISUALS, normalizeChartVisuals } from './chart-visuals.js';
+import { DEFAULT_MCP_SETTINGS, sanitizeMcpSettings } from './mcp-config.js';
 
-export { COPY_MONITOR_POLL_PRESETS, DEFAULT_COPY_MONITOR_POLL_SEC };
+export { COPY_MONITOR_POLL_PRESETS, DEFAULT_COPY_MONITOR_POLL_SEC, DEFAULT_MCP_SETTINGS, sanitizeMcpSettings };
 
 export const DEFAULT_WATCHLIST_SYMBOLS = Object.freeze([
   'NDX-USD-PERP',
@@ -62,6 +63,7 @@ export const DEFAULT_COPIER = Object.freeze({
 
 export const DEFAULT_FEATURES = Object.freeze({
   floatingCapsule: true,
+  keepAwake: true,
   tradeCopier: true,
   copyMonitor: true,
   chartVisuals: true,
@@ -76,6 +78,7 @@ export const DEFAULT_FEATURES = Object.freeze({
   autoBe: false,
   workspaces: false,
   accountLock: false,
+  mcpBridge: false,
 });
 
 export const DEFAULT_UI_TWEAKS = Object.freeze({
@@ -125,6 +128,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   features: DEFAULT_FEATURES,
   uiTweaks: DEFAULT_UI_TWEAKS,
   chartVisuals: DEFAULT_CHART_VISUALS,
+  mcp: DEFAULT_MCP_SETTINGS,
   dismissedUpdateVersion: '',
 
   autoBe: DEFAULT_AUTO_BE,
@@ -218,6 +222,7 @@ export function sanitizeFeatures(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
   return {
     floatingCapsule: bool(r.floatingCapsule, DEFAULT_FEATURES.floatingCapsule),
+    keepAwake: bool(r.keepAwake, DEFAULT_FEATURES.keepAwake),
     tradeCopier: bool(r.tradeCopier, DEFAULT_FEATURES.tradeCopier),
     copyMonitor: bool(r.copyMonitor, DEFAULT_FEATURES.copyMonitor),
     chartVisuals: bool(r.chartVisuals, DEFAULT_FEATURES.chartVisuals),
@@ -232,6 +237,7 @@ export function sanitizeFeatures(raw) {
     autoBe: bool(r.autoBe, DEFAULT_FEATURES.autoBe),
     workspaces: bool(r.workspaces, DEFAULT_FEATURES.workspaces),
     accountLock: bool(r.accountLock, DEFAULT_FEATURES.accountLock),
+    mcpBridge: bool(r.mcpBridge, DEFAULT_FEATURES.mcpBridge),
   };
 }
 
@@ -291,6 +297,13 @@ export function buildFeatureTogglePatch(currentSettings, key, enabled) {
       features: { ...curFeatures, [key]: val },
     };
   }
+  if (key === 'mcpBridge') {
+    const curMcp = sanitizeMcpSettings(currentSettings?.mcp);
+    return {
+      features: { ...curFeatures, mcpBridge: val },
+      mcp: { ...curMcp, enabled: val },
+    };
+  }
   if (key in DEFAULT_FEATURES) {
     return {
       features: { ...curFeatures, [key]: val },
@@ -321,6 +334,10 @@ export function mergeSettings(stored) {
   const watchlistEnabled = resolvePairedFlag(s.watchlistEnabled, s.features?.watchlistPresets, d.watchlistEnabled);
   const autoBeEnabled = resolvePairedFlag(s.autoBeEnabled, s.features?.autoBe, d.autoBeEnabled);
 
+  const rawMcp = sanitizeMcpSettings(s.mcp);
+  const mcpEnabled = resolvePairedFlag(s.mcp?.enabled, s.features?.mcpBridge, DEFAULT_FEATURES.mcpBridge);
+  const mcp = { ...rawMcp, enabled: mcpEnabled };
+
   const features = {
     ...sanitizeFeatures(s.features),
     tradeCopier: tradeCopierEnabled,
@@ -332,6 +349,7 @@ export function mergeSettings(stored) {
     newsTranslate: newsTranslateEnabled,
     watchlistPresets: watchlistEnabled,
     autoBe: autoBeEnabled,
+    mcpBridge: mcpEnabled,
   };
   const uiTweaks = sanitizeUiTweaks(s.uiTweaks);
   const chartVisuals = sanitizeChartVisuals(s.chartVisuals);
@@ -395,6 +413,7 @@ export function mergeSettings(stored) {
     features,
     uiTweaks,
     chartVisuals,
+    mcp,
     dismissedUpdateVersion,
 
     autoBe,
@@ -423,6 +442,8 @@ export function isAutoBeLive(settings) {
 
 const FEATURE_SPECS = Object.freeze({
   floatingCapsule: { feat: 'floatingCapsule' },
+  keepAwake: { feat: 'keepAwake' },
+  mcpBridge: { feat: 'mcpBridge' },
   hudVisible: { top: 'hudVisible' },
   translation: { top: 'translationEnabled', feat: 'uiTranslate' },
   uiTranslate: { top: 'translationEnabled', feat: 'uiTranslate' },

@@ -16,6 +16,13 @@ import {
 import { shouldShowUpdateBanner, sanitizeReleaseUrl } from '../shared/update-checker.js';
 import { CHART_MARKER_STYLES, DEFAULT_CHART_VISUALS, normalizeChartVisuals } from '../shared/chart-visuals.js';
 import { PARTNER_CODES, sanitizePartnerUrl } from '../shared/partner-codes.js';
+import {
+  DEFAULT_MCP_PORT,
+  generateMcpToken,
+  sanitizeMcpSettings,
+  buildMcpClientConfigJson,
+} from '../shared/mcp-config.js';
+import { CHROME_PERFORMANCE_SETTINGS_URL } from './keep-awake.js';
 import { readVestActiveAccountFromStorage } from './account-lock.js';
 import { buildSyncedCopierAccountsPatch } from './vest-live-adapter.js';
 import { openRealDeviceWindow } from './viewport-mode.js';
@@ -975,6 +982,190 @@ export function buildLayoutAndDeviceSection({ getSettings, saveSettings, showCap
   function sync() {
     const s = getSettings();
     capsuleBox.checked = s?.features?.floatingCapsule !== false;
+  }
+
+  sync();
+  return { el, sync, destroy() {} };
+}
+
+/**
+ * Anti-Tab-Sleep / Keep-Awake settings section (Settings -> General tab).
+ * Pure DOM via h()/textContent only.
+ */
+export function buildKeepAwakeSection({ getSettings, saveSettings }) {
+  const loc = () => getSettings().locale;
+  const tr = (k, v) => t(loc(), k, v);
+
+  const { row: keepAwakeRow, input: keepAwakeBox } = buildToggleRow(tr('keepAwake.toggle'), true, (checked) => {
+    saveSettings(buildFeatureTogglePatch(getSettings(), 'keepAwake', checked));
+  });
+
+  const copyPerfBtn = h(
+    'button',
+    {
+      type: 'button',
+      class: 'vpt-btn vpt-btn-ghost vpt-btn-xs',
+      title: CHROME_PERFORMANCE_SETTINGS_URL,
+      onClick: async () => {
+        try {
+          if (globalThis.navigator?.clipboard?.writeText) {
+            await globalThis.navigator.clipboard.writeText(CHROME_PERFORMANCE_SETTINGS_URL);
+          }
+          showToast({ message: tr('keepAwake.copiedChromeUrl'), tone: 'success', timeoutMs: 3200 });
+        } catch {
+          showToast({ message: tr('report.copyFailed'), timeoutMs: 2500 });
+        }
+      },
+    },
+    tr('keepAwake.copyChromeUrl'),
+  );
+
+  const tipRow = h(
+    'div',
+    { class: 'vpt-field-row vpt-keepawake-tip' },
+    h('span', { class: 'vpt-note' }, `${tr('keepAwake.chromeTip')} ${CHROME_PERFORMANCE_SETTINGS_URL}`),
+    copyPerfBtn,
+  );
+
+  const el = h(
+    'div',
+    { class: 'vpt-section-card vpt-keepawake-card' },
+    h('h4', { class: 'vpt-section-title' }, tr('keepAwake.title')),
+    keepAwakeRow,
+    tipRow,
+  );
+
+  function sync() {
+    const s = getSettings();
+    keepAwakeBox.checked = s?.features?.keepAwake !== false;
+  }
+
+  sync();
+  return { el, sync, destroy() {} };
+}
+
+/**
+ * AI / MCP Local Bridge & Setup Guide card (Settings -> Support tab).
+ * Pure DOM via h()/textContent only.
+ */
+export function buildMcpSection({ getSettings, saveSettings, getMcpStatus = () => 'disconnected' }) {
+  const loc = () => getSettings().locale;
+  const tr = (k, v) => t(loc(), k, v);
+  const cfg = () => sanitizeMcpSettings(getSettings()?.mcp);
+
+  const statusBadge = h('span', { class: 'vpt-mode-badge vpt-mcp-badge-off' }, tr('mcp.status.disconnected'));
+
+  const patchMcp = (partial) => {
+    const curSettings = getSettings();
+    const nextMcp = sanitizeMcpSettings({ ...cfg(), ...partial });
+    const nextFeatures = {
+      ...(curSettings?.features || {}),
+      mcpBridge: nextMcp.enabled,
+    };
+    return saveSettings({
+      mcp: nextMcp,
+      features: nextFeatures,
+    });
+  };
+
+  const { row: enableRow, input: enableBox } = buildToggleRow(tr('mcp.enable'), false, (checked) => {
+    const cur = cfg();
+    const token = checked && !cur.token ? generateMcpToken() : cur.token;
+    void patchMcp({ enabled: checked, token });
+  });
+
+  const { row: allowTradeRow, input: allowTradeBox } = buildToggleRow(tr('mcp.allowTrade'), false, (checked) => {
+    void patchMcp({ allowTrade: checked });
+  });
+
+  const maxNotionalInput = numInput(cfg().maxOrderNotionalUsd, (raw) => {
+    const v = parseNumber(raw);
+    if (Number.isFinite(v) && v >= 0) {
+      void patchMcp({ maxOrderNotionalUsd: v });
+    }
+  });
+
+  const copyConfigBtn = h(
+    'button',
+    {
+      type: 'button',
+      class: 'vpt-btn vpt-btn-primary vpt-btn-xs',
+      onClick: async () => {
+        try {
+          const cur = cfg();
+          let token = cur.token;
+          if (!token) {
+            token = generateMcpToken();
+            await patchMcp({ token });
+          }
+          const jsonText = buildMcpClientConfigJson({
+            port: cur.port || DEFAULT_MCP_PORT,
+            token,
+          });
+          if (globalThis.navigator?.clipboard?.writeText) {
+            await globalThis.navigator.clipboard.writeText(jsonText);
+          }
+          showToast({ message: tr('mcp.copiedConfig'), tone: 'success', timeoutMs: 3000 });
+        } catch {
+          showToast({ message: tr('report.copyFailed'), timeoutMs: 2500 });
+        }
+      },
+    },
+    tr('mcp.copyConfig'),
+  );
+
+  const regenTokenBtn = h(
+    'button',
+    {
+      type: 'button',
+      class: 'vpt-btn vpt-btn-ghost vpt-btn-xs',
+      onClick: async () => {
+        const nextToken = generateMcpToken();
+        await patchMcp({ token: nextToken });
+        showToast({ message: tr('mcp.tokenRegenerated'), tone: 'info', timeoutMs: 3200 });
+      },
+    },
+    tr('mcp.regenToken'),
+  );
+
+  const stepsList = h(
+    'ol',
+    { class: 'vpt-mcp-steps' },
+    h('li', {}, tr('mcp.step1')),
+    h('li', {}, tr('mcp.step2')),
+    h('li', {}, tr('mcp.step3')),
+  );
+
+  const el = h(
+    'div',
+    { class: 'vpt-section-card vpt-mcp-card', 'data-vpt-mcp-card': '1' },
+    h('div', { class: 'vpt-field-row' }, h('h4', { class: 'vpt-section-title' }, tr('mcp.title')), statusBadge),
+    enableRow,
+    allowTradeRow,
+    field(tr('mcp.maxNotional'), maxNotionalInput),
+    stepsList,
+    h('div', { class: 'vpt-preset-row vpt-mcp-actions' }, copyConfigBtn, regenTokenBtn),
+    h('p', { class: 'vpt-note' }, tr('mcp.securityNote')),
+  );
+
+  function sync() {
+    const c = cfg();
+    enableBox.checked = c.enabled === true;
+    allowTradeBox.checked = c.allowTrade === true;
+    if (globalThis.document?.activeElement !== maxNotionalInput) {
+      maxNotionalInput.value = String(c.maxOrderNotionalUsd);
+    }
+    const st = c.enabled ? getMcpStatus() || 'disconnected' : 'disconnected';
+    if (st === 'connected') {
+      statusBadge.textContent = tr('mcp.status.connected');
+      statusBadge.className = 'vpt-mode-badge vpt-mode-live';
+    } else if (st === 'connecting') {
+      statusBadge.textContent = tr('mcp.status.connecting');
+      statusBadge.className = 'vpt-mode-badge vpt-mode-dry';
+    } else {
+      statusBadge.textContent = tr('mcp.status.disconnected');
+      statusBadge.className = 'vpt-mode-badge vpt-mcp-badge-off';
+    }
   }
 
   sync();

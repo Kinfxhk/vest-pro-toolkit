@@ -1,12 +1,15 @@
 // Safe, React-compatible UI translator. Only mutates the `data` of text nodes (never removes/replaces
 // nodes), remembers originals in a WeakMap, and restores them when the language is switched back to English.
-// Hardened with self-mutation suppression (isApplying + takeRecords), 150ms debounce, per-batch node cap
-// (MAX_NODES_PER_SCAN = 200), own-.vpt-* exclusion, and non-throwing scrubbed error logging.
+// Hardened with self-mutation suppression (isApplying + takeRecords), 150ms debounce, chunked async scanning
+// (MAX_NODES_PER_SCAN = 200 per synchronous chunk, up to MAX_TOTAL_NODES_PER_PASS = 3000 via 16ms chunks),
+// own-.vpt-* exclusion, and non-throwing scrubbed error logging.
 import { translateUiString } from '../shared/glossary.js';
 import { recordError } from '../shared/error-log.js';
 import { debounce } from './dom-utils.js';
 
 export const MAX_NODES_PER_SCAN = 200;
+export const MAX_TOTAL_NODES_PER_PASS = 3000;
+export const CHUNK_DELAY_MS = 16;
 export const OBSERVER_DEBOUNCE_MS = 150;
 
 const ELEMENT_NODE = 1;
@@ -43,6 +46,8 @@ export function createTranslator({
   doc = () => globalThis.document,
   debounceMs = OBSERVER_DEBOUNCE_MS,
   maxNodesPerScan = MAX_NODES_PER_SCAN,
+  maxTotalNodesPerPass = MAX_TOTAL_NODES_PER_PASS,
+  chunkDelayMs = CHUNK_DELAY_MS,
   MutationObserverImpl = undefined,
   onError = (err) => recordError('translator', err),
 }) {
@@ -50,9 +55,26 @@ export function createTranslator({
   const refs = new Set(); // WeakRef<Text>, so restoreTranslations() can iterate
   const queue = new Set();
   const nodeLimit = Number.isFinite(maxNodesPerScan) && maxNodesPerScan > 0 ? Math.floor(maxNodesPerScan) : MAX_NODES_PER_SCAN;
+  const totalLimit =
+    Number.isFinite(maxTotalNodesPerPass) && maxTotalNodesPerPass > 0
+      ? Math.floor(maxTotalNodesPerPass)
+      : MAX_TOTAL_NODES_PER_PASS;
+  const delayMs = Number.isFinite(chunkDelayMs) && chunkDelayMs >= 0 ? Math.floor(chunkDelayMs) : CHUNK_DELAY_MS;
   let observer = null;
   let running = false;
   let isApplying = false;
+  let passId = 0;
+  let chunkTimer = null;
+  let activePass = null;
+
+  function cancelChunkedPass() {
+    passId += 1;
+    if (chunkTimer !== null) {
+      clearTimeout(chunkTimer);
+      chunkTimer = null;
+    }
+    activePass = null;
+  }
 
   function withApplying(fn) {
     const outer = !isApplying;
@@ -108,24 +130,11 @@ export function createTranslator({
     return true;
   }
 
-  function walkNode(start, budget) {
-    if (!start || budget.scanned >= nodeLimit) return;
-    if (isOwnExtensionNode(start)) return;
-
-    if (start.nodeType === TEXT_NODE) {
-      if (typeof start.data === 'string' && start.data.trim()) {
-        budget.scanned += 1;
-        translateNode(start);
-      }
-      return;
-    }
-    if (start.nodeType !== ELEMENT_NODE && start.nodeType !== DOCUMENT_NODE) return;
-    if (start.nodeType === ELEMENT_NODE && start.closest?.(SKIP_SELECTOR)) return;
-
+  function createWalkerFor(start) {
     const d = doc();
     if (d && typeof d.createTreeWalker === 'function' && typeof globalThis.NodeFilter !== 'undefined') {
       const NF = globalThis.NodeFilter;
-      const walker = d.createTreeWalker(start, NF.SHOW_ELEMENT | NF.SHOW_TEXT, {
+      return d.createTreeWalker(start, NF.SHOW_ELEMENT | NF.SHOW_TEXT, {
         acceptNode(n) {
           if (n.nodeType === ELEMENT_NODE) {
             if (isOwnExtensionNode(n) || n.matches?.(SKIP_SELECTOR)) return NF.FILTER_REJECT;
@@ -134,48 +143,135 @@ export function createTranslator({
           return typeof n.data === 'string' && n.data.trim() ? NF.FILTER_ACCEPT : NF.FILTER_REJECT;
         },
       });
-      let n = walker.nextNode();
-      while (n && budget.scanned < nodeLimit) {
-        budget.scanned += 1;
-        translateNode(n);
-        n = walker.nextNode();
-      }
-      return;
     }
+    return null;
+  }
 
-    // Fallback recursive traversal when createTreeWalker is unavailable (e.g. lightweight Node test mocks)
-    const stack = [start];
-    while (stack.length > 0 && budget.scanned < nodeLimit) {
-      const cur = stack.pop();
-      if (!cur || isOwnExtensionNode(cur)) continue;
-      if (cur.nodeType === TEXT_NODE) {
-        if (typeof cur.data === 'string' && cur.data.trim()) {
-          budget.scanned += 1;
-          translateNode(cur);
+  function runChunk(pass) {
+    if (!running || activePass !== pass || pass.id !== passId) return 0;
+    let chunkScanned = 0;
+    try {
+      withApplying(() => {
+        while (chunkScanned < nodeLimit && pass.totalScanned < totalLimit) {
+          if (pass.walker) {
+            if (pass.walker.currentNode?.isConnected === false) {
+              pass.walker = null;
+              pass.targetIdx += 1;
+              continue;
+            }
+            const n = pass.walker.nextNode();
+            if (!n) {
+              pass.walker = null;
+              pass.targetIdx += 1;
+              continue;
+            }
+            chunkScanned += 1;
+            pass.totalScanned += 1;
+            translateNode(n);
+            continue;
+          }
+
+          if (pass.stack) {
+            if (pass.stack.length === 0) {
+              pass.stack = null;
+              pass.targetIdx += 1;
+              continue;
+            }
+            const cur = pass.stack.pop();
+            if (!cur || cur.isConnected === false || isOwnExtensionNode(cur)) continue;
+            if (cur.nodeType === TEXT_NODE) {
+              if (typeof cur.data === 'string' && cur.data.trim()) {
+                chunkScanned += 1;
+                pass.totalScanned += 1;
+                translateNode(cur);
+              }
+              continue;
+            }
+            if (cur.nodeType === ELEMENT_NODE && cur.matches?.(SKIP_SELECTOR)) continue;
+            const children = cur.childNodes;
+            if (children && children.length) {
+              for (let i = children.length - 1; i >= 0; i -= 1) pass.stack.push(children[i]);
+            }
+            continue;
+          }
+
+          if (pass.targetIdx >= pass.targets.length) break;
+          const start = pass.targets[pass.targetIdx];
+          if (!start || start.isConnected === false || isOwnExtensionNode(start)) {
+            pass.targetIdx += 1;
+            continue;
+          }
+          if (start.nodeType === TEXT_NODE) {
+            pass.targetIdx += 1;
+            if (typeof start.data === 'string' && start.data.trim()) {
+              chunkScanned += 1;
+              pass.totalScanned += 1;
+              translateNode(start);
+            }
+            continue;
+          }
+          if (start.nodeType !== ELEMENT_NODE && start.nodeType !== DOCUMENT_NODE) {
+            pass.targetIdx += 1;
+            continue;
+          }
+          if (start.nodeType === ELEMENT_NODE && start.closest?.(SKIP_SELECTOR)) {
+            pass.targetIdx += 1;
+            continue;
+          }
+
+          const walker = createWalkerFor(start);
+          if (walker) {
+            pass.walker = walker;
+          } else {
+            pass.stack = [start];
+          }
         }
-        continue;
+      });
+
+      const hasMore =
+        pass.walker !== null ||
+        (pass.stack !== null && pass.stack.length > 0) ||
+        pass.targetIdx < pass.targets.length;
+
+      if (hasMore && running && activePass === pass && pass.id === passId && pass.totalScanned < totalLimit) {
+        chunkTimer = setTimeout(() => {
+          chunkTimer = null;
+          runChunk(pass);
+        }, delayMs);
+      } else if (activePass === pass) {
+        activePass = null;
       }
-      if (cur.nodeType === ELEMENT_NODE && cur.matches?.(SKIP_SELECTOR)) continue;
-      const children = cur.childNodes;
-      if (children && children.length) {
-        for (let i = children.length - 1; i >= 0; i -= 1) stack.push(children[i]);
-      }
+      return chunkScanned;
+    } catch (err) {
+      if (activePass === pass) activePass = null;
+      void onError(err);
+      return 0;
     }
   }
 
-  function applyTranslations(targets) {
+  function applyTranslations(targets, { reset = false } = {}) {
     try {
-      const list = Array.isArray(targets) ? targets : [targets];
-      const budget = { scanned: 0 };
-      withApplying(() => {
+      const list = (Array.isArray(targets) ? targets : [targets]).filter(Boolean);
+      if (!list.length) return 0;
+      if (!reset && activePass && activePass.id === passId) {
         for (const n of list) {
-          if (budget.scanned >= nodeLimit) break;
-          if (!n || (n.isConnected === false)) continue;
-          walkNode(n, budget);
+          if (n && n.isConnected !== false) activePass.targets.push(n);
         }
-      });
-      return budget.scanned;
+        return 0;
+      }
+      cancelChunkedPass();
+      const pass = {
+        id: passId,
+        targets: list,
+        targetIdx: 0,
+        totalScanned: 0,
+        walker: null,
+        stack: null,
+      };
+      activePass = pass;
+      return runChunk(pass);
     } catch (err) {
+      cancelChunkedPass();
       void onError(err);
       return 0;
     }
@@ -244,7 +340,7 @@ export function createTranslator({
           });
           observer.observe(body, { childList: true, subtree: true, characterData: true });
         }
-        applyTranslations(body);
+        applyTranslations(body, { reset: true });
       } catch (err) {
         void onError(err);
       }
@@ -257,13 +353,14 @@ export function createTranslator({
           const n = ref.deref();
           if (!n) refs.delete(ref);
         }
-        applyTranslations(root());
+        applyTranslations(root(), { reset: true });
       } catch (err) {
         void onError(err);
       }
     },
     stop() {
       running = false;
+      cancelChunkedPass();
       try {
         observer?.disconnect();
       } catch (err) {

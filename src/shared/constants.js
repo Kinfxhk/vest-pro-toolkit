@@ -1,8 +1,8 @@
 // Shared constants. No DOM / chrome.* access at module top level (unit-testable in Node).
 
 export const EXT_NAME = 'Vest Pro Toolkit';
-export const EXT_VERSION = '1.2.8';
-export const RELEASE_TAG = 'v1.2.8-beta.1';
+export const EXT_VERSION = '1.3.0';
+export const RELEASE_TAG = 'v1.3.0-beta.1';
 export const TERMS_VERSION = '1.0.0';
 export const SUPPORT_CODE = 'LQKINFX';
 export const GITHUB_REPO = 'Kinfxhk/vest-pro-toolkit';
@@ -99,6 +99,7 @@ export const MSG = Object.freeze({
   translateNews: 'vpt:translate-news',
   checkUpdate: 'vpt:check-update',
   openDeviceWindow: 'vpt:open-device-window',
+  heartbeat: 'vpt:heartbeat',
 });
 
 /** Validate that a target URL for native device windows belongs strictly to https://next.vestmarkets.com/. */

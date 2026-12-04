@@ -259,6 +259,96 @@ function isInteractiveControl(el) {
 }
 
 /**
+ * Pure helper to promote `targetAccount` to Master in `copier` settings:
+ * sets `masterAccountId = targetAccount.accountId`, removes the new Master from `followers`,
+ * and ensures the previous Master is listed as an enabled Follower. Unit-testable in Node.
+ */
+export function buildSwitchMasterCopierPatch(currentCopier = {}, targetAccount = null, allAccounts = []) {
+  const targetId =
+    typeof targetAccount === 'string'
+      ? targetAccount.trim()
+      : String(targetAccount?.accountId ?? '').trim();
+  if (!targetId) return null;
+
+  const copier = currentCopier && typeof currentCopier === 'object' ? currentCopier : {};
+  const list = Array.isArray(allAccounts) ? allAccounts : [];
+  const targetMeta =
+    (typeof targetAccount === 'object' && targetAccount) ||
+    list.find((a) => String(a?.accountId || '').trim() === targetId) ||
+    null;
+
+  const existingFollowers = Array.isArray(copier.followers) ? copier.followers : [];
+  const configuredMasterId = typeof copier.masterAccountId === 'string' ? copier.masterAccountId.trim() : '';
+  const prevMasterFromList =
+    list.find((a) => a?.role === 'master' && String(a?.accountId || '').trim() !== targetId) || null;
+  const prevMasterId =
+    (prevMasterFromList && String(prevMasterFromList.accountId).trim()) ||
+    (configuredMasterId && configuredMasterId !== 'master' && configuredMasterId !== targetId ? configuredMasterId : '');
+
+  const prevMasterMeta =
+    prevMasterFromList ||
+    (prevMasterId ? list.find((a) => String(a?.accountId || '').trim() === prevMasterId) || null : null);
+
+  const seen = new Set([targetId]);
+  const nextFollowers = [];
+  for (const f of existingFollowers) {
+    if (!f || typeof f !== 'object') continue;
+    const fId = String(f.accountId || '').trim();
+    if (!fId || seen.has(fId)) continue;
+    seen.add(fId);
+    if (prevMasterId && fId === prevMasterId) {
+      nextFollowers.push({
+        ...f,
+        ...(prevMasterMeta?.name ? { label: prevMasterMeta.name } : {}),
+        enabled: true,
+        paused: false,
+      });
+    } else {
+      nextFollowers.push({ ...f });
+    }
+  }
+
+  if (prevMasterId && !seen.has(prevMasterId)) {
+    const prevEquity =
+      prevMasterMeta && typeof prevMasterMeta.initialCapital === 'number' && prevMasterMeta.initialCapital > 0
+        ? prevMasterMeta.initialCapital
+        : prevMasterMeta && typeof prevMasterMeta.balanceUsd === 'number' && prevMasterMeta.balanceUsd > 0
+          ? prevMasterMeta.balanceUsd
+          : typeof copier.masterEquity === 'number' && copier.masterEquity > 0
+            ? copier.masterEquity
+            : 10000;
+    nextFollowers.unshift({
+      accountId: prevMasterId,
+      ...(prevMasterMeta?.name ? { label: prevMasterMeta.name } : {}),
+      enabled: true,
+      paused: false,
+      sizingMode: 'multiplier',
+      fixedQty: 0.1,
+      multiplier: 1,
+      equity: prevEquity,
+      maxDailyLossUsd: prevMasterMeta && prevMasterMeta.maxDailyLossUsd > 0 ? prevMasterMeta.maxDailyLossUsd : 0,
+      dailyProfitLockUsd: prevMasterMeta && prevMasterMeta.dailyProfitLockUsd > 0 ? prevMasterMeta.dailyProfitLockUsd : 0,
+    });
+  }
+
+  const nextMasterEquity =
+    targetMeta && typeof targetMeta.initialCapital === 'number' && targetMeta.initialCapital > 0
+      ? targetMeta.initialCapital
+      : targetMeta && typeof targetMeta.balanceUsd === 'number' && targetMeta.balanceUsd > 0
+        ? targetMeta.balanceUsd
+        : typeof copier.masterEquity === 'number' && copier.masterEquity > 0
+          ? copier.masterEquity
+          : 10000;
+
+  return {
+    ...copier,
+    masterAccountId: targetId,
+    masterEquity: nextMasterEquity,
+    followers: nextFollowers.slice(0, 10),
+  };
+}
+
+/**
  * Create the floating Trade Copy Monitor controller.
  * @param {{ saveSettings:(patch:object)=>Promise<void>, liveAdapter?:object|null, engines?:object|null,
  *           getHasSession?:()=>boolean, setHasSession?:(v:boolean)=>void }} deps
@@ -860,12 +950,74 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
     if (localPosition) applyPosition(localPosition);
   }
 
+  function onSwitchMaster(acc) {
+    if (!acc || !acc.accountId || acc.role === 'master') return;
+    const currentAccounts = getActiveAccounts();
+    const nextCopier = buildSwitchMasterCopierPatch(settings?.copier, acc, currentAccounts);
+    if (!nextCopier) return;
+
+    if (settings) {
+      settings = { ...settings, copier: nextCopier };
+    }
+    saveSettings({ copier: nextCopier });
+
+    const updatedAccounts = currentAccounts.map((a) => ({
+      ...a,
+      role: a.accountId === acc.accountId ? 'master' : 'follower',
+      ...(a.accountId === acc.accountId ? { paused: false } : {}),
+    }));
+    setActiveAccounts(updatedAccounts);
+    render();
+
+    showToast({
+      message: tr('cm.toast.masterSwitched', { account: acc.name || acc.accountId }),
+      tone: 'success',
+      timeoutMs: 3500,
+    });
+  }
+
   function renderAccountRow(acc) {
     const isLive = isLiveConnected();
+    const isMaster = acc.role === 'master';
+    const acctDisplayName = acc.name || acc.accountId;
     const pnlClass = acc.unrealizedPnlUsd > 0 ? 'vpt-pos' : acc.unrealizedPnlUsd < 0 ? 'vpt-neg' : 'vpt-muted';
     const sideKey = acc.isOpen ? (acc.side === 'long' ? 'long' : 'short') : 'flat';
     const sideCls = sideKey === 'long' ? 'vpt-cm-side-long' : sideKey === 'short' ? 'vpt-cm-side-short' : 'vpt-cm-side-flat';
-    const roleCls = acc.role === 'master' ? 'vpt-cm-role-master' : 'vpt-cm-role-follower';
+    const roleCls = isMaster ? 'vpt-cm-role-master' : 'vpt-cm-role-follower';
+
+    const starTitle = isMaster
+      ? tr('cm.star.isMaster')
+      : tr('cm.star.setMaster', { account: acctDisplayName });
+
+    const starBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: `vpt-cm-star ${isMaster ? 'vpt-cm-star-master' : 'vpt-cm-star-follower'}`,
+        title: starTitle,
+        'aria-label': starTitle,
+        'aria-pressed': isMaster ? 'true' : 'false',
+        onClick: (e) => {
+          e.stopPropagation();
+          onSwitchMaster(acc);
+        },
+      },
+      isMaster ? '★' : '☆',
+    );
+
+    const acctNameBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: `vpt-cm-acct-name vpt-cm-acct-name-btn ${isMaster ? 'vpt-cm-acct-name-master' : ''}`,
+        title: starTitle,
+        onClick: (e) => {
+          e.stopPropagation();
+          onSwitchMaster(acc);
+        },
+      },
+      acctDisplayName,
+    );
 
     const symShort = acc.displaySymbol || acc.symbol || '';
     const posText = acc.isOpen ? `${symShort} × ${fmtQty(acc.qty, 4)}` : '—';
@@ -963,7 +1115,13 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
       h(
         'div',
         { class: 'vpt-cm-col-acct' },
-        h('div', { class: 'vpt-cm-acct-top' }, h('span', { class: 'vpt-cm-acct-name' }, acc.name || acc.accountId), h('span', { class: `vpt-cm-role ${roleCls}` }, tr(acc.role === 'master' ? 'cm.role.master' : 'cm.role.follower'))),
+        h(
+          'div',
+          { class: 'vpt-cm-acct-top' },
+          starBtn,
+          acctNameBtn,
+          h('span', { class: `vpt-cm-role ${roleCls}` }, tr(isMaster ? 'cm.role.master' : 'cm.role.follower')),
+        ),
         h('div', { class: 'vpt-cm-acct-sub' }, stateBadge, finLine),
         openDetailLine,
       ),
@@ -1016,7 +1174,14 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
       );
     }
 
-    return h('div', { class: `vpt-cm-row ${acc.guard.protected ? 'vpt-cm-row-protected' : ''}` }, rowMain, guardDrawer);
+    const rowClasses = [
+      'vpt-cm-row',
+      isMaster ? 'vpt-cm-row-master' : '',
+      acc.guard.protected ? 'vpt-cm-row-protected' : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    return h('div', { class: rowClasses }, rowMain, guardDrawer);
   }
 
   function buildPanelContents({ summary, totalPnlText, totalPnlCls, totalRealizedText, totalRealizedCls, totalEquityText, isLive, pollSec, isPreview }) {
@@ -1395,6 +1560,14 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
       const nextPollSec = getPollSec();
       if (!hasFetchedLiveData) {
         liveAccounts = buildAccountsFromCopierSettings(settings.copier);
+      } else if (liveAccounts.length > 0) {
+        const nextMasterId = typeof settings?.copier?.masterAccountId === 'string' ? settings.copier.masterAccountId.trim() : '';
+        if (nextMasterId && nextMasterId !== 'master' && liveAccounts.some((a) => a.accountId === nextMasterId)) {
+          liveAccounts = liveAccounts.map((a) => ({
+            ...a,
+            role: a.accountId === nextMasterId ? 'master' : 'follower',
+          }));
+        }
       }
       if (getHasSession()) liveConnected = true;
       localPosition = settings.copyMonitorPosition || null;

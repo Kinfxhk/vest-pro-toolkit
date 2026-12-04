@@ -96,6 +96,18 @@ function main() {
   if (!existsSync(join(ROOT, 'src/shared/partner-codes.js'))) {
     throw new Error('Missing required Partner Codes module: src/shared/partner-codes.js');
   }
+  if (!existsSync(join(ROOT, 'src/shared/mcp-config.js'))) {
+    throw new Error('Missing required MCP Config module: src/shared/mcp-config.js');
+  }
+  if (!existsSync(join(ROOT, 'src/content/keep-awake.js'))) {
+    throw new Error('Missing required Keep-Awake module: src/content/keep-awake.js');
+  }
+  if (!existsSync(join(ROOT, 'src/content/mcp-bridge.js'))) {
+    throw new Error('Missing required MCP Bridge module: src/content/mcp-bridge.js');
+  }
+  if (!existsSync(join(ROOT, 'mcp/vest-mcp-server.mjs'))) {
+    throw new Error('Missing required Local MCP Server: mcp/vest-mcp-server.mjs');
+  }
   const EXPECTED_HOSTS = [
     'https://api.github.com/*',
     'https://next.vestmarkets.com/*',

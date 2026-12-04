@@ -833,7 +833,7 @@ function formatCompactCapital(rawCapital) {
 
 /**
  * Format a Vest `/v3/capital/accounts/active` account into a compact, human-readable label,
- * e.g. `#16 Instant $500 (04df)` instead of a raw 36-char UUID.
+ * e.g. `Account 15 ($500)` (1-based: Vest API `attempt_index` is 0-based) instead of a raw 36-char UUID.
  */
 export function formatVestAccountLabel(acc) {
   if (!acc || typeof acc !== 'object') return 'Account';
@@ -854,7 +854,8 @@ export function formatVestAccountLabel(acc) {
   }
 
   if (hasAttempt) {
-    return capStr ? `Account ${Math.trunc(attemptNum)} (${capStr})` : `Account ${Math.trunc(attemptNum)}`;
+    const displayNum = Math.trunc(attemptNum) + 1;
+    return capStr ? `Account ${displayNum} (${capStr})` : `Account ${displayNum}`;
   }
 
   const parts = [];
@@ -1130,13 +1131,14 @@ export function normalizeVestAccountsAndPositions(
     const rawInitCap = toNum(acc.initial_capital ?? acc.initialCapital ?? balRec?.initial_capital ?? balRec?.initialCapital);
     const initialCapital = Number.isFinite(rawInitCap) && rawInitCap > 0 ? rawInitCap : 0;
 
-    const hasServerBalance =
-      balRec !== null &&
-      balRec.balance !== undefined &&
-      balRec.balance !== null &&
-      String(balRec.balance).trim() !== '' &&
-      Number.isFinite(toNum(balRec.balance));
-    const serverBalNum = hasServerBalance ? toNum(balRec.balance) : NaN;
+    const rawServerBal =
+      balRec !== null
+        ? [balRec.amount, balRec.balance, balRec.availableBalance, balRec.walletBalance].find(
+            (v) => v !== undefined && v !== null && String(v).trim() !== '',
+          )
+        : undefined;
+    const hasServerBalance = rawServerBal !== undefined && Number.isFinite(toNum(rawServerBal));
+    const serverBalNum = hasServerBalance ? toNum(rawServerBal) : NaN;
     const rawCollateral =
       balRec !== null &&
       balRec.collateral !== undefined &&
@@ -1145,12 +1147,13 @@ export function normalizeVestAccountsAndPositions(
         ? toNum(balRec.collateral)
         : 0;
     const collateralNum = Number.isFinite(rawCollateral) ? rawCollateral : 0;
+    const accFallbackBal = toNum(acc.amount ?? acc.balance ?? acc.availableBalance ?? acc.walletBalance);
     const rawBalanceUsd = hasServerBalance
       ? serverBalNum + collateralNum
       : initialCapital > 0
         ? initialCapital
-        : Number.isFinite(toNum(acc.balance))
-          ? toNum(acc.balance)
+        : Number.isFinite(accFallbackBal)
+          ? accFallbackBal
           : 0;
     const balanceUsd = Number(rawBalanceUsd.toFixed(8));
     const equityUsd = Number((balanceUsd + totalUpnl).toFixed(8));
