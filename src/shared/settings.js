@@ -55,6 +55,13 @@ export const DEFAULT_COPIER = Object.freeze({
 
 export const DEFAULT_FEATURES = Object.freeze({
   updateNotifier: true,
+  workspaces: true,
+  accountLock: true,
+});
+
+export const DEFAULT_UI_TWEAKS = Object.freeze({
+  compactMode: false,
+  accountAccentBar: true,
 });
 
 export const DEFAULT_SETTINGS = Object.freeze({
@@ -96,6 +103,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   hudPosition: null,
 
   features: DEFAULT_FEATURES,
+  uiTweaks: DEFAULT_UI_TWEAKS,
   dismissedUpdateVersion: '',
 
   autoBe: DEFAULT_AUTO_BE,
@@ -181,6 +189,16 @@ export function sanitizeFeatures(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
   return {
     updateNotifier: bool(r.updateNotifier, DEFAULT_FEATURES.updateNotifier),
+    workspaces: bool(r.workspaces, DEFAULT_FEATURES.workspaces),
+    accountLock: bool(r.accountLock, DEFAULT_FEATURES.accountLock),
+  };
+}
+
+export function sanitizeUiTweaks(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  return {
+    compactMode: bool(r.compactMode, DEFAULT_UI_TWEAKS.compactMode),
+    accountAccentBar: bool(r.accountAccentBar, DEFAULT_UI_TWEAKS.accountAccentBar),
   };
 }
 
@@ -192,6 +210,7 @@ export function mergeSettings(stored) {
   const rawAutoBe = sanitizeAutoBe(s.autoBe);
   const rawCopier = sanitizeCopier(s.copier);
   const features = sanitizeFeatures(s.features);
+  const uiTweaks = sanitizeUiTweaks(s.uiTweaks);
   const dismissedUpdateVersion =
     typeof s.dismissedUpdateVersion === 'string' ? s.dismissedUpdateVersion.trim().slice(0, 64) : d.dismissedUpdateVersion;
   let liveExecution;
@@ -252,6 +271,7 @@ export function mergeSettings(stored) {
     hudPosition: sanitizeHudPosition(s.hudPosition),
 
     features,
+    uiTweaks,
     dismissedUpdateVersion,
 
     autoBe,
@@ -279,8 +299,8 @@ const FEATURE_FLAGS = {
 
 /** Every feature (including coupon swap) is blocked until consent is valid. */
 export function isFeatureActive(settings, feature) {
-  if (feature === 'updateNotifier') {
-    return isConsentValid(settings) && settings?.features?.updateNotifier === true;
+  if (feature === 'updateNotifier' || feature === 'workspaces' || feature === 'accountLock') {
+    return isConsentValid(settings) && settings?.features?.[feature] === true;
   }
   const flag = FEATURE_FLAGS[feature];
   if (!flag) return false;

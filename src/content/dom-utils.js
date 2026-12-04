@@ -54,8 +54,10 @@ export function isOwnUi(node) {
   return !!el?.closest?.('[data-vpt-ui]');
 }
 
+import { DEFAULT_THEME } from '../shared/constants.js';
+
 let toastRoot = null;
-let currentTheme = 'midnight';
+let currentTheme = DEFAULT_THEME;
 
 /** Apply a theme attribute to any toolkit root element. */
 export function applyThemeAttr(el, theme) {
@@ -75,7 +77,26 @@ export function syncDocumentTheme(theme) {
 /** Remove the document-level theme attribute on teardown. */
 export function clearDocumentTheme() {
   const doc = globalThis.document;
-  if (doc?.documentElement) delete doc.documentElement.dataset.vptTheme;
+  if (doc?.documentElement) {
+    delete doc.documentElement.dataset.vptTheme;
+    doc.documentElement.classList.remove('vpt-tweak-compact', 'vpt-tweak-accent-bar');
+    doc.documentElement.style.removeProperty('--vpt-accent-bar-color');
+  }
+}
+
+/** Sync non-destructive UI tweak classes to document.documentElement. */
+export function syncUiTweaks(uiTweaks, { accentColor = null } = {}) {
+  const doc = globalThis.document;
+  if (!doc?.documentElement) return;
+  const compact = uiTweaks?.compactMode === true;
+  const showAccentBar = uiTweaks?.accountAccentBar !== false && !!accentColor;
+  doc.documentElement.classList.toggle('vpt-tweak-compact', compact);
+  doc.documentElement.classList.toggle('vpt-tweak-accent-bar', showAccentBar);
+  if (showAccentBar) {
+    doc.documentElement.style.setProperty('--vpt-accent-bar-color', accentColor);
+  } else {
+    doc.documentElement.style.removeProperty('--vpt-accent-bar-color');
+  }
 }
 
 function ensureToastRoot() {

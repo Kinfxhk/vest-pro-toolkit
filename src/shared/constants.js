@@ -1,8 +1,8 @@
 // Shared constants. No DOM / chrome.* access at module top level (unit-testable in Node).
 
 export const EXT_NAME = 'Vest Pro Toolkit';
-export const EXT_VERSION = '1.0.0';
-export const RELEASE_TAG = 'v1.0.0-beta.1';
+export const EXT_VERSION = '1.1.0';
+export const RELEASE_TAG = 'v1.1.0-beta.1';
 export const TERMS_VERSION = '1.0.0';
 export const SUPPORT_CODE = 'LQKINFX';
 export const GITHUB_REPO = 'Kinfxhk/vest-pro-toolkit';
@@ -10,8 +10,8 @@ export const GITHUB_REPO = 'Kinfxhk/vest-pro-toolkit';
 export const EXECUTION_MODES = Object.freeze(['dry_run', 'live']);
 export const DEFAULT_EXECUTION_MODE = 'dry_run';
 
-export const THEMES = Object.freeze(['midnight', 'oled', 'institutional', 'emerald', 'light']);
-export const DEFAULT_THEME = 'midnight';
+export const THEMES = Object.freeze(['vest_native', 'midnight', 'oled', 'institutional', 'emerald', 'light']);
+export const DEFAULT_THEME = 'vest_native';
 
 export const VIEWPORT_MODES = Object.freeze(['desktop', 'tablet', 'mobile']);
 export const DEFAULT_VIEWPORT_MODE = 'desktop';

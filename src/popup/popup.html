@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-HK" data-vpt-theme="midnight">
+<html lang="zh-HK" data-vpt-theme="vest_native">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -30,6 +30,9 @@
       <div class="sub-label" data-i18n="viewport.label">Viewport Mode</div>
       <div id="viewport-seg" class="seg" role="group"></div>
       <p class="hint" data-i18n="viewport.shortcutHint">Shortcut: Alt+V to cycle Desktop / Tablet / Mobile</p>
+      <div class="sub-label" data-i18n="tweaks.title">Non-Destructive UI Tweaks</div>
+      <label class="toggle"><input type="checkbox" data-tweak="compactMode" /><span data-i18n="tweaks.compactMode">Compact Mode (tighter padding, more chart height)</span></label>
+      <label class="toggle"><input type="checkbox" data-tweak="accountAccentBar" /><span data-i18n="tweaks.accountAccentBar">Account / Workspace 2px Top Accent Bar</span></label>
     </section>
 
     <section class="card">
@@ -54,6 +57,8 @@
       </div>
       <label class="toggle"><input type="checkbox" data-flag="redFolderEnabled" /><span data-i18n="popup.feat.redFolder">Red Folder Banner</span></label>
       <label class="toggle"><input type="checkbox" data-flag="watchlistEnabled" /><span data-i18n="popup.feat.watchlist">Watchlist Presets</span></label>
+      <label class="toggle"><input type="checkbox" data-feature="workspaces" /><span data-i18n="popup.feat.workspaces">Named Workspaces &amp; Chart Snapshots</span></label>
+      <label class="toggle"><input type="checkbox" data-feature="accountLock" /><span data-i18n="popup.feat.accountLock">Per-Tab Account Lock Guard</span></label>
       <div class="exec-mode-row">
         <span data-i18n="mode.label">Execution Mode</span>
         <span id="exec-mode-badge" class="badge dry">DRY-RUN</span>
@@ -134,7 +139,7 @@
       <div data-i18n="popup.privacyNote"></div>
       <div data-i18n="legal.hkCompliance"></div>
       <div data-i18n="legal.mtCompact"></div>
-      <div class="ver">v1.0.0-beta.1 · MIT</div>
+      <div class="ver">v1.1.0-beta.1 · MIT</div>
     </footer>
     <script type="module" src="popup.js"></script>
   </body>

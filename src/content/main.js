@@ -3,10 +3,11 @@
 import { CACHE_KEYS, MSG } from '../shared/constants.js';
 import { ERROR_LOG_KEY, installGlobalErrorCapture, recordError } from '../shared/error-log.js';
 import { loadSettings, saveSettings, isConsentValid, isFeatureActive } from '../shared/settings.js';
+import { WORKSPACES_STORAGE_KEY, loadWorkspaces, saveWorkspaces, getWorkspaceColorHex } from '../shared/workspaces.js';
 import { findSymbolSpec } from '../shared/data-sources.js';
 import { evaluateAccountGuards } from '../shared/copy-monitor-state.js';
 import { t } from '../shared/i18n.js';
-import { debounce, showToast, syncDocumentTheme, clearDocumentTheme } from './dom-utils.js';
+import { debounce, showToast, syncDocumentTheme, clearDocumentTheme, syncUiTweaks } from './dom-utils.js';
 import { showConsentModal, showConsentPill } from './consent.js';
 import { createTranslator } from './translator.js';
 import { createNewsTranslator } from './news-translator.js';
@@ -15,6 +16,8 @@ import { createRedFolder } from './red-folder.js';
 import { createHud } from './risk-panel.js';
 import { createCopyMonitor } from './copy-monitor.js';
 import { createViewportMode } from './viewport-mode.js';
+import { createAccountLock } from './account-lock.js';
+import { readActiveWorkspaceId, writeActiveWorkspaceId } from './workspace-panel.js';
 import { AutoBeEngine, createSimulatedStopAdapter } from './auto-be.js';
 import { TradeCopierEngine, createSimulatedOrderAdapter } from './trade-copier.js';
 import {
@@ -30,6 +33,8 @@ export function createController() {
   let symbols = [];
   let econ = null;
   let updateState = null;
+  let workspaces = [];
+  let activeWorkspaceId = readActiveWorkspaceId();
   let consentUi = null;
   let pill = null;
   let requestedRefresh = false;
@@ -46,6 +51,7 @@ export function createController() {
     hud: null,
     copyMonitor: null,
     viewport: null,
+    accountLock: null,
   };
 
   const getSymbolSpec = (s) => findSymbolSpec(symbols, s);
@@ -58,6 +64,32 @@ export function createController() {
   };
 
   const save = (patch) => saveSettings(patch);
+  const persistWorkspaces = async (next) => {
+    workspaces = await saveWorkspaces(next);
+    applyUiTweaksNow();
+    if (settings && f.hud) f.hud.update({ settings, symbols, updateState, workspaces, activeWorkspaceId });
+  };
+  const setActiveWorkspaceId = (id) => {
+    activeWorkspaceId = id || null;
+    writeActiveWorkspaceId(activeWorkspaceId);
+    applyUiTweaksNow();
+    if (settings && f.hud) f.hud.update({ settings, symbols, updateState, workspaces, activeWorkspaceId });
+  };
+
+  function getEffectiveAccentBarColor() {
+    const lockState = f.accountLock?.getState?.();
+    if (lockState?.locked && lockState.colorHex) return lockState.colorHex;
+    if (activeWorkspaceId) {
+      const activeWs = workspaces.find((w) => w.id === activeWorkspaceId);
+      if (activeWs) return getWorkspaceColorHex(activeWs.color);
+    }
+    return null;
+  }
+
+  function applyUiTweaksNow() {
+    if (!settings || !isConsentValid(settings)) return;
+    syncUiTweaks(settings.uiTweaks, { accentColor: getEffectiveAccentBarColor() });
+  }
 
   function syncEngineAdapters() {
     if (!settings) return;
@@ -160,13 +192,14 @@ export function createController() {
     f.hud?.destroy();
     f.copyMonitor?.destroy();
     f.viewport?.destroy();
+    f.accountLock?.destroy();
     if (bridgeListenersAttached && typeof globalThis.window?.removeEventListener === 'function') {
       globalThis.window.removeEventListener('vpt:session-state', onSessionState);
       globalThis.window.removeEventListener('vpt:master-order', onMasterOrder);
       bridgeListenersAttached = false;
     }
     clearDocumentTheme();
-    f.translator = f.newsTranslator = f.coupon = f.redFolder = f.hud = f.copyMonitor = f.viewport = null;
+    f.translator = f.newsTranslator = f.coupon = f.redFolder = f.hud = f.copyMonitor = f.viewport = f.accountLock = null;
     lastNewsTranslateKey = '';
   }
 
@@ -223,6 +256,25 @@ export function createController() {
     // Viewport switcher (Desktop / Tablet / Mobile + Alt+V)
     f.viewport ||= createViewportMode({ getSettings: () => settings, saveSettings: save });
     f.viewport.update(settings);
+
+    // Per-Tab Account Lock Guard
+    if (isFeatureActive(settings, 'accountLock')) {
+      f.accountLock ||= createAccountLock({
+        getSettings: () => settings,
+        liveAdapter,
+        getHasSession: () => hasVestSession,
+        onStateChange: () => {
+          applyUiTweaksNow();
+        },
+      });
+      f.accountLock.start();
+    } else if (f.accountLock) {
+      f.accountLock.destroy();
+      f.accountLock = null;
+    }
+
+    // Non-destructive official UI tweaks (compact mode + 2px top accent bar)
+    applyUiTweaksNow();
 
     // UI translation
     if (isFeatureActive(settings, 'translation')) {
@@ -300,14 +352,17 @@ export function createController() {
       f.copyMonitor = null;
     }
 
-    // Floating HUD (independently toggleable via hudVisible; contains Risk, Watchlist, Auto-BE, Copier, Settings)
+    // Floating HUD (independently toggleable via hudVisible; contains Risk, Watchlist, Workspaces, Auto-BE, Copier, Settings)
     if (isFeatureActive(settings, 'hudVisible')) {
       f.hud ||= createHud({
         saveSettings: save,
         liveAdapter,
         getHasSession: () => hasVestSession,
+        persistWorkspaces,
+        setActiveWorkspaceId,
+        getAccountLock: () => f.accountLock,
       });
-      f.hud.update({ settings, symbols, updateState });
+      f.hud.update({ settings, symbols, updateState, workspaces, activeWorkspaceId });
     } else if (f.hud) {
       f.hud.destroy();
       f.hud = null;
@@ -315,7 +370,7 @@ export function createController() {
   }
 
   async function reload() {
-    settings = await loadSettings();
+    [settings, workspaces] = await Promise.all([loadSettings(), loadWorkspaces()]);
     const caches = await chrome.storage.local.get([CACHE_KEYS.exchangeInfo, CACHE_KEYS.econCalendar, CACHE_KEYS.updateState]);
     symbols = caches[CACHE_KEYS.exchangeInfo]?.symbols || [];
     econ = caches[CACHE_KEYS.econCalendar] || null;

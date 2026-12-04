@@ -32,6 +32,11 @@ import {
 import { h, setNativeValue, debounce, showToast } from './dom-utils.js';
 import { findOrderInputs, detectSymbolFromPage } from './page-readers.js';
 import { buildAutoBeTab, buildCopierTab, buildUpdateBanner } from './phase2-panels.js';
+import {
+  buildWorkspacesTab,
+  buildCapsuleWorkspaceSwitcher,
+  applyWorkspaceToSession,
+} from './workspace-panel.js';
 import { shouldShowUpdateBanner } from '../shared/update-checker.js';
 
 const FIELDS = [
@@ -44,6 +49,7 @@ const PRESETS = [50, 100, 200];
 const DRAG_THRESHOLD_PX = 4;
 
 const THEME_SWATCHES = Object.freeze({
+  vest_native: 'linear-gradient(135deg, oklch(19.81% .0097 159.06) 45%, oklch(72% .12 160) 45%)',
   midnight: 'linear-gradient(135deg, #0d121e 45%, #22d3ee 45%)',
   oled: 'linear-gradient(135deg, #000000 45%, #f59e0b 45%)',
   institutional: 'linear-gradient(135deg, #0a1226 45%, #d4af37 45%)',
@@ -87,8 +93,15 @@ async function copyTextToClipboard(text) {
 /**
  * @param {{ saveSettings:(patch:object)=>Promise<void>, liveAdapter?:object|null, getHasSession?:()=>boolean }} deps
  */
-export function createHud({ saveSettings, liveAdapter = null, getHasSession = () => false }) {
-  let ctx = { settings: null, symbols: [], updateState: null };
+export function createHud({
+  saveSettings,
+  liveAdapter = null,
+  getHasSession = () => false,
+  persistWorkspaces = async () => {},
+  setActiveWorkspaceId = () => {},
+  getAccountLock = () => null,
+}) {
+  let ctx = { settings: null, symbols: [], updateState: null, workspaces: [], activeWorkspaceId: null };
   let root = null;
   let uiKey = '';
   let activeTab = 'risk';
@@ -96,6 +109,8 @@ export function createHud({ saveSettings, liveAdapter = null, getHasSession = ()
   let timer = null;
   let riskApi = null;
   let watchlistApi = null;
+  let workspacesApi = null;
+  let capsuleWsApi = null;
   let settingsApi = null;
   let updateBannerApi = null;
   let capsuleRiskEl = null;
@@ -440,7 +455,13 @@ export function createHud({ saveSettings, liveAdapter = null, getHasSession = ()
       h('p', { class: 'vpt-edu' }, `💡 ${tr('risk.education')}`),
     );
 
-    return { el, sync, compute, destroy: () => statusTimer && clearTimeout(statusTimer) };
+    function setRiskUsd(nextVal) {
+      state.riskUsd = String(nextVal ?? '');
+      riskInput.value = state.riskUsd;
+      compute();
+    }
+
+    return { el, sync, compute, setRiskUsd, destroy: () => statusTimer && clearTimeout(statusTimer) };
   }
 
   // ------------------------------------------------------------------ watchlist tab
@@ -754,7 +775,51 @@ export function createHud({ saveSettings, liveAdapter = null, getHasSession = ()
     updateNotifierBox.addEventListener('change', () =>
       saveSettings({ features: { ...(ctx.settings?.features || {}), updateNotifier: updateNotifierBox.checked } }),
     );
-    toggleEls.push(h('label', { class: 'vpt-check' }, updateNotifierBox, h('span', {}, tr('popup.feat.updateNotifier'))));
+    const workspacesFeatBox = h('input', { type: 'checkbox' });
+    workspacesFeatBox.addEventListener('change', () =>
+      saveSettings({ features: { ...(ctx.settings?.features || {}), workspaces: workspacesFeatBox.checked } }),
+    );
+    const accountLockFeatBox = h('input', { type: 'checkbox' });
+    accountLockFeatBox.addEventListener('change', () =>
+      saveSettings({ features: { ...(ctx.settings?.features || {}), accountLock: accountLockFeatBox.checked } }),
+    );
+    toggleEls.push(
+      h('label', { class: 'vpt-check' }, workspacesFeatBox, h('span', {}, tr('popup.feat.workspaces'))),
+      h('label', { class: 'vpt-check' }, accountLockFeatBox, h('span', {}, tr('popup.feat.accountLock'))),
+      h('label', { class: 'vpt-check' }, updateNotifierBox, h('span', {}, tr('popup.feat.updateNotifier'))),
+    );
+
+    // Non-destructive official UI tweaks
+    const compactModeBox = h('input', { type: 'checkbox' });
+    compactModeBox.addEventListener('change', () =>
+      saveSettings({ uiTweaks: { ...(ctx.settings?.uiTweaks || {}), compactMode: compactModeBox.checked } }),
+    );
+    const accountAccentBarBox = h('input', { type: 'checkbox' });
+    accountAccentBarBox.addEventListener('change', () =>
+      saveSettings({ uiTweaks: { ...(ctx.settings?.uiTweaks || {}), accountAccentBar: accountAccentBarBox.checked } }),
+    );
+
+    // Per-tab Account Lock quick control
+    const lockStatusEl = h('p', { class: 'vpt-note' }, '');
+    const lockToggleBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'vpt-btn vpt-btn-xs',
+        onClick: () => {
+          const lockCtrl = getAccountLock?.();
+          if (!lockCtrl) return;
+          const st = lockCtrl.getState();
+          if (st.locked) {
+            lockCtrl.unlock();
+          } else {
+            lockCtrl.lockAccount({});
+          }
+          sync();
+        },
+      },
+      tr('lock.lockCurrent'),
+    );
 
     // News translator engine & optional DeepL key
     const ntEngineSel = h(
@@ -926,6 +991,24 @@ export function createHud({ saveSettings, liveAdapter = null, getHasSession = ()
         box.checked = s[flag] === true;
       }
       updateNotifierBox.checked = s.features?.updateNotifier === true;
+      workspacesFeatBox.checked = s.features?.workspaces === true;
+      accountLockFeatBox.checked = s.features?.accountLock === true;
+      compactModeBox.checked = s.uiTweaks?.compactMode === true;
+      accountAccentBarBox.checked = s.uiTweaks?.accountAccentBar !== false;
+      const lockCtrl = getAccountLock?.();
+      const lockState = lockCtrl?.getState?.();
+      if (lockState?.locked) {
+        lockStatusEl.textContent = tr('lock.statusLocked', { account: lockState.label || lockState.lockedAccountId });
+        lockToggleBtn.textContent = tr('lock.unlockTab');
+        lockToggleBtn.className = 'vpt-btn vpt-btn-xs';
+      } else {
+        lockStatusEl.textContent = lockState?.currentAccountId
+          ? tr('lock.statusUnlocked', { account: lockState.currentAccountId })
+          : tr('lock.statusNone');
+        lockToggleBtn.textContent = tr('lock.lockCurrent');
+        lockToggleBtn.className = 'vpt-btn vpt-btn-primary vpt-btn-xs';
+      }
+      lockToggleBtn.disabled = !isFeatureActive(s, 'accountLock');
       const eng = s.newsTranslateEngine || DEFAULT_NEWS_TRANSLATE_ENGINE;
       ntEngineSel.value = eng;
       deeplField.style.display = eng === 'deepl_free' ? 'flex' : 'none';
@@ -954,6 +1037,14 @@ export function createHud({ saveSettings, liveAdapter = null, getHasSession = ()
         h('div', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('theme.label')), themeGrid),
         h('div', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('viewport.label')), vpSeg),
         h('p', { class: 'vpt-note' }, tr('viewport.shortcutHint')),
+        h('label', { class: 'vpt-check' }, compactModeBox, h('span', {}, tr('tweaks.compactMode'))),
+        h('label', { class: 'vpt-check' }, accountAccentBarBox, h('span', {}, tr('tweaks.accountAccentBar'))),
+      ),
+      h(
+        'div',
+        { class: 'vpt-section-card' },
+        h('div', { class: 'vpt-row vpt-row-between' }, h('h4', { class: 'vpt-section-title' }, tr('lock.title')), lockToggleBtn),
+        lockStatusEl,
       ),
       h(
         'div',
@@ -1020,6 +1111,7 @@ export function createHud({ saveSettings, liveAdapter = null, getHasSession = ()
     saveSettings({ hudCollapsed: collapsed });
     if (!collapsed && activeTab === 'risk') riskApi?.sync();
     if (!collapsed && activeTab === 'watchlist') watchlistApi?.sync();
+    if (!collapsed && activeTab === 'workspaces') workspacesApi?.sync();
     if (!collapsed && activeTab === 'settings') settingsApi?.sync();
   }
 
@@ -1028,6 +1120,7 @@ export function createHud({ saveSettings, liveAdapter = null, getHasSession = ()
     const tabs = [];
     if (isFeatureActive(s, 'riskPanel')) tabs.push(['risk', tr('hud.tab.risk')]);
     if (isFeatureActive(s, 'watchlist')) tabs.push(['watchlist', tr('hud.tab.watchlist')]);
+    if (isFeatureActive(s, 'workspaces')) tabs.push(['workspaces', tr('hud.tab.workspaces')]);
     if (isFeatureActive(s, 'autoBe')) tabs.push(['autoBe', tr('hud.tab.autoBe')]);
     if (isFeatureActive(s, 'tradeCopier')) tabs.push(['copier', tr('hud.tab.copier')]);
     tabs.push(['settings', tr('hud.tab.settings')]);
@@ -1037,6 +1130,10 @@ export function createHud({ saveSettings, liveAdapter = null, getHasSession = ()
     riskApi = null;
     watchlistApi?.destroy();
     watchlistApi = null;
+    workspacesApi?.destroy();
+    workspacesApi = null;
+    capsuleWsApi?.destroy();
+    capsuleWsApi = null;
     settingsApi?.destroy();
     settingsApi = null;
     updateBannerApi?.destroy();
@@ -1059,6 +1156,27 @@ export function createHud({ saveSettings, liveAdapter = null, getHasSession = ()
       watchlistApi = buildWatchlistTab();
       panels.watchlist = watchlistApi;
     }
+    const wsDeps = {
+      getSettings: () => ctx.settings,
+      saveSettings,
+      getWorkspaces: () => ctx.workspaces || [],
+      persistWorkspaces,
+      getActiveWorkspaceId: () => ctx.activeWorkspaceId || null,
+      setActiveWorkspaceId,
+      getCurrentSymbol: () => detectSymbolFromPage(ctx.symbols) || state.symbol || '',
+      getCurrentRiskUsd: () => state.riskUsd,
+      setRiskUsd: (v) => {
+        state.riskUsd = String(v);
+        riskApi?.setRiskUsd?.(v);
+      },
+      liveAdapter,
+      getHasSession,
+      accountLock: getAccountLock?.() || null,
+    };
+    if (tabs.some(([id]) => id === 'workspaces')) {
+      workspacesApi = buildWorkspacesTab(wsDeps);
+      panels.workspaces = workspacesApi;
+    }
     if (tabs.some(([id]) => id === 'autoBe')) panels.autoBe = buildAutoBeTab(deps);
     if (tabs.some(([id]) => id === 'copier')) panels.copier = buildCopierTab(deps);
     settingsApi = buildSettingsTab();
@@ -1072,10 +1190,11 @@ export function createHud({ saveSettings, liveAdapter = null, getHasSession = ()
       for (const [k, el] of Object.entries(tabBtns)) el.classList.toggle('vpt-tab-on', k === id);
       if (id === 'risk') riskApi?.sync();
       if (id === 'watchlist') watchlistApi?.sync();
+      if (id === 'workspaces') workspacesApi?.sync();
       if (id === 'settings') settingsApi?.sync();
     };
 
-    // Collapsed draggable floating capsule
+    // Collapsed draggable floating capsule + optional 1-click workspace switcher pill
     capsuleRiskEl = h('span', { class: 'vpt-capsule-badge' }, state.lastRiskBadge);
     capsuleUpdateEl = h('span', { class: 'vpt-capsule-update' }, '');
     updateCapsuleBadge();
@@ -1094,6 +1213,26 @@ export function createHud({ saveSettings, liveAdapter = null, getHasSession = ()
       h('span', { class: 'vpt-capsule-chevron', 'aria-hidden': 'true' }, '▴'),
     );
     attachDrag(capsule, { onClick: () => setCollapsed(false) });
+
+    if (isFeatureActive(s, 'workspaces')) {
+      capsuleWsApi = buildCapsuleWorkspaceSwitcher({
+        getSettings: () => ctx.settings,
+        getWorkspaces: () => ctx.workspaces || [],
+        getActiveWorkspaceId: () => ctx.activeWorkspaceId || null,
+        onApplyWorkspace: (ws) => void applyWorkspaceToSession(ws, wsDeps),
+        onOpenManage: () => {
+          setCollapsed(false);
+          show('workspaces');
+        },
+      });
+    }
+    const capsuleWrap = h(
+      'div',
+      { class: 'vpt-capsule-wrap' },
+      capsule,
+      capsuleWsApi ? capsuleWsApi.buttonEl : null,
+      capsuleWsApi ? capsuleWsApi.popoverEl : null,
+    );
 
     // Expanded panel header (also draggable)
     const collapseBtn = h(
@@ -1170,7 +1309,7 @@ export function createHud({ saveSettings, liveAdapter = null, getHasSession = ()
       bodies[id] = h('div', { class: 'vpt-tab-pane' }, panels[id].el);
       body.append(bodies[id]);
     }
-    root.append(capsule, header, updateBannerApi.el, tabBar, body);
+    root.append(capsuleWrap, header, updateBannerApi.el, tabBar, body);
     show(activeTab);
     applyPosition(localPosition);
   }
@@ -1192,6 +1331,8 @@ export function createHud({ saveSettings, liveAdapter = null, getHasSession = ()
         s.locale,
         isFeatureActive(s, 'riskPanel'),
         isFeatureActive(s, 'watchlist'),
+        isFeatureActive(s, 'workspaces'),
+        isFeatureActive(s, 'accountLock'),
         isFeatureActive(s, 'autoBe'),
         isFeatureActive(s, 'tradeCopier'),
         s.autoBe?.liveExecution === true,
@@ -1217,6 +1358,8 @@ export function createHud({ saveSettings, liveAdapter = null, getHasSession = ()
         }
         riskApi?.sync();
         watchlistApi?.sync();
+        workspacesApi?.sync();
+        capsuleWsApi?.sync();
         settingsApi?.sync();
         updateBannerApi?.sync();
         updateCapsuleBadge();
@@ -1229,6 +1372,8 @@ export function createHud({ saveSettings, liveAdapter = null, getHasSession = ()
       globalThis.removeEventListener?.('resize', onResize);
       riskApi?.destroy();
       watchlistApi?.destroy();
+      workspacesApi?.destroy();
+      capsuleWsApi?.destroy();
       settingsApi?.destroy();
       updateBannerApi?.destroy();
       root?.remove();

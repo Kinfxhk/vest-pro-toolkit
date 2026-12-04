@@ -35,6 +35,9 @@ const newsTranslate = await src('shared/news-translate.js');
 const newsTranslator = await src('content/news-translator.js');
 const vestLiveAdapter = await src('content/vest-live-adapter.js');
 const updateChecker = await src('shared/update-checker.js');
+const workspacesMod = await src('shared/workspaces.js');
+const workspacePanel = await src('content/workspace-panel.js');
+const accountLock = await src('content/account-lock.js');
 
 const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) <= eps, `expected ${a} ≈ ${b}`);
 
@@ -960,11 +963,11 @@ describe('settings, consent & feature gating', () => {
   const S = settingsMod;
   const accepted = (extra = {}) => ({ ...S.mergeSettings({}), ...S.buildConsentRecord({ locale: 'zh-HK', now: new Date('2026-12-04T03:09:00Z') }), ...extra });
 
-  it('defaults: nothing consented, zh-HK, midnight theme, desktop viewport, beta features off, dry-run', () => {
+  it('defaults: nothing consented, zh-HK, vest_native theme, desktop viewport, beta features off, dry-run', () => {
     const d = S.mergeSettings({});
     assert.equal(d.termsAccepted, false);
     assert.equal(d.locale, 'zh-HK');
-    assert.equal(d.theme, 'midnight');
+    assert.equal(d.theme, 'vest_native');
     assert.equal(d.viewportMode, 'desktop');
     assert.equal(d.hudPosition, null);
     assert.equal(d.autoBeEnabled, false);
@@ -1027,7 +1030,7 @@ describe('settings, consent & feature gating', () => {
   it('mergeSettings coerces invalid stored values to defaults (including theme, viewportMode, hudPosition)', () => {
     const s = S.mergeSettings({ locale: 'zh_tw', theme: 'neon-pink', viewportMode: 'watch', hudPosition: { x: -10, y: NaN }, translationEnabled: 'no', accountBalance: -5, redFolderAlertMinutes: 9999, hudDock: 'middle', isFunded: 1, autoBe: { trigger: 'bogus', triggerValue: NaN, liveExecution: 'true' }, copier: { followers: 'x', maxSlippageBps: -1 } });
     assert.equal(s.locale, 'zh-TW');
-    assert.equal(s.theme, 'midnight');
+    assert.equal(s.theme, 'vest_native');
     assert.equal(s.viewportMode, 'desktop');
     assert.equal(s.hudPosition, null);
     assert.equal(s.translationEnabled, true);
@@ -1241,9 +1244,9 @@ describe('data sources (background fetch/cache)', () => {
 
 // ====================================================================== viewport, themes & HUD positioning
 describe('viewport mode, themes & HUD position clamping', () => {
-  it('defines the 5 curated themes and 3 viewport modes', () => {
-    assert.deepEqual([...constants.THEMES], ['midnight', 'oled', 'institutional', 'emerald', 'light']);
-    assert.equal(constants.DEFAULT_THEME, 'midnight');
+  it('defines the 6 curated themes (default vest_native) and 3 viewport modes', () => {
+    assert.deepEqual([...constants.THEMES], ['vest_native', 'midnight', 'oled', 'institutional', 'emerald', 'light']);
+    assert.equal(constants.DEFAULT_THEME, 'vest_native');
     assert.deepEqual([...constants.VIEWPORT_MODES], ['desktop', 'tablet', 'mobile']);
     assert.equal(constants.DEFAULT_VIEWPORT_MODE, 'desktop');
     assert.equal(viewportMode.getViewportWidth('desktop'), null);
@@ -2140,9 +2143,10 @@ describe('manifest & project hygiene', () => {
       'src/background.js', 'src/content/main.js', 'src/content/consent.js', 'src/content/coupon-swap.js',
       'src/content/vest-page-bridge.js', 'src/content/vest-live-adapter.js',
       'src/content/risk-panel.js', 'src/content/copy-monitor.js', 'src/content/news-translator.js',
+      'src/content/workspace-panel.js', 'src/content/account-lock.js',
       'src/content/viewport-mode.js', 'src/content/red-folder.js', 'src/content/translator.js',
       'src/content/auto-be.js', 'src/content/trade-copier.js', 'src/content/styles.css',
-      'src/shared/copy-monitor-state.js', 'src/shared/watchlist-presets.js', 'src/shared/news-translate.js',
+      'src/shared/workspaces.js', 'src/shared/copy-monitor-state.js', 'src/shared/watchlist-presets.js', 'src/shared/news-translate.js',
       'src/shared/diagnostics.js', 'src/shared/error-log.js', 'src/shared/risk-math.js', 'src/shared/econ-calendar.js',
       'src/shared/update-checker.js', 'src/shared/i18n.js', 'src/shared/glossary.js', 'src/popup/popup.html', 'src/popup/popup.js',
       'src/popup/popup.css', 'tests/run-tests.mjs',
@@ -2196,17 +2200,17 @@ describe('manifest & project hygiene', () => {
     assert.match(bg, /MSG\.checkUpdate/);
   });
 
-  it('version bump consistency across manifests, package.json, popup.html, and constants (1.0.0 / v1.0.0-beta.1)', () => {
+  it('version bump consistency across manifests, package.json, popup.html, and constants (1.1.0 / v1.1.0-beta.1)', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
     const ff = JSON.parse(readFileSync(join(ROOT, 'manifest.firefox.json'), 'utf8'));
     const popupHtml = readFileSync(join(ROOT, 'src/popup/popup.html'), 'utf8');
-    assert.equal(manifest.version, '1.0.0');
-    assert.equal(manifest.version_name, '1.0.0-beta.1 (Public Beta)');
-    assert.equal(ff.version, '1.0.0');
-    assert.equal(pkg.version, '1.0.0');
-    assert.equal(constants.EXT_VERSION, '1.0.0');
-    assert.equal(constants.RELEASE_TAG, 'v1.0.0-beta.1');
-    assert.match(popupHtml, /v1\.0\.0-beta\.1/);
+    assert.equal(manifest.version, '1.1.0');
+    assert.equal(manifest.version_name, '1.1.0-beta.1 (Public Beta)');
+    assert.equal(ff.version, '1.1.0');
+    assert.equal(pkg.version, '1.1.0');
+    assert.equal(constants.EXT_VERSION, '1.1.0');
+    assert.equal(constants.RELEASE_TAG, 'v1.1.0-beta.1');
+    assert.match(popupHtml, /v1\.1\.0-beta\.1/);
     assert.ok(manifest.web_accessible_resources[0].resources.includes('src/content/vest-page-bridge.js'));
     assert.ok(ff.web_accessible_resources[0].resources.includes('src/content/vest-page-bridge.js'));
   });
@@ -2216,6 +2220,8 @@ describe('manifest & project hygiene', () => {
       'content/main.js',
       'content/vest-live-adapter.js',
       'content/risk-panel.js',
+      'content/workspace-panel.js',
+      'content/account-lock.js',
       'content/copy-monitor.js',
       'content/news-translator.js',
       'content/viewport-mode.js',
@@ -2829,5 +2835,325 @@ describe('update-checker: semver comparison, opt-outs, 12h cache & read-only inv
         assert.ok(val && val !== key, `missing ${loc}.${key}`);
       }
     }
+  });
+});
+
+// ====================================================================== v1.1.0-beta.1: Vest Native Theme, Workspaces, Account Lock & UI Tweaks
+describe('v1.1.0-beta.1: Vest Official Native Theme (vest_native)', () => {
+  it('places vest_native first in THEMES and sets it as DEFAULT_THEME', () => {
+    assert.equal(constants.THEMES[0], 'vest_native');
+    assert.equal(constants.DEFAULT_THEME, 'vest_native');
+    assert.equal(constants.THEMES.length, 6);
+    for (const loc of i18n.SUPPORTED_LOCALES) {
+      const label = i18n.t(loc, 'theme.vest_native');
+      assert.ok(label && label !== 'theme.vest_native', `missing ${loc}.theme.vest_native`);
+      assert.match(label, /Vest/);
+    }
+  });
+
+  it('styles.css & popup.css implement [data-vpt-theme="vest_native"] with Vest oklch tokens, 0.5rem radius, and tabular-nums', () => {
+    const contentCss = readFileSync(join(ROOT, 'src/content/styles.css'), 'utf8');
+    const popupCss = readFileSync(join(ROOT, 'src/popup/popup.css'), 'utf8');
+    for (const [name, css] of [
+      ['styles.css', contentCss],
+      ['popup.css', popupCss],
+    ]) {
+      assert.match(css, /\[data-vpt-theme="vest_native"\]/, `${name}: missing vest_native selector`);
+      assert.match(css, /oklch\(19\.81%\s+\.0097\s+159\.06\)/, `${name}: missing Vest dark card token`);
+      assert.match(css, /oklch\(16\.84%\s+0\s+0\)/, `${name}: missing Vest dark background token`);
+      assert.match(css, /oklch\(72%\s+\.12\s+160\)/, `${name}: missing Vest dark primary token`);
+      assert.match(css, /oklch\(28\.09%\s+0\s+0\)/, `${name}: missing Vest dark border token`);
+      assert.match(css, /oklch\(78%\s+\.18\s+160\)/, `${name}: missing Vest dark long token`);
+      assert.match(css, /oklch\(65\.16%\s+\.2344\s+24\.4\)/, `${name}: missing Vest short token`);
+      assert.match(css, /oklch\(95%\s+0\s+0\)/, `${name}: missing Vest light background token`);
+      assert.match(css, /oklch\(100%\s+0\s+0\)/, `${name}: missing Vest light card token`);
+      assert.match(css, /oklch\(35%\s+\.06\s+160\)/, `${name}: missing Vest light primary token`);
+      assert.match(css, /var\(--radius,\s*0\.5rem\)/, `${name}: missing Vest 0.5rem radius var`);
+      assert.match(css, /tabular-nums/, `${name}: missing tabular-nums`);
+    }
+  });
+});
+
+describe('v1.1.0-beta.1: workspaces.js (create, upsert, delete, max 16 cap, JSON import/export)', () => {
+  const W = workspacesMod;
+
+  it('createWorkspace validates name, truncates fields, normalizes values & caps chartSnapshot at 120KB', () => {
+    assert.throws(() => W.createWorkspace({ name: '   ' }), /name is required/i);
+    assert.throws(() => W.createWorkspace(null), /must be an object/i);
+
+    const ws = W.createWorkspace({
+      name: 'A'.repeat(60),
+      color: 'sky',
+      accountId: 'acc-101',
+      accountLabel: 'B'.repeat(55),
+      symbol: 'nq-perp',
+      riskPresetUsd: 150,
+      theme: 'vest_native',
+      viewportMode: 'tablet',
+      copyMonitorMode: 'mini',
+      compactMode: true,
+      chartSnapshot: {
+        symbol: 'nq-perp',
+        layout: { tf: '5m', token: 'SECRET_SHOULD_STRIP' },
+        drawings: [{ type: 'trendline', authorization: 'Bearer abc123' }],
+      },
+    });
+    assert.equal(ws.name.length, 40);
+    assert.equal(ws.accountLabel.length, 40);
+    assert.equal(ws.color, 'sky');
+    assert.equal(ws.accountId, 'acc-101');
+    assert.equal(ws.symbol, 'NQ-PERP');
+    assert.equal(ws.riskPresetUsd, 150);
+    assert.equal(ws.theme, 'vest_native');
+    assert.equal(ws.viewportMode, 'tablet');
+    assert.equal(ws.copyMonitorMode, 'mini');
+    assert.equal(ws.compactMode, true);
+    assert.equal(ws.chartSnapshot.symbol, 'NQ-PERP');
+    assert.equal('token' in ws.chartSnapshot.layout, false);
+    assert.equal('authorization' in ws.chartSnapshot.drawings[0], false);
+
+    // Oversized chart snapshot (> 120KB) is safely dropped
+    const huge = W.createWorkspace({
+      name: 'Huge Chart',
+      symbol: 'GC-PERP',
+      chartSnapshot: { symbol: 'GC-PERP', layout: { blob: 'x'.repeat(130 * 1024) } },
+    });
+    assert.equal(huge.chartSnapshot, null);
+  });
+
+  it('upsertWorkspace inserts, updates in place by id, enforces MAX_WORKSPACES=16 cap, and deleteWorkspace removes cleanly', () => {
+    assert.equal(W.MAX_WORKSPACES, 16);
+    let list = [];
+    for (let i = 1; i <= 16; i += 1) {
+      const res = W.upsertWorkspace(list, W.createWorkspace({ id: `ws-${i}`, name: `Setup ${i}`, symbol: 'NQ-PERP' }));
+      assert.equal(res.capped, false);
+      assert.equal(res.replaced, false);
+      list = res.workspaces;
+    }
+    assert.equal(list.length, 16);
+
+    // 17th distinct workspace hits the cap cleanly
+    const over = W.upsertWorkspace(list, W.createWorkspace({ id: 'ws-17', name: 'Setup 17' }));
+    assert.equal(over.capped, true);
+    assert.equal(over.workspaces.length, 16);
+
+    // Updating an existing ID succeeds even at capacity 16
+    const updated = W.upsertWorkspace(list, { ...list[0], name: 'Updated Setup 1', color: 'amber' });
+    assert.equal(updated.capped, false);
+    assert.equal(updated.replaced, true);
+    assert.equal(updated.workspaces.length, 16);
+    assert.equal(updated.workspaces[0].name, 'Updated Setup 1');
+    assert.equal(updated.workspaces[0].color, 'amber');
+
+    // Delete removes by ID
+    const afterDel = W.deleteWorkspace(updated.workspaces, 'ws-1');
+    assert.equal(afterDel.length, 15);
+    assert.ok(!afterDel.some((w) => w.id === 'ws-1'));
+  });
+
+  it('exportWorkspacesJson strips sensitive fields & importWorkspacesJson strictly validates and safely merges', () => {
+    const dirty = [
+      {
+        id: 'ws-clean-1',
+        name: 'Gold Morning',
+        color: 'amber',
+        accountId: 'acc-gold',
+        accountLabel: 'Funded Gold',
+        symbol: 'GC-PERP',
+        riskPresetUsd: 200,
+        theme: 'vest_native',
+        viewportMode: 'desktop',
+        copyMonitorMode: 'expanded',
+        compactMode: true,
+        token: 'Bearer SECRET_JWT',
+        deeplApiKey: 'secret-key:fx',
+        chartSnapshot: { symbol: 'GC-PERP', layout: { bars: 100, secret: 'nope' }, drawings: [] },
+      },
+    ];
+    const exported = W.exportWorkspacesJson(dirty);
+    assert.ok(!exported.includes('SECRET_JWT'));
+    assert.ok(!exported.includes('secret-key:fx'));
+    assert.ok(!exported.includes('"secret"'));
+
+    const imported = W.importWorkspacesJson(exported, [W.createWorkspace({ id: 'ws-existing', name: 'Existing' })]);
+    assert.equal(imported.ok, true);
+    assert.equal(imported.importedCount, 1);
+    assert.equal(imported.workspaces.length, 2);
+    assert.equal(imported.workspaces[1].name, 'Gold Morning');
+    assert.equal(imported.workspaces[1].compactMode, true);
+
+    // Malformed inputs rejected strictly
+    assert.equal(W.importWorkspacesJson('', []).ok, false);
+    assert.equal(W.importWorkspacesJson('{bad json', []).ok, false);
+    assert.equal(W.importWorkspacesJson('{"foo":"bar"}', []).ok, false);
+    assert.equal(W.importWorkspacesJson('{"workspaces":[]}', []).ok, false);
+    assert.equal(W.importWorkspacesJson('{"workspaces":[{"name":""}]}', []).ok, false);
+    assert.equal(W.importWorkspacesJson('{"workspaces":[{"name":"Bad Color","color":"neon"}]}', []).ok, false);
+    assert.equal(W.importWorkspacesJson('{"workspaces":[{"name":"Bad Risk","riskPresetUsd":-50}]}', []).ok, false);
+  });
+
+  it('loadWorkspaces / saveWorkspaces round-trip via injected storage area', async () => {
+    const mem = {};
+    const area = {
+      async get(keys) { return Object.fromEntries(keys.filter((k) => k in mem).map((k) => [k, mem[k]])); },
+      async set(o) { Object.assign(mem, o); },
+    };
+    assert.deepEqual(await W.loadWorkspaces(area), []);
+    const ws = W.createWorkspace({ id: 'ws-rt', name: 'RoundTrip', symbol: 'ES-PERP' });
+    await W.saveWorkspaces([ws], area);
+    const loaded = await W.loadWorkspaces(area);
+    assert.equal(loaded.length, 1);
+    assert.equal(loaded[0].id, 'ws-rt');
+    assert.equal(loaded[0].symbol, 'ES-PERP');
+    assert.equal(typeof workspacePanel.buildWorkspacesTab, 'function');
+    assert.equal(typeof workspacePanel.buildCapsuleWorkspaceSwitcher, 'function');
+  });
+});
+
+describe('v1.1.0-beta.1: account-lock.js (detectAccountMismatch & per-tab sessionStorage isolation)', () => {
+  const L = accountLock;
+
+  function makeMemoryStorage(initial = {}) {
+    const map = new Map(Object.entries(initial));
+    return {
+      get length() { return map.size; },
+      key(i) { return [...map.keys()][i] ?? null; },
+      getItem(k) { return map.has(k) ? map.get(k) : null; },
+      setItem(k, v) { map.set(String(k), String(v)); },
+      removeItem(k) { map.delete(String(k)); },
+    };
+  }
+
+  it('detectAccountMismatch handles unlocked, matching, mismatched, and null/empty edge cases', () => {
+    assert.deepEqual(L.detectAccountMismatch(null, 'acc-1'), {
+      locked: false,
+      mismatch: false,
+      lockedAccountId: null,
+      currentAccountId: 'acc-1',
+    });
+    assert.deepEqual(L.detectAccountMismatch('', 'acc-1'), {
+      locked: false,
+      mismatch: false,
+      lockedAccountId: null,
+      currentAccountId: 'acc-1',
+    });
+    assert.deepEqual(L.detectAccountMismatch('acc-1', 'acc-1'), {
+      locked: true,
+      mismatch: false,
+      lockedAccountId: 'acc-1',
+      currentAccountId: 'acc-1',
+    });
+    assert.deepEqual(L.detectAccountMismatch(' acc-1 ', 'acc-2'), {
+      locked: true,
+      mismatch: true,
+      lockedAccountId: 'acc-1',
+      currentAccountId: 'acc-2',
+    });
+    assert.deepEqual(L.detectAccountMismatch('acc-1', null), {
+      locked: true,
+      mismatch: false,
+      lockedAccountId: 'acc-1',
+      currentAccountId: null,
+    });
+    assert.deepEqual(L.detectAccountMismatch('acc-1', '   '), {
+      locked: true,
+      mismatch: false,
+      lockedAccountId: 'acc-1',
+      currentAccountId: null,
+    });
+    assert.deepEqual(L.detectAccountMismatch(null, null), {
+      locked: false,
+      mismatch: false,
+      lockedAccountId: null,
+      currentAccountId: null,
+    });
+  });
+
+  it('reads/writes vest-active-account:* keys and isolates per-tab locks independently in sessionStorage', () => {
+    const tabASession = makeMemoryStorage({
+      'vest-active-account:user-1': JSON.stringify({ state: { activeAccountId: 'acc-A' } }),
+    });
+    const tabBSession = makeMemoryStorage({
+      'vest-active-account:user-1': JSON.stringify({ state: { activeAccountId: 'acc-B' } }),
+    });
+    const sharedLocal = makeMemoryStorage({
+      'vest-active-account:user-1': 'acc-shared',
+    });
+
+    assert.equal(L.readVestActiveAccountFromStorage(tabASession, sharedLocal)?.accountId, 'acc-A');
+    assert.equal(L.readVestActiveAccountFromStorage(tabBSession, sharedLocal)?.accountId, 'acc-B');
+
+    // Lock Tab A to acc-A and Tab B to acc-B independently
+    L.writeTabLock({ accountId: 'acc-A', label: 'Prop A', color: 'emerald' }, tabASession);
+    L.writeTabLock({ accountId: 'acc-B', label: 'Prop B', color: 'amber' }, tabBSession);
+    assert.equal(L.readTabLock(tabASession).accountId, 'acc-A');
+    assert.equal(L.readTabLock(tabBSession).accountId, 'acc-B');
+
+    // Switch Back writes acc-A into Tab A's sessionStorage while preserving JSON wrapper and without touching sharedLocal
+    assert.equal(L.writeVestActiveAccountToStorage('acc-A', tabBSession, sharedLocal), true);
+    assert.equal(L.readVestActiveAccountFromStorage(tabBSession, sharedLocal)?.accountId, 'acc-A');
+    assert.equal(sharedLocal.getItem('vest-active-account:user-1'), 'acc-shared');
+
+    L.clearTabLock(tabASession);
+    assert.equal(L.readTabLock(tabASession), null);
+    assert.equal(L.readTabLock(tabBSession).accountId, 'acc-B');
+  });
+});
+
+describe('v1.1.0-beta.1: vest-live-adapter chart state (fetchChartState & saveChartState) & UI tweaks settings', () => {
+  it('fetchChartState and saveChartState route to GET/PUT /v3/user-state/charts/{symbol}', async () => {
+    const calls = [];
+    const tr = async (req) => {
+      calls.push(req);
+      return { ok: true, status: 200, data: { layout: { tf: '15m' }, drawings: [] }, error: null };
+    };
+    const api = vestLiveAdapter.createVestLiveAdapter({ transport: tr });
+
+    const fetched = await api.fetchChartState('nq-perp');
+    assert.equal(fetched.ok, true);
+    assert.equal(calls[0].op, 'chart-state-get');
+    assert.equal(calls[0].method, 'GET');
+    assert.equal(calls[0].path, '/v3/user-state/charts/NQ-PERP');
+    assert.equal(calls[0].symbol, 'NQ-PERP');
+
+    await api.saveChartState('NDX-USD-PERP', { layout: { tf: '5m' }, drawings: [{ id: 'd1' }] });
+    assert.equal(calls[1].op, 'chart-state-put');
+    assert.equal(calls[1].method, 'PUT');
+    assert.equal(calls[1].path, '/v3/user-state/charts/NDX-USD-PERP');
+    assert.equal(calls[1].symbol, 'NDX-USD-PERP');
+    assert.deepEqual(calls[1].body, { layout: { tf: '5m' }, drawings: [{ id: 'd1' }] });
+
+    await assert.rejects(() => api.fetchChartState('  '), /symbol is required/i);
+    await assert.rejects(() => api.saveChartState('', {}), /symbol is required/i);
+
+    const bridgeCode = readFileSync(join(ROOT, 'src/content/vest-page-bridge.js'), 'utf8');
+    assert.match(bridgeCode, /chart-state-get/);
+    assert.match(bridgeCode, /chart-state-put/);
+    assert.match(bridgeCode, /\/v3\/user-state\/charts\//);
+  });
+
+  it('settings.uiTweaks and features.workspaces/accountLock default cleanly and respect consent gate', () => {
+    const def = settingsMod.mergeSettings({});
+    assert.deepEqual(def.uiTweaks, { compactMode: false, accountAccentBar: true });
+    assert.equal(def.features.workspaces, true);
+    assert.equal(def.features.accountLock, true);
+    assert.equal(settingsMod.isFeatureActive(def, 'workspaces'), false);
+    assert.equal(settingsMod.isFeatureActive(def, 'accountLock'), false);
+
+    const consented = settingsMod.mergeSettings({
+      ...settingsMod.buildConsentRecord({ locale: 'zh-HK' }),
+      uiTweaks: { compactMode: true, accountAccentBar: false },
+      features: { workspaces: true, accountLock: false },
+    });
+    assert.deepEqual(consented.uiTweaks, { compactMode: true, accountAccentBar: false });
+    assert.equal(settingsMod.isFeatureActive(consented, 'workspaces'), true);
+    assert.equal(settingsMod.isFeatureActive(consented, 'accountLock'), false);
+
+    const coerced = settingsMod.mergeSettings({ uiTweaks: { compactMode: 'yes', accountAccentBar: 0 } });
+    assert.deepEqual(coerced.uiTweaks, { compactMode: false, accountAccentBar: true });
+
+    const css = readFileSync(join(ROOT, 'src/content/styles.css'), 'utf8');
+    assert.match(css, /html\.vpt-tweak-compact/);
+    assert.match(css, /html\.vpt-tweak-accent-bar/);
   });
 });

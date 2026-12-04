@@ -1,4 +1,69 @@
 :root,
+[data-vpt-theme="vest_native"] {
+  --bg: var(--background, oklch(16.84% 0 0));
+  --card: var(--card, oklch(19.81% .0097 159.06));
+  --surface-alt: var(--card-elevated, oklch(18% .02 160));
+  --input-bg: var(--input, oklch(21.78% 0 0));
+  --btn-bg: var(--card-elevated, oklch(18% .02 160));
+  --btn-hover: color-mix(in oklch, var(--card-elevated, oklch(18% .02 160)) 82%, var(--foreground, oklch(96% 0 0)));
+  --border: var(--border, oklch(28.09% 0 0));
+  --text: var(--foreground, oklch(96% 0 0));
+  --muted: var(--muted-foreground, oklch(71.55% 0 0));
+  --accent: var(--primary, oklch(72% .12 160));
+  --accent-2: var(--long, oklch(78% .18 160));
+  --accent-ink: var(--primary-foreground, oklch(5% 0 0));
+  --accent-soft: color-mix(in oklch, var(--primary, oklch(72% .12 160)) 14%, transparent);
+  --danger: var(--short, oklch(65.16% .2344 24.4));
+  --warn: var(--warning, oklch(80% .18 85));
+  --radius-base: var(--radius, 0.5rem);
+}
+
+@media (prefers-color-scheme: light) {
+  [data-vpt-theme="vest_native"] {
+    --bg: oklch(95% 0 0);
+    --card: oklch(100% 0 0);
+    --surface-alt: oklch(96% 0 0);
+    --input-bg: oklch(100% 0 0);
+    --btn-bg: oklch(96% 0 0);
+    --btn-hover: oklch(91% 0 0);
+    --border: oklch(91% 0 0);
+    --text: oklch(15% 0 0);
+    --muted: oklch(55% 0 0);
+    --accent: oklch(35% .06 160);
+    --accent-2: oklch(65% .17 155);
+    --accent-ink: oklch(98% 0 0);
+    --accent-soft: color-mix(in oklch, oklch(35% .06 160) 10%, transparent);
+    --danger: oklch(65.16% .2344 24.4);
+    --warn: oklch(65% .16 75);
+  }
+}
+
+[data-vpt-theme="vest_native"] .logo {
+  background: var(--accent);
+  border-radius: var(--radius-base);
+}
+[data-vpt-theme="vest_native"] .card,
+[data-vpt-theme="vest_native"] .btn,
+[data-vpt-theme="vest_native"] .theme-pill,
+[data-vpt-theme="vest_native"] .seg,
+[data-vpt-theme="vest_native"] .exec-mode-row,
+[data-vpt-theme="vest_native"] .sub-box,
+[data-vpt-theme="vest_native"] .update-banner,
+[data-vpt-theme="vest_native"] .banner,
+[data-vpt-theme="vest_native"] .toggle.support {
+  border-radius: var(--radius-base);
+}
+[data-vpt-theme="vest_native"] .badge.live {
+  background: var(--accent-soft);
+  color: var(--accent-2);
+  border-color: color-mix(in oklch, var(--accent) 45%, transparent);
+}
+[data-vpt-theme="vest_native"] body,
+[data-vpt-theme="vest_native"] .input,
+[data-vpt-theme="vest_native"] .badge {
+  font-variant-numeric: tabular-nums;
+}
+
 [data-vpt-theme="midnight"] {
   --bg: #0d121e;
   --card: rgba(255, 255, 255, 0.05);

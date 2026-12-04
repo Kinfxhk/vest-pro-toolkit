@@ -1,7 +1,122 @@
 /* Vest Pro Toolkit — content styles. Every selector is prefixed `vpt-` so nothing leaks into Vest's UI. */
 
-/* ---------- Theme tokens (default: midnight) ---------- */
+/* ---------- Theme tokens (default: vest_native) ---------- */
 :root,
+[data-vpt-theme="vest_native"] {
+  --vpt-bg: var(--card, oklch(19.81% .0097 159.06));
+  --vpt-bg-solid: var(--card, oklch(19.81% .0097 159.06));
+  --vpt-surface: var(--card-elevated, oklch(18% .02 160));
+  --vpt-surface-alt: var(--background, oklch(16.84% 0 0));
+  --vpt-input-bg: var(--input, oklch(21.78% 0 0));
+  --vpt-btn-bg: var(--card-elevated, oklch(18% .02 160));
+  --vpt-btn-hover: color-mix(in oklch, var(--card-elevated, oklch(18% .02 160)) 82%, var(--foreground, oklch(96% 0 0)));
+  --vpt-bar-bg: var(--background, oklch(16.84% 0 0));
+  --vpt-border: var(--border, oklch(28.09% 0 0));
+  --vpt-text: var(--foreground, oklch(96% 0 0));
+  --vpt-muted: var(--muted-foreground, oklch(71.55% 0 0));
+  --vpt-accent: var(--primary, oklch(72% .12 160));
+  --vpt-accent-2: var(--long, oklch(78% .18 160));
+  --vpt-accent-hover: color-mix(in oklch, var(--primary, oklch(72% .12 160)) 88%, var(--foreground, oklch(96% 0 0)));
+  --vpt-accent-ink: var(--primary-foreground, oklch(5% 0 0));
+  --vpt-accent-soft: color-mix(in oklch, var(--primary, oklch(72% .12 160)) 14%, transparent);
+  --vpt-accent-border: color-mix(in oklch, var(--primary, oklch(72% .12 160)) 42%, transparent);
+  --vpt-danger: var(--short, oklch(65.16% .2344 24.4));
+  --vpt-pos: var(--long, oklch(78% .18 160));
+  --vpt-neg: var(--short, oklch(65.16% .2344 24.4));
+  --vpt-warn: var(--warning, oklch(80% .18 85));
+  --vpt-radius: var(--radius, 0.5rem);
+  --vpt-shadow: 0 12px 32px rgba(0, 0, 0, 0.36);
+  --vpt-page-accent: var(--primary, oklch(72% .12 160));
+  --vpt-z: 2147483000;
+}
+
+/* Automatic light-mode shadow & fallback refinement when Vest is in light mode */
+html:not(.dark)[data-vpt-theme="vest_native"] {
+  --vpt-bg: var(--card, oklch(100% 0 0));
+  --vpt-bg-solid: var(--card, oklch(100% 0 0));
+  --vpt-surface: var(--card-elevated, oklch(96% 0 0));
+  --vpt-surface-alt: var(--background, oklch(95% 0 0));
+  --vpt-input-bg: var(--card, oklch(100% 0 0));
+  --vpt-btn-bg: var(--card-elevated, oklch(96% 0 0));
+  --vpt-btn-hover: color-mix(in oklch, var(--card-elevated, oklch(96% 0 0)) 88%, var(--foreground, oklch(15% 0 0)));
+  --vpt-bar-bg: var(--background, oklch(95% 0 0));
+  --vpt-border: var(--border, oklch(91% 0 0));
+  --vpt-text: var(--foreground, oklch(15% 0 0));
+  --vpt-muted: var(--muted-foreground, oklch(55% 0 0));
+  --vpt-accent: var(--primary, oklch(35% .06 160));
+  --vpt-accent-2: var(--long, oklch(65% .17 155));
+  --vpt-accent-ink: var(--primary-foreground, oklch(98% 0 0));
+  --vpt-pos: var(--long, oklch(65% .17 155));
+  --vpt-neg: var(--short, oklch(65.16% .2344 24.4));
+  --vpt-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+}
+
+/* Vest Official Native Theme structural polish: 8px radii, 1px hairline borders, tabular-nums, zero flashy gradients */
+[data-vpt-theme="vest_native"].vpt-hud,
+[data-vpt-theme="vest_native"] .vpt-hud,
+[data-vpt-theme="vest_native"].vpt-cm,
+[data-vpt-theme="vest_native"] .vpt-cm {
+  border-radius: var(--vpt-radius, 0.5rem);
+  border: 1px solid var(--vpt-border);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: var(--vpt-bg);
+  font-variant-numeric: tabular-nums;
+}
+[data-vpt-theme="vest_native"].vpt-hud.vpt-collapsed,
+[data-vpt-theme="vest_native"] .vpt-hud.vpt-collapsed,
+[data-vpt-theme="vest_native"].vpt-cm.vpt-cm-mini,
+[data-vpt-theme="vest_native"] .vpt-cm.vpt-cm-mini {
+  border-radius: 999px;
+  border-color: var(--vpt-border);
+  box-shadow: var(--vpt-shadow);
+}
+[data-vpt-theme="vest_native"] .vpt-hud-logo {
+  background: var(--vpt-accent);
+  color: var(--vpt-accent-ink);
+  border-radius: calc(var(--vpt-radius, 0.5rem) - 2px);
+}
+[data-vpt-theme="vest_native"] .vpt-section-card,
+[data-vpt-theme="vest_native"] .vpt-outputs,
+[data-vpt-theme="vest_native"] .vpt-qty-box,
+[data-vpt-theme="vest_native"] .vpt-btn,
+[data-vpt-theme="vest_native"] .vpt-input,
+[data-vpt-theme="vest_native"] .vpt-select,
+[data-vpt-theme="vest_native"] .vpt-seg,
+[data-vpt-theme="vest_native"] .vpt-theme-pill,
+[data-vpt-theme="vest_native"] .vpt-wl-item,
+[data-vpt-theme="vest_native"] .vpt-ws-item,
+[data-vpt-theme="vest_native"] .vpt-toast,
+[data-vpt-theme="vest_native"] .vpt-consent-card,
+[data-vpt-theme="vest_native"] .vpt-lock-banner {
+  border-radius: var(--vpt-radius, 0.5rem);
+}
+[data-vpt-theme="vest_native"] .vpt-mode-live {
+  background: var(--vpt-accent-soft);
+  color: var(--vpt-pos);
+  border: 1px solid var(--vpt-accent-border);
+}
+[data-vpt-theme="vest_native"] .vpt-tab-live {
+  background: var(--vpt-accent-soft);
+  color: var(--vpt-pos);
+  border: 1px solid var(--vpt-accent-border);
+}
+[data-vpt-theme="vest_native"] .vpt-btn-primary:hover:not(:disabled) {
+  opacity: 0.92;
+  background: var(--vpt-accent);
+}
+[data-vpt-theme="vest_native"] .vpt-btn:hover:not(:disabled):not(.vpt-btn-primary):not(.vpt-btn-danger) {
+  border-color: var(--vpt-accent-border);
+}
+[data-vpt-theme="vest_native"] .vpt-input,
+[data-vpt-theme="vest_native"] .vpt-select,
+[data-vpt-theme="vest_native"] .vpt-btn,
+[data-vpt-theme="vest_native"] .vpt-badge,
+[data-vpt-theme="vest_native"] .vpt-mode-badge {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 2. Midnight — Deep Slate + Cyan */
 [data-vpt-theme="midnight"] {
   --vpt-bg: rgba(13, 18, 30, 0.88);
   --vpt-bg-solid: #0d121e;
@@ -145,7 +260,10 @@
 .vpt-consent-pill,
 .vpt-rf-bar, .vpt-rf-bar *,
 .vpt-rf-warn,
-.vpt-vp-pill, .vpt-vp-pill * {
+.vpt-vp-pill, .vpt-vp-pill *,
+.vpt-lock-pill, .vpt-lock-pill *,
+.vpt-lock-banner, .vpt-lock-banner *,
+.vpt-ws-popover, .vpt-ws-popover * {
   box-sizing: border-box;
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang HK", "PingFang TC", "Hiragino Kaku Gothic ProN", "Apple SD Gothic Neo", "Malgun Gothic", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
   letter-spacing: normal;
@@ -880,6 +998,283 @@ html.vpt-has-rf .vpt-cm:not([data-positioned="1"]) { top: 86px; }
   letter-spacing: 0.02em;
 }
 .vpt-capsule-update:empty { display: none; }
+
+/* ---------- Capsule Workspace Quick Switcher ---------- */
+.vpt-capsule-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  position: relative;
+}
+.vpt-hud:not(.vpt-collapsed) .vpt-capsule-wrap {
+  display: none !important;
+}
+.vpt-capsule-ws-btn {
+  appearance: none;
+  border: none;
+  border-left: 1px solid var(--vpt-border);
+  background: transparent;
+  color: var(--vpt-text);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px 6px 8px;
+  border-radius: 0 999px 999px 0;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  max-width: 132px;
+}
+.vpt-capsule-ws-btn:hover { background: var(--vpt-accent-soft); }
+.vpt-capsule-ws-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vpt-ws-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-block;
+}
+.vpt-ws-popover {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  min-width: 210px;
+  max-width: 260px;
+  max-height: 260px;
+  overflow: auto;
+  background: var(--vpt-bg-solid);
+  color: var(--vpt-text);
+  border: 1px solid var(--vpt-border);
+  border-radius: var(--vpt-radius, 8px);
+  box-shadow: var(--vpt-shadow);
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  z-index: calc(var(--vpt-z) + 6);
+}
+.vpt-ws-pop-item {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--vpt-text);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+.vpt-ws-pop-item:hover {
+  background: var(--vpt-btn-hover);
+  border-color: var(--vpt-border);
+}
+.vpt-ws-pop-item-active {
+  background: var(--vpt-accent-soft);
+  border-color: var(--vpt-accent-border);
+}
+.vpt-ws-pop-sym {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--vpt-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Named Workspaces Tab ---------- */
+.vpt-ws-colors {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.vpt-ws-color-btn {
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.1s ease, border-color 0.1s ease;
+}
+.vpt-ws-color-btn:hover { transform: scale(1.1); }
+.vpt-ws-color-btn-on { border-color: var(--vpt-text); transform: scale(1.12); }
+.vpt-ws-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 250px;
+  overflow: auto;
+}
+.vpt-ws-item {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 9px;
+  background: var(--vpt-surface-alt);
+  border: 1px solid var(--vpt-border);
+  border-radius: var(--vpt-radius, 8px);
+}
+.vpt-ws-item-active {
+  border-color: var(--vpt-accent);
+  background: var(--vpt-accent-soft);
+}
+.vpt-ws-item-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.vpt-ws-item-name {
+  font-weight: 700;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vpt-ws-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  font-size: 10px;
+  color: var(--vpt-muted);
+  font-variant-numeric: tabular-nums;
+}
+.vpt-ws-tag {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--vpt-btn-bg);
+  border: 1px solid var(--vpt-border);
+  color: var(--vpt-text);
+  font-size: 10px;
+  font-weight: 600;
+}
+.vpt-ws-import-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+.vpt-ws-textarea {
+  width: 100%;
+  min-height: 70px;
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+}
+
+/* ---------- Per-Tab Account Lock Guard ---------- */
+.vpt-lock-pill {
+  position: fixed;
+  bottom: 12px;
+  left: 16px;
+  z-index: calc(var(--vpt-z) + 3);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  background: var(--vpt-bg-solid);
+  color: var(--vpt-text);
+  border: 1px solid var(--vpt-border);
+  border-radius: 999px;
+  box-shadow: var(--vpt-shadow);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.vpt-lock-pill:hover {
+  border-color: var(--vpt-accent-border);
+  background: var(--vpt-surface);
+}
+.vpt-lock-pill-mismatch {
+  border-color: var(--vpt-danger);
+  color: var(--vpt-neg);
+}
+.vpt-lock-banner {
+  position: fixed;
+  top: 58px;
+  right: 16px;
+  z-index: calc(var(--vpt-z) + 10);
+  width: min(312px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--vpt-bg-solid);
+  color: var(--vpt-text);
+  border: 1px solid var(--vpt-danger);
+  border-left: 3px solid var(--vpt-danger);
+  border-radius: var(--vpt-radius, 8px);
+  box-shadow: var(--vpt-shadow);
+  font-size: 11.5px;
+}
+html.vpt-has-rf .vpt-lock-banner { top: 86px; }
+.vpt-lock-banner-title {
+  font-weight: 800;
+  color: var(--vpt-neg);
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.vpt-lock-banner-msg {
+  line-height: 1.45;
+  color: var(--vpt-text);
+  font-variant-numeric: tabular-nums;
+}
+.vpt-lock-banner-acts {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* ---------- Non-Destructive Official UI Tweaks ---------- */
+/* 1. 2px Top Account / Workspace Color Accent Bar */
+html.vpt-tweak-accent-bar::before {
+  content: '';
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--vpt-accent-bar-color, var(--vpt-accent));
+  z-index: calc(var(--vpt-z) + 15);
+  pointer-events: none;
+}
+
+/* 2. Pure CSS Compact Mode (non-destructive, never hides risk/margin/liquidation/compliance controls) */
+html.vpt-tweak-compact header,
+html.vpt-tweak-compact [role="banner"] {
+  padding-top: 2px !important;
+  padding-bottom: 2px !important;
+  min-height: 40px !important;
+}
+html.vpt-tweak-compact .vpt-hud-header {
+  padding: 6px 8px;
+}
+html.vpt-tweak-compact .vpt-hud-body {
+  padding: 8px 10px 10px;
+}
+html.vpt-tweak-compact .vpt-section-card {
+  padding: 7px 8px;
+  gap: 6px;
+}
+html.vpt-tweak-compact .vpt-tabs {
+  padding: 4px 6px 0;
+}
+html.vpt-tweak-compact .vpt-tab {
+  padding: 4px 7px;
+}
 
 @media (prefers-reduced-motion: reduce) {
   .vpt-rf-danger, .vpt-kill-banner, .vpt-toast, .vpt-cm-armed { animation: none; }

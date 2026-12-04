@@ -77,6 +77,7 @@ export function createBridgeTransport({ target = globalThis.window, timeoutMs = 
             op: req.op,
             payload: {
               accountId: req.accountId ?? undefined,
+              symbol: req.symbol ?? undefined,
               body: req.body ?? undefined,
             },
           },
@@ -236,6 +237,40 @@ export function buildSyncOfficialFavoritesRequest({ accountId, add = [], remove 
 }
 
 /**
+ * Build the exact Vest v3 request descriptor for `fetchChartState`
+ * (`GET /v3/user-state/charts/{symbol}`).
+ */
+export function buildFetchChartStateRequest(symbol) {
+  const sym = typeof symbol === 'string' ? symbol.trim().toUpperCase() : '';
+  if (!sym) throw new Error('symbol is required');
+  return {
+    op: 'chart-state-get',
+    method: 'GET',
+    path: `/v3/user-state/charts/${encodeURIComponent(sym)}`,
+    symbol: sym,
+  };
+}
+
+/**
+ * Build the exact Vest v3 request descriptor for `saveChartState`
+ * (`PUT /v3/user-state/charts/{symbol}`).
+ */
+export function buildSaveChartStateRequest(symbol, { layout, drawings } = {}) {
+  const sym = typeof symbol === 'string' ? symbol.trim().toUpperCase() : '';
+  if (!sym) throw new Error('symbol is required');
+  const body = {};
+  if (layout !== undefined) body.layout = layout;
+  if (drawings !== undefined) body.drawings = drawings;
+  return {
+    op: 'chart-state-put',
+    method: 'PUT',
+    path: `/v3/user-state/charts/${encodeURIComponent(sym)}`,
+    symbol: sym,
+    body,
+  };
+}
+
+/**
  * Create the Vest v3 Live Adapter backed by the page bridge or an injected `transport(req)` function.
  */
 export function createVestLiveAdapter({ transport } = {}) {
@@ -293,6 +328,16 @@ export function createVestLiveAdapter({ transport } = {}) {
 
     async syncOfficialFavorites(params) {
       const req = buildSyncOfficialFavoritesRequest(params);
+      return call(req);
+    },
+
+    async fetchChartState(symbol) {
+      const req = buildFetchChartStateRequest(symbol);
+      return call(req);
+    },
+
+    async saveChartState(symbol, state = {}) {
+      const req = buildSaveChartStateRequest(symbol, state);
       return call(req);
     },
   };

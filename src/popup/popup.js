@@ -30,6 +30,7 @@ let updateState = null;
 let errorLogOpen = false;
 
 const THEME_SWATCHES = Object.freeze({
+  vest_native: 'linear-gradient(135deg, oklch(19.81% .0097 159.06) 45%, oklch(72% .12 160) 45%)',
   midnight: 'linear-gradient(135deg, #0d121e 45%, #22d3ee 45%)',
   oled: 'linear-gradient(135deg, #000000 45%, #f59e0b 45%)',
   institutional: 'linear-gradient(135deg, #0a1226 45%, #d4af37 45%)',
@@ -155,6 +156,10 @@ function render() {
   }
   for (const box of document.querySelectorAll('input[data-feature]')) {
     box.checked = settings.features?.[box.dataset.feature] === true;
+    box.disabled = !consent;
+  }
+  for (const box of document.querySelectorAll('input[data-tweak]')) {
+    box.checked = settings.uiTweaks?.[box.dataset.tweak] === true;
     box.disabled = !consent;
   }
 
@@ -292,6 +297,12 @@ function wire() {
     box.addEventListener('change', () => {
       if (!settings) return;
       saveSettings({ features: { ...(settings.features || {}), [box.dataset.feature]: box.checked } });
+    });
+  }
+  for (const box of document.querySelectorAll('input[data-tweak]')) {
+    box.addEventListener('change', () => {
+      if (!settings) return;
+      saveSettings({ uiTweaks: { ...(settings.uiTweaks || {}), [box.dataset.tweak]: box.checked } });
     });
   }
   $('#restore-hud').addEventListener('click', () => {

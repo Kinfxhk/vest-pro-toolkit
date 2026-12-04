@@ -41,19 +41,19 @@
     }
   }
 
-  function sanitizePayload(val, depth = 0) {
-    if (val === null || val === undefined || depth > 5) return null;
+  function sanitizePayload(val, depth = 0, { maxDepth = 5, maxArray = 50, maxStr = 2000 } = {}) {
+    if (val === null || val === undefined || depth > maxDepth) return null;
     if (typeof val === 'string') {
       if (/^\s*Bearer\s+/i.test(val)) return '[REDACTED]';
-      return val.length > 2000 ? val.slice(0, 2000) : val;
+      return val.length > maxStr ? val.slice(0, maxStr) : val;
     }
     if (typeof val === 'number' || typeof val === 'boolean') return val;
-    if (Array.isArray(val)) return val.slice(0, 50).map((item) => sanitizePayload(item, depth + 1));
+    if (Array.isArray(val)) return val.slice(0, maxArray).map((item) => sanitizePayload(item, depth + 1, { maxDepth, maxArray, maxStr }));
     if (typeof val === 'object') {
       const out = {};
       for (const [k, v] of Object.entries(val)) {
         if (SENSITIVE_KEYS.test(k)) continue;
-        out[k] = sanitizePayload(v, depth + 1);
+        out[k] = sanitizePayload(v, depth + 1, { maxDepth, maxArray, maxStr });
       }
       return out;
     }
@@ -349,6 +349,26 @@
           useAccountToken: false,
         };
       }
+      case 'chart-state-get': {
+        const sym = typeof p.symbol === 'string' ? p.symbol.trim().toUpperCase() : '';
+        if (!sym || !/^[A-Z0-9._-]{1,32}$/.test(sym)) return null;
+        return {
+          method: 'GET',
+          path: `/v3/user-state/charts/${encodeURIComponent(sym)}`,
+          useAccountToken: false,
+          isChartState: true,
+        };
+      }
+      case 'chart-state-put': {
+        const sym = typeof p.symbol === 'string' ? p.symbol.trim().toUpperCase() : '';
+        if (!sym || !/^[A-Z0-9._-]{1,32}$/.test(sym)) return null;
+        return {
+          method: 'PUT',
+          path: `/v3/user-state/charts/${encodeURIComponent(sym)}`,
+          useAccountToken: false,
+          isChartState: true,
+        };
+      }
       default:
         return null;
     }
@@ -404,7 +424,8 @@
       }
       const rawText = await res.text();
       const parsed = parseJsonSafe(rawText);
-      const data = parsed !== null ? sanitizePayload(parsed) : rawText ? { raw: scrubErrorMessage(rawText) } : null;
+      const sanitizeOpts = spec.isChartState ? { maxDepth: 12, maxArray: 500, maxStr: 32000 } : undefined;
+      const data = parsed !== null ? sanitizePayload(parsed, 0, sanitizeOpts) : rawText ? { raw: scrubErrorMessage(rawText) } : null;
       if (!res.ok) {
         const errMsg = (parsed && (parsed.message || parsed.error)) || `HTTP_${res.status}`;
         reply(reqId, { ok: false, status: res.status, data, error: scrubErrorMessage(errMsg) });

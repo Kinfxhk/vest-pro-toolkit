@@ -7,28 +7,28 @@
 **免費、開源、零遙測的 Vest Markets 多功能交易助手與中文跟單監控套件**
 *Free, Open-Source, Zero-Telemetry Multi-Language Toolkit & Copy Monitor for [Vest Markets](https://next.vestmarkets.com/)*
 
-`Public Beta v1.0.0-beta.1` · `Chrome & Firefox Manifest V3` · `MIT License` · `Zero Telemetry` · `171/171 Tests Passing` · `Vest v3 Live + Dry-Run` · `6 Locales`
+`Public Beta v1.1.0-beta.1` · `Chrome & Firefox Manifest V3` · `MIT License` · `Zero Telemetry` · `181/181 Tests Passing` · `Vest Native Theme` · `Workspaces & Account Lock` · `6 Locales`
 
 </div>
 
 ---
 
-> **公測版本聲明｜Public Beta Notice（v1.0.0-beta.1）**
-> 本版本為 **v1.0.0-beta.1 公測版**，正式加入 **三按鈕首次同意引導（實盤立即啟用 / 先看安全模擬模式 / 暫時退出）**、**Vest v3 實盤執行橋接與轉接器（RAM-only Token，絕不落盤或上報）**、**實盤多賬戶跟單監控與自動保本（Auto-BE）** 及 **一鍵同步至 Vest 官方收藏清單**。所有實盤模式仍受冪等去重鍵、緊急停止開關（Kill-Switch）、最大滑價保護、兩次點擊平倉確認及每日虧損／止盈鎖保護，並可隨時一鍵於 LIVE 與 DRY-RUN 之間切換。任何實盤交易操作均須由使用者自行核對並承擔風險。
+> **公測版本聲明｜Public Beta Notice（v1.1.0-beta.1）**
+> 本版本為 **v1.1.0-beta.1 公測版**，全新推出 **Vest 官方原生風格主題（`vest_native`，預設主題，精準對齊 `next.vestmarkets.com` `oklch` 深／淺色設計系統）**、**命名工作區（Named Workspaces，支援可選 Vest 圖表佈局與畫線快照 `GET/PUT /v3/user-state/charts/{symbol}` 及 JSON 匯入／匯出）**、**單分頁賬戶鎖定保護（Per-Tab Account Lock Guard，透過 `sessionStorage` 獨立鎖定各分頁賬戶並即時警示跨分頁誤切賬戶）** 以及 **非破壞性官方介面微調（緊湊模式 + 頂部 2px 賬戶／工作區識別色條）**。同時延續 **三按鈕首次同意引導**、**Vest v3 實盤執行橋接與轉接器（RAM-only Token）**、**實盤多賬戶跟單監控與自動保本（Auto-BE）** 及 **一鍵同步至 Vest 官方收藏清單**。任何實盤交易操作均須由使用者自行核對並承擔風險。
 >
-> *This is **v1.0.0-beta.1 Public Beta** by **KINFX / Propfirms Drama** (codename Project Usurper). Features the 3-option first-run consent modal (Accept & Enable Live / Preview First Dry-Run / Decline & Exit), passive RAM-only Vest v3 live execution bridge & adapter (`api-gateway.hz.vestmarkets.com`), Live Multi-Account Copy Monitor, Live Auto-BE, and one-click Vest Official Favorites sync.*
+> *This is **v1.1.0-beta.1 Public Beta** by **KINFX / Propfirms Drama** (codename Project Usurper). Introduces the **Vest Official Native Theme (`vest_native`, new default)** matching `next.vestmarkets.com`'s exact `oklch` dark/light design tokens, **Named Workspaces** with optional Vest chart layout & drawings snapshots (`GET/PUT /v3/user-state/charts/{symbol}`) + JSON import/export, **Per-Tab Account Lock Guard** preventing cross-tab wrong-account orders, and **Non-Destructive Official UI Tweaks** (pure CSS compact mode & 2px top accent bar).*
 
 ---
 
 ## 快速下載與安裝 / Quick Download & Install（1 分鐘完成）
 
 ### ⬇️ 第一步：直接下載插件套件（Chrome ZIP / Firefox XPI）
-- 👉 **[一鍵下載 Chrome 公測版 ZIP（vest-pro-toolkit-v1.0.0-beta.1-chrome.zip）](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.0.0-beta.1/vest-pro-toolkit-v1.0.0-beta.1-chrome.zip)**
-- 👉 **[一鍵下載 Firefox 公測版 XPI（vest-pro-toolkit-v1.0.0-beta.1-firefox.xpi）](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.0.0-beta.1/vest-pro-toolkit-v1.0.0-beta.1-firefox.xpi)**
-*(或前往 [Releases 頁面](https://github.com/Kinfxhk/vest-pro-toolkit/releases/tag/v1.0.0-beta.1) 下載；右鍵點擊連結選「另存連結為…」即可直接保存。)*
+- 👉 **[一鍵下載 Chrome 公測版 ZIP（vest-pro-toolkit-v1.1.0-beta.1-chrome.zip）](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.1.0-beta.1/vest-pro-toolkit-v1.1.0-beta.1-chrome.zip)**
+- 👉 **[一鍵下載 Firefox 公測版 XPI（vest-pro-toolkit-v1.1.0-beta.1-firefox.xpi）](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.1.0-beta.1/vest-pro-toolkit-v1.1.0-beta.1-firefox.xpi)**
+*(或前往 [Releases 頁面](https://github.com/Kinfxhk/vest-pro-toolkit/releases/tag/v1.1.0-beta.1) 下載；右鍵點擊連結選「另存連結為…」即可直接保存。)*
 
 ### 🧩 第二步：載入到 Chrome / Brave / Edge
-1. **解壓縮**剛下載的 `vest-pro-toolkit-v1.0.0-beta.1-chrome.zip`（Mac 雙擊 / Windows 右鍵「全部解壓縮」），會出現一個叫 **`vest-pro-toolkit-chrome`** 的資料夾（裡面只有插件檔案，已幫你整理好）。
+1. **解壓縮**剛下載的 `vest-pro-toolkit-v1.1.0-beta.1-chrome.zip`（Mac 雙擊 / Windows 右鍵「全部解壓縮」），會出現一個叫 **`vest-pro-toolkit-chrome`** 的資料夾（裡面只有插件檔案，已幫你整理好）。
 2. 在瀏覽器網址列輸入 **`chrome://extensions`** 並按 Enter。
 3. 打開頁面右上角的 **「開發人員模式（Developer mode）」** 開關。
 4. 點擊左上角的 **「載入未封裝項目（Load unpacked）」**，直接選取剛才解壓出來的整個 **`vest-pro-toolkit-chrome`** 資料夾（不用再點進子資料夾）→ 按「選取」。
@@ -37,7 +37,7 @@
    - **「先看一下（安全模擬模式）/ Preview First (Dry-Run Mode)」**：啟用所有介面、計算器、翻譯、自選與紅色新聞功能，跟單與自動保本維持安全模擬模式，隨時可一鍵切換為實盤。
    - **「暫時退出 / Decline & Exit」**：關閉彈窗，本次不啟用任何功能（隨時可由彈窗或右下角膠囊重新開啟）。
 
-> *Quick English Install (Chrome/Brave/Edge): Download [`vest-pro-toolkit-v1.0.0-beta.1-chrome.zip`](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.0.0-beta.1/vest-pro-toolkit-v1.0.0-beta.1-chrome.zip) → unzip to get `vest-pro-toolkit-chrome/` → open `chrome://extensions` → toggle **Developer mode** ON → click **Load unpacked** and select `vest-pro-toolkit-chrome/` → visit `next.vestmarkets.com` and choose **Accept & Enable Live**, **Preview First (Dry-Run Mode)**, or **Decline & Exit**. For **Firefox 121+**, download [`vest-pro-toolkit-v1.0.0-beta.1-firefox.xpi`](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.0.0-beta.1/vest-pro-toolkit-v1.0.0-beta.1-firefox.xpi) or see the Firefox installation section below.*
+> *Quick English Install (Chrome/Brave/Edge): Download [`vest-pro-toolkit-v1.1.0-beta.1-chrome.zip`](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.1.0-beta.1/vest-pro-toolkit-v1.1.0-beta.1-chrome.zip) → unzip to get `vest-pro-toolkit-chrome/` → open `chrome://extensions` → toggle **Developer mode** ON → click **Load unpacked** and select `vest-pro-toolkit-chrome/` → visit `next.vestmarkets.com` and choose **Accept & Enable Live**, **Preview First (Dry-Run Mode)**, or **Decline & Exit**. For **Firefox 121+**, download [`vest-pro-toolkit-v1.1.0-beta.1-firefox.xpi`](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.1.0-beta.1/vest-pro-toolkit-v1.1.0-beta.1-firefox.xpi) or see the Firefox installation section below.*
 
 ---
 
@@ -90,7 +90,10 @@ An open-source Chrome & Firefox WebExtension (Manifest V3) for [Vest Markets](ht
 | 功能 / Feature | 檔案 / Files | 說明 / Details |
 |---|---|---|
 | **可拖曳浮動膠囊 + 快捷設定分頁**<br>Draggable Floating Capsule & Settings Tab | `src/content/risk-panel.js`, `src/content/styles.css` | 收合時顯示精緻可拖曳膠囊（`KINFX · Vest`、即時狀態燈、風險徽章），一鍵展開／收合並於 `chrome.storage.local` 記住拖曳座標（自動視窗邊界限制）。展開面板內建 **設定 / Settings** 分頁，免離開交易畫面即時切換語言、主題、視窗模式、功能開關、賬戶結餘及問題回報。 |
-| **5 款精選視覺主題**<br>5 Curated Visual Themes | `src/shared/constants.js`, `src/content/styles.css`, `src/popup/popup.css` | 支援 `midnight`（午夜青藍，預設）、`oled`（純黑終端）、`institutional`（機構金藍）、`emerald`（翡翠夜幕）、`light`（高對比淺色）。透過 `data-vpt-theme` 同步套用於 HUD、紅色新聞橫幅、同意彈窗、Toast 及 Popup，不破壞 Vest 圖表可讀性。 |
+| **Vest 官方原生主題 + 6 款精選配色**<br>Vest Native Theme & 6 Visual Themes | `src/shared/constants.js`, `src/content/styles.css`, `src/popup/popup.css` | 新增預設主題 `vest_native`（Vest 原生風格），直接引用 Vest 線上 `oklch` 深／淺色設計變數、8px 圓角、1px 極細邊框、薄荷翡翠主色與等寬數字（`tabular-nums`），自動隨 Vest 深淺色切換；另保留 `midnight`、`oled`、`institutional`、`emerald`、`light`。 |
+| **命名工作區與圖表快照**<br>Named Workspaces & Chart Snapshots | `src/shared/workspaces.js`, `src/content/workspace-panel.js`, `src/content/vest-live-adapter.js` | 最多儲存 16 個工作區（本機 `vpt_workspaces`），記錄賬戶鎖定、合約、風險預設、主題、視窗模式、緊湊模式與可選 Vest 圖表佈局及畫線快照（`GET/PUT /v3/user-state/charts/{symbol}`，單筆上限 120KB）。提供 HUD 工作區分頁、浮動膠囊一鍵切換器與嚴格驗證的 JSON 匯入／匯出。 |
+| **單分頁賬戶鎖定保護**<br>Per-Tab Account Lock Guard | `src/content/account-lock.js` | 以分頁獨立的 `sessionStorage`（`vpt_tab_locked_account`）鎖定目前賬戶，監聽跨分頁 `vest-active-account:*` 切換並即時於下單區右上方顯示非破壞性不一致警示橫幅，提供「切回鎖定賬戶」與「解除鎖定」按鈕，避免多視窗誤下錯賬戶。 |
+| **非破壞性官方介面微調**<br>Non-Destructive UI Tweaks | `src/shared/settings.js`, `src/content/dom-utils.js`, `src/content/styles.css` | 可隨時開關的純 CSS `vpt-tweak-compact`（緊湊模式，縮減非關鍵間距釋放圖表高度）與 `vpt-tweak-accent-bar`（頂部 2px 賬戶／工作區識別色條），100% 即時可逆，嚴格遵守 Vest Prop 條款，絕不隱藏或改動任何原生風控、保證金或強平提示。 |
 | **桌面 ↔ 平板 / 手機介面切換**<br>Desktop / Tablet / Mobile Switcher | `src/content/viewport-mode.js` | 支援 `desktop`（預設）、`tablet`（`768px`）、`mobile`（`390px`）三段切換，支援面板／彈窗按鈕及快捷鍵 **`Alt+V`** 循環切換。純非破壞性根節點 CSS 樣式（`vpt-viewport-tablet` / `vpt-viewport-mobile`），附頂部「退出平板／手機模式」藥丸按鈕，手機模式下 HUD 自動化為精巧底部抽屜（Bottom Sheet），**完全不破壞 React 狀態或節點樹**。 |
 | **6 語言專業交易介面翻譯（含防循環保護）**<br>6-Language Trading i18n & Anti-Loop Guard | `src/shared/i18n.js`, `src/shared/glossary.js`, `src/content/translator.js` | 支援 **繁體中文（香港 `zh-HK`，預設）、繁體中文（台灣 `zh-TW`）、简体中文（`zh-CN`）、English（`en`）、日本語（`ja`）、한국어（`ko`）**。內建 190+ 永續合約專業術語對照表。只修改純文字節點，自動跳過數字、價格、合約代碼、輸入框及 `.vpt-*` 擴充 UI，並內建**自觸發抑制（`isApplying`）、150ms 防抖及單批 200 節點上限**，避免高頻盤口跳動卡頓。 |
 | **止蝕風險計算器與反向倉位計算**<br>Risk Calculator & Position Sizer | `src/shared/risk-math.js`, `src/content/risk-panel.js` | 線性永續合約演算法：1 點變動 = `qty × $1`；槓桿僅改變所需保證金與強平價。支援 `$50 / $100 / $200 / 自訂` 反向計算倉位（向下無條件捨去至 `sizeDecimals`），並透過 React 原生 Setter 一鍵填入落單表單。 |
@@ -128,7 +131,7 @@ node tools/build-packages.mjs
 
 這會於 `dist/` 建立：
 - `dist/vest-pro-toolkit-firefox/`（已將 `manifest.firefox.json` 複製為 `manifest.json` 的乾淨插件資料夾）
-- `dist/vest-pro-toolkit-v1.0.0-beta.1-firefox.xpi`（Firefox 封裝檔）
+- `dist/vest-pro-toolkit-v1.1.0-beta.1-firefox.xpi`（Firefox 封裝檔）
 
 ### 方式一：標準版 Firefox 121+（載入暫用附加元件 / Load Temporary Add-on）
 1. 在 Firefox 網址列輸入 **`about:debugging#/runtime/this-firefox`** 並按 Enter。
@@ -138,7 +141,7 @@ node tools/build-packages.mjs
 
 ### 方式二：Firefox Developer Edition / Nightly（安裝 `.xpi` 檔）
 1. 於 `about:config` 將 `xpinstall.signatures.required` 設為 `false`（未簽署公測包所需）。
-2. 開啟 **`about:addons`** → 點擊右上角齒輪圖示 → **「從檔案安裝附加元件…（Install Add-on From File…）」** → 選取 **`dist/vest-pro-toolkit-v1.0.0-beta.1-firefox.xpi`**（或直接拖曳 `.xpi` 至視窗）。
+2. 開啟 **`about:addons`** → 點擊右上角齒輪圖示 → **「從檔案安裝附加元件…（Install Add-on From File…）」** → 選取 **`dist/vest-pro-toolkit-v1.1.0-beta.1-firefox.xpi`**（或直接拖曳 `.xpi` 至視窗）。
 
 > **Firefox 公告翻譯提示 / Note on Announcement Translation in Firefox:**
 > Firefox 並未內建 Chrome 的本機 `Translator` API；於 Firefox 開啟公告／新聞翻譯時，插件會自動提示並引導你於設定中切換為可選的 **Google Free** 或 **DeepL Free**（並於擴充功能彈出視窗點按授權可選網域權限）。
@@ -168,8 +171,9 @@ manifest.json                         Chrome MV3; storage/alarms/notifications; 
 manifest.firefox.json                 Firefox 121+ MV3; background.scripts (module) + gecko settings
 src/background.js                     Background worker/event page: alarms -> cache exchangeInfo (60m) & econ calendar (6h)
 src/shared/                           Pure ES modules (Node unit-testable, zero top-level DOM/chrome)
-  constants.js                        URLs, themes (5), viewport modes (3), versions, support code
-  settings.js                         Schema, consent record, feature gating, HUD position sanitization
+  constants.js                        URLs, themes (6, default vest_native), viewport modes (3), versions, support code
+  settings.js                         Schema, consent record, feature gating, uiTweaks, HUD position sanitization
+  workspaces.js                       Named Workspaces schema (max 16), 120KB chart snapshot cap, strict JSON import/export
   diagnostics.js                      Privacy-preserving diagnostics sanitizer & GitHub issue URL builder
   error-log.js                        Local PII-scrubbed 50-entry error ring buffer & extension-only global capture
   risk-math.js / format.js            Linear perp risk math & reverse position sizing
@@ -179,18 +183,20 @@ src/shared/                           Pure ES modules (Node unit-testable, zero 
   update-checker.js                   Read-only GitHub release checker (semver + 12h cache, notify only)
 src/content/
   loader.js                           Classic content script -> dynamic import() of main.js
-  main.js                             Consent-gated orchestrator + live bridge + theme/viewport/HUD lifecycle
+  main.js                             Consent-gated orchestrator + live bridge + theme/viewport/lock/UI tweaks/HUD lifecycle
   vest-page-bridge.js                 Passive MAIN-world RAM-only Vest v3 session bridge (injected after consent)
-  vest-live-adapter.js                Vest v3 API adapter (accounts, positions, orders, stop-loss, favorites)
+  vest-live-adapter.js                Vest v3 API adapter (accounts, positions, orders, stop-loss, favorites, chart state)
+  workspace-panel.js                  HUD Workspaces tab + 1-click floating capsule workspace switcher
+  account-lock.js                     Per-tab sessionStorage Account Lock Guard & mismatch warning banner
   viewport-mode.js                    Non-destructive Desktop/Tablet/Mobile switcher + Alt+V shortcut
-  risk-panel.js                       Draggable floating capsule, Risk, Watchlist (+ Official Sync), Settings tabs
+  risk-panel.js                       Draggable floating capsule, Risk, Watchlist, Workspaces, Settings tabs
   phase2-panels.js                    Auto-BE & Trade Copier config & dry-run sandbox UI tabs
   auto-be.js / trade-copier.js        Pure Auto-BE & Trade Copier engines (Live + Dry-Run)
   consent.js / coupon-swap.js         3-option first-run consent modal & transparent LQKINFX support toggle
   red-folder.js / translator.js       Red Folder banner & React-safe text-node translator
-  page-readers.js / dom-utils.js      Passive DOM heuristics, React-safe setter, themed toast helpers
-  styles.css                          5 visual themes, capsule/HUD, viewport frame & mobile bottom sheet
-src/popup/                            Popup UI (6 languages, 5 themes, viewport switch, diagnostics, terms)
+  page-readers.js / dom-utils.js      Passive DOM heuristics, React-safe setter, themed toast & UI tweak helpers
+  styles.css                          Vest Native + 5 visual themes, capsule/HUD, Workspaces, Account Lock & UI tweaks
+src/popup/                            Popup UI (6 languages, 6 themes, viewport switch, UI tweaks, diagnostics, terms)
 .github/ISSUE_TEMPLATE/               Privacy-first bug report & feature request YAML templates
 tests/run-tests.mjs                   Zero-dependency Node unit & static hygiene test suite
 tools/check-syntax.mjs                JSON parse + `node --check` + Chrome & Firefox manifest verification
