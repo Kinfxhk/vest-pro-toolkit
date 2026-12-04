@@ -2,12 +2,13 @@
 // with their own engine instances, so testing in the HUD can never send anything to Vest.
 import { t } from '../shared/i18n.js';
 import { parseNumber, fmtNum } from '../shared/format.js';
-import { h } from './dom-utils.js';
+import { h, showToast } from './dom-utils.js';
 import { AutoBeEngine } from './auto-be.js';
 import { TradeCopierEngine } from './trade-copier.js';
 import { sanitizeFollower } from '../shared/settings.js';
 import { shouldShowUpdateBanner, sanitizeReleaseUrl } from '../shared/update-checker.js';
 import { CHART_MARKER_STYLES, DEFAULT_CHART_VISUALS, normalizeChartVisuals } from '../shared/chart-visuals.js';
+import { PARTNER_CODES, sanitizePartnerUrl } from '../shared/partner-codes.js';
 
 const SIM_POSITION_ID = 'sim-1';
 
@@ -571,4 +572,131 @@ export function buildChartVisualsSection({ getSettings, saveSettings }) {
 
   sync();
   return { el, sync, destroy() {} };
+}
+
+/**
+ * Zero-risk collapsible Partner Support Card (pure DOM via h()/textContent only).
+ * Strictly user-initiated click / 1-click copy: zero cross-site DOM injection or background requests.
+ * @param {{ getSettings:()=>object }} deps
+ */
+export function buildPartnerCodesSection({ getSettings }) {
+  const loc = () => getSettings().locale;
+  const tr = (k, v) => t(loc(), k, v);
+  let expanded = false;
+  const copyTimers = new Set();
+
+  const chevronEl = h('span', { class: 'vpt-partner-chevron', 'aria-hidden': 'true' }, '▸');
+  const countEl = h('span', { class: 'vpt-partner-count' }, tr('partners.count', { n: PARTNER_CODES.length }));
+  const toggleBtn = h(
+    'button',
+    {
+      type: 'button',
+      class: 'vpt-partner-toggle',
+      'aria-expanded': 'false',
+      onClick: () => {
+        expanded = !expanded;
+        syncExpanded();
+      },
+    },
+    h('span', { class: 'vpt-partner-title' }, tr('partners.title')),
+    countEl,
+    chevronEl,
+  );
+
+  const listEl = h('div', { class: 'vpt-partner-list' });
+  for (const partner of PARTNER_CODES) {
+    const safeUrl = sanitizePartnerUrl(partner.url);
+    if (!safeUrl) continue;
+
+    const tagCls = `vpt-partner-tag vpt-partner-tag-${partner.tag.toLowerCase()}`;
+    const infoEl = h(
+      'div',
+      { class: 'vpt-partner-info' },
+      h('span', { class: 'vpt-partner-name' }, partner.name),
+      h('span', { class: tagCls }, tr(`partners.tag.${partner.tag}`)),
+    );
+
+    const actions = [];
+    if (partner.code) {
+      const defaultLabel = tr('partners.copyCode', { code: partner.code });
+      const copyBtn = h(
+        'button',
+        {
+          type: 'button',
+          class: 'vpt-btn vpt-btn-xs vpt-partner-copy',
+          title: defaultLabel,
+          onClick: async () => {
+            try {
+              if (globalThis.navigator?.clipboard?.writeText) {
+                await globalThis.navigator.clipboard.writeText(partner.code);
+              }
+              copyBtn.textContent = `✓ ${tr('partners.copied')}`;
+              copyBtn.classList.add('vpt-partner-copied');
+              showToast({
+                message: tr('partners.copiedToast', { firm: partner.name, code: partner.code }),
+                tone: 'success',
+                timeoutMs: 2500,
+              });
+              const timer = setTimeout(() => {
+                copyTimers.delete(timer);
+                copyBtn.textContent = defaultLabel;
+                copyBtn.classList.remove('vpt-partner-copied');
+              }, 1800);
+              copyTimers.add(timer);
+            } catch {
+              showToast({ message: tr('report.copyFailed'), timeoutMs: 2500 });
+            }
+          },
+        },
+        defaultLabel,
+      );
+      actions.push(copyBtn);
+    } else {
+      actions.push(h('span', { class: 'vpt-partner-linkonly' }, tr('partners.linkOnly')));
+    }
+
+    const openLink = h(
+      'a',
+      {
+        class: 'vpt-btn vpt-btn-ghost vpt-btn-xs vpt-partner-open',
+        href: safeUrl,
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        title: `${partner.name} — ${tr('partners.openSite')}`,
+      },
+      tr('partners.openSite'),
+    );
+    actions.push(openLink);
+
+    listEl.append(h('div', { class: 'vpt-partner-row' }, infoEl, h('div', { class: 'vpt-partner-actions' }, ...actions)));
+  }
+
+  const bodyEl = h(
+    'div',
+    { class: 'vpt-partner-body', style: { display: 'none' } },
+    listEl,
+    h('p', { class: 'vpt-note vpt-partner-disclosure' }, tr('partners.disclosure')),
+  );
+
+  const el = h('div', { class: 'vpt-section-card vpt-partner-card' }, toggleBtn, bodyEl);
+
+  function syncExpanded() {
+    toggleBtn.setAttribute('aria-expanded', String(expanded));
+    chevronEl.textContent = expanded ? '▾' : '▸';
+    bodyEl.style.display = expanded ? 'flex' : 'none';
+  }
+
+  function sync() {
+    const enabled = getSettings()?.features?.partnerCodes !== false;
+    el.style.display = enabled ? '' : 'none';
+    syncExpanded();
+  }
+
+  function destroy() {
+    for (const timer of copyTimers) clearTimeout(timer);
+    copyTimers.clear();
+  }
+
+  sync();
+  return { el, sync, destroy };
 }

@@ -85,6 +85,20 @@ function main() {
   if (!existsSync(join(ROOT, 'src/shared/chart-visuals.js'))) {
     throw new Error('Missing required Chart Visuals module: src/shared/chart-visuals.js');
   }
+  if (!existsSync(join(ROOT, 'src/shared/partner-codes.js'))) {
+    throw new Error('Missing required Partner Codes module: src/shared/partner-codes.js');
+  }
+  const EXPECTED_HOSTS = [
+    'https://api.github.com/*',
+    'https://next.vestmarkets.com/*',
+    'https://propfirmsdrama.com/*',
+    'https://server-prod.hz.vestmarkets.com/*',
+  ];
+  const sameHosts = (m) =>
+    JSON.stringify([...(m.host_permissions || [])].sort()) === JSON.stringify(EXPECTED_HOSTS);
+  if (!sameHosts(chromeManifest) || !sameHosts(firefoxManifest)) {
+    throw new Error('Manifest host_permissions changed unexpectedly; zero extra cross-site host permissions are allowed.');
+  }
 
   const versionTag = getReleaseTag(chromeManifest);
   const chromeDirName = 'vest-pro-toolkit-chrome';

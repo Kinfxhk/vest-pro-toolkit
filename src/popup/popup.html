@@ -90,6 +90,22 @@
         <span id="coupon-label"></span>
       </label>
       <p class="hint" id="coupon-hint"></p>
+      <label class="toggle">
+        <input type="checkbox" data-feature="partnerCodes" />
+        <span data-i18n="popup.feat.partnerCodes">Support Open Source · Partner Codes Card</span>
+      </label>
+    </section>
+
+    <section id="partner-card" class="card partner-card">
+      <button id="partner-toggle" class="partner-toggle" type="button" aria-expanded="false">
+        <span class="partner-toggle-title" data-i18n="partners.title">Support Open Source · Partner Codes</span>
+        <span id="partner-count" class="partner-count"></span>
+        <span id="partner-chevron" class="partner-chevron" aria-hidden="true">▸</span>
+      </button>
+      <div id="partner-body" class="partner-body" hidden>
+        <div id="partner-list" class="partner-list"></div>
+        <p class="hint partner-disclosure" data-i18n="partners.disclosure"></p>
+      </div>
     </section>
 
     <section class="card">
@@ -140,7 +156,7 @@
       <div data-i18n="popup.privacyNote"></div>
       <div data-i18n="legal.hkCompliance"></div>
       <div data-i18n="legal.mtCompact"></div>
-      <div class="ver">v1.2.1-beta.1 · MIT</div>
+      <div class="ver">v1.2.2-beta.1 · MIT</div>
     </footer>
     <script type="module" src="popup.js"></script>
   </body>

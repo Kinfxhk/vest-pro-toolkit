@@ -21,6 +21,7 @@ import { buildSanitizedDiagnostics, formatDiagnosticsMarkdown, buildGitHubIssueU
 import { ERROR_LOG_KEY, getErrorLog, clearErrorLog, installGlobalErrorCapture } from '../shared/error-log.js';
 import { getRequiredOriginForEngine } from '../shared/news-translate.js';
 import { shouldShowUpdateBanner, sanitizeReleaseUrl, getCachedUpdateState } from '../shared/update-checker.js';
+import { PARTNER_CODES, sanitizePartnerUrl } from '../shared/partner-codes.js';
 
 installGlobalErrorCapture('popup');
 
@@ -28,6 +29,8 @@ const $ = (sel) => document.querySelector(sel);
 let settings = null;
 let updateState = null;
 let errorLogOpen = false;
+let partnerCardOpen = false;
+const partnerCopyTimers = new Map();
 
 const THEME_SWATCHES = Object.freeze({
   vest_native: 'linear-gradient(135deg, oklch(19.81% .0097 159.06) 45%, oklch(72% .12 160) 45%)',
@@ -138,10 +141,104 @@ function renderUpdateBanner() {
   banner.append(text, actions);
 }
 
+function renderPartnerCard() {
+  const card = $('#partner-card');
+  const toggleBtn = $('#partner-toggle');
+  const countEl = $('#partner-count');
+  const chevronEl = $('#partner-chevron');
+  const bodyEl = $('#partner-body');
+  const listEl = $('#partner-list');
+  if (!card || !toggleBtn || !bodyEl || !listEl) return;
+
+  const enabled = settings?.features?.partnerCodes !== false;
+  card.hidden = !enabled;
+  if (!enabled) return;
+
+  if (countEl) countEl.textContent = t(loc(), 'partners.count', { n: PARTNER_CODES.length });
+  toggleBtn.setAttribute('aria-expanded', String(partnerCardOpen));
+  if (chevronEl) chevronEl.textContent = partnerCardOpen ? '▾' : '▸';
+  bodyEl.hidden = !partnerCardOpen;
+  if (!partnerCardOpen) return;
+
+  for (const timer of partnerCopyTimers.values()) clearTimeout(timer);
+  partnerCopyTimers.clear();
+  listEl.textContent = '';
+
+  for (const partner of PARTNER_CODES) {
+    const safeUrl = sanitizePartnerUrl(partner.url);
+    if (!safeUrl) continue;
+
+    const row = document.createElement('div');
+    row.className = 'partner-row';
+
+    const info = document.createElement('div');
+    info.className = 'partner-info';
+
+    const nameEl = document.createElement('span');
+    nameEl.className = 'partner-name';
+    nameEl.textContent = partner.name;
+
+    const tagEl = document.createElement('span');
+    tagEl.className = `partner-tag partner-tag-${partner.tag.toLowerCase()}`;
+    tagEl.textContent = t(loc(), `partners.tag.${partner.tag}`);
+
+    info.append(nameEl, tagEl);
+
+    const actions = document.createElement('div');
+    actions.className = 'partner-actions';
+
+    if (partner.code) {
+      const defaultLabel = t(loc(), 'partners.copyCode', { code: partner.code });
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'btn partner-copy';
+      copyBtn.textContent = defaultLabel;
+      copyBtn.title = defaultLabel;
+      copyBtn.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(partner.code);
+          copyBtn.textContent = `✓ ${t(loc(), 'partners.copied')}`;
+          copyBtn.classList.add('partner-copied');
+          flashMessage(t(loc(), 'partners.copiedToast', { firm: partner.name, code: partner.code }));
+          const prev = partnerCopyTimers.get(partner.id);
+          if (prev) clearTimeout(prev);
+          const timer = setTimeout(() => {
+            partnerCopyTimers.delete(partner.id);
+            copyBtn.textContent = defaultLabel;
+            copyBtn.classList.remove('partner-copied');
+          }, 1800);
+          partnerCopyTimers.set(partner.id, timer);
+        } catch {
+          flashMessage(t(loc(), 'report.copyFailed'));
+        }
+      });
+      actions.append(copyBtn);
+    } else {
+      const linkOnly = document.createElement('span');
+      linkOnly.className = 'partner-linkonly';
+      linkOnly.textContent = t(loc(), 'partners.linkOnly');
+      actions.append(linkOnly);
+    }
+
+    const openLink = document.createElement('a');
+    openLink.className = 'btn partner-open';
+    openLink.href = safeUrl;
+    openLink.target = '_blank';
+    openLink.rel = 'noopener noreferrer';
+    openLink.textContent = t(loc(), 'partners.openSite');
+    openLink.title = `${partner.name} — ${t(loc(), 'partners.openSite')}`;
+    actions.append(openLink);
+
+    row.append(info, actions);
+    listEl.append(row);
+  }
+}
+
 function render() {
   applyStaticText();
   renderThemeAndViewport();
   renderUpdateBanner();
+  renderPartnerCard();
   const consent = isConsentValid(settings);
 
   const localeSel = $('#locale');
@@ -291,8 +388,21 @@ async function reload() {
 function wire() {
   $('#locale').addEventListener('change', (e) => saveSettings({ locale: normalizeLocale(e.target.value) }));
   for (const box of document.querySelectorAll('input[data-flag]')) {
-    box.addEventListener('change', () => saveSettings({ [box.dataset.flag]: box.checked }));
+    box.addEventListener('change', () => {
+      if (box.dataset.flag === 'couponSwapEnabled') {
+        saveSettings({
+          couponSwapEnabled: box.checked,
+          features: { ...(settings?.features || {}), couponSwap: box.checked },
+        });
+      } else {
+        saveSettings({ [box.dataset.flag]: box.checked });
+      }
+    });
   }
+  $('#partner-toggle')?.addEventListener('click', () => {
+    partnerCardOpen = !partnerCardOpen;
+    renderPartnerCard();
+  });
   for (const box of document.querySelectorAll('input[data-feature]')) {
     box.addEventListener('change', () => {
       if (!settings) return;

@@ -50,7 +50,8 @@
 [data-vpt-theme="vest_native"] .sub-box,
 [data-vpt-theme="vest_native"] .update-banner,
 [data-vpt-theme="vest_native"] .banner,
-[data-vpt-theme="vest_native"] .toggle.support {
+[data-vpt-theme="vest_native"] .toggle.support,
+[data-vpt-theme="vest_native"] .partner-row {
   border-radius: var(--radius-base);
 }
 [data-vpt-theme="vest_native"] .badge.live {
@@ -259,6 +260,88 @@ h2 { margin: 0 0 6px; font-size: 11.5px; color: var(--accent); text-transform: u
 .errlog-meta { color: var(--accent); font-weight: 700; word-break: break-all; }
 .errlog-msg { color: var(--text); word-break: break-word; }
 .errlog-empty { color: var(--muted); font-family: inherit; }
+
+/* Zero-Risk Partner Support Card */
+.partner-card { padding: 8px 10px; }
+.partner-toggle {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+}
+.partner-toggle-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.partner-count {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--muted);
+  background: var(--btn-bg);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 1px 6px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+.partner-chevron { color: var(--muted); font-size: 11px; flex-shrink: 0; }
+.partner-body { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
+.partner-list { display: flex; flex-direction: column; gap: 5px; }
+.partner-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 7px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.partner-info { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1; }
+.partner-name { font-size: 11.5px; font-weight: 700; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.partner-tag { font-size: 9px; font-weight: 700; padding: 1px 5px; border-radius: 4px; flex-shrink: 0; letter-spacing: 0.02em; }
+.partner-tag-perps { background: var(--accent-soft); color: var(--accent); border: 1px solid color-mix(in oklch, var(--accent) 45%, transparent); }
+.partner-tag-futures { background: var(--btn-bg); color: var(--muted); border: 1px solid var(--border); }
+.partner-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.partner-copy {
+  flex: 0 0 auto;
+  padding: 3px 6px;
+  font-size: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: color-mix(in oklch, var(--accent) 45%, transparent);
+}
+.partner-copy:hover:not(:disabled) { background: var(--accent); color: var(--accent-ink); }
+.partner-copied { background: var(--accent) !important; color: var(--accent-ink) !important; }
+.partner-linkonly { font-size: 10px; color: var(--muted); padding: 2px 4px; }
+.partner-open {
+  flex: 0 0 auto;
+  padding: 3px 6px;
+  font-size: 10px;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+.partner-disclosure { font-size: 10.5px; line-height: 1.45; margin: 2px 0 0; }
+
 footer { text-align: center; color: var(--muted); font-size: 10.5px; line-height: 1.6; }
 .ver { opacity: 0.7; }
 [hidden] { display: none !important; }

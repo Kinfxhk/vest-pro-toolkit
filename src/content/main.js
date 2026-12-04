@@ -494,7 +494,10 @@ export function createController() {
         f.coupon = createCouponSwap({
           getSettings: () => settings,
           onTurnOff: async () => {
-            await save({ couponSwapEnabled: false });
+            await save({
+              couponSwapEnabled: false,
+              features: { ...(settings?.features || {}), couponSwap: false },
+            });
             showToast({ message: t(settings.locale, 'coupon.turnedOff'), timeoutMs: 6000 });
           },
         });

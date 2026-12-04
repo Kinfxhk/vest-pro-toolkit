@@ -31,7 +31,7 @@ import {
 } from '../shared/watchlist-presets.js';
 import { h, setNativeValue, debounce, showToast } from './dom-utils.js';
 import { findOrderInputs, detectSymbolFromPage } from './page-readers.js';
-import { buildAutoBeTab, buildCopierTab, buildUpdateBanner, buildChartVisualsSection } from './phase2-panels.js';
+import { buildAutoBeTab, buildCopierTab, buildUpdateBanner, buildChartVisualsSection, buildPartnerCodesSection } from './phase2-panels.js';
 import {
   buildWorkspacesTab,
   buildCapsuleWorkspaceSwitcher,
@@ -768,7 +768,16 @@ export function createHud({
     const toggleBoxes = {};
     const toggleEls = toggleDefs.map(([flag, label]) => {
       const box = h('input', { type: 'checkbox' });
-      box.addEventListener('change', () => saveSettings({ [flag]: box.checked }));
+      box.addEventListener('change', () => {
+        if (flag === 'couponSwapEnabled') {
+          saveSettings({
+            couponSwapEnabled: box.checked,
+            features: { ...(ctx.settings?.features || {}), couponSwap: box.checked },
+          });
+        } else {
+          saveSettings({ [flag]: box.checked });
+        }
+      });
       toggleBoxes[flag] = box;
       return h('label', { class: 'vpt-check' }, box, h('span', {}, label));
     });
@@ -788,16 +797,24 @@ export function createHud({
     chartVisualsFeatBox.addEventListener('change', () =>
       saveSettings({ features: { ...(ctx.settings?.features || {}), chartVisuals: chartVisualsFeatBox.checked } }),
     );
+    const partnerCodesFeatBox = h('input', { type: 'checkbox' });
+    partnerCodesFeatBox.addEventListener('change', () =>
+      saveSettings({ features: { ...(ctx.settings?.features || {}), partnerCodes: partnerCodesFeatBox.checked } }),
+    );
     toggleEls.push(
       h('label', { class: 'vpt-check' }, chartVisualsFeatBox, h('span', {}, tr('popup.feat.chartVisuals'))),
       h('label', { class: 'vpt-check' }, workspacesFeatBox, h('span', {}, tr('popup.feat.workspaces'))),
       h('label', { class: 'vpt-check' }, accountLockFeatBox, h('span', {}, tr('popup.feat.accountLock'))),
       h('label', { class: 'vpt-check' }, updateNotifierBox, h('span', {}, tr('popup.feat.updateNotifier'))),
+      h('label', { class: 'vpt-check' }, partnerCodesFeatBox, h('span', {}, tr('popup.feat.partnerCodes'))),
     );
 
     const chartVisualsSection = buildChartVisualsSection({
       getSettings: () => ctx.settings,
       saveSettings,
+    });
+    const partnerCodesSection = buildPartnerCodesSection({
+      getSettings: () => ctx.settings,
     });
 
     // Non-destructive official UI tweaks
@@ -1009,7 +1026,9 @@ export function createHud({
       workspacesFeatBox.checked = s.features?.workspaces === true;
       accountLockFeatBox.checked = s.features?.accountLock === true;
       chartVisualsFeatBox.checked = s.features?.chartVisuals === true;
+      partnerCodesFeatBox.checked = s.features?.partnerCodes === true;
       chartVisualsSection.sync();
+      partnerCodesSection.sync();
       compactModeBox.checked = s.uiTweaks?.compactMode === true;
       accountAccentBarBox.checked = s.uiTweaks?.accountAccentBar !== false;
       const lockCtrl = getAccountLock?.();
@@ -1070,6 +1089,7 @@ export function createHud({
         h('h4', { class: 'vpt-section-title' }, tr('hud.settings.features')),
         ...toggleEls,
       ),
+      partnerCodesSection.el,
       h(
         'div',
         { class: 'vpt-section-card' },
@@ -1108,7 +1128,14 @@ export function createHud({
     );
 
     sync();
-    return { el, sync, destroy() {} };
+    return {
+      el,
+      sync,
+      destroy() {
+        chartVisualsSection.destroy();
+        partnerCodesSection.destroy();
+      },
+    };
   }
 
   // ------------------------------------------------------------------ shell

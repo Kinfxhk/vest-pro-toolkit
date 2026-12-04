@@ -662,6 +662,27 @@ const ROWS = [
   ['cv.placement.left', 'Dock Left (Clear Candles)', '靠左讓出 K 線', '靠左讓出 K 線', '靠左让出 K 线', '左寄せ（ローソク足を確保）', '왼쪽 정렬 (캔들 확보)'],
   ['cv.placement.default', 'Default Position', '預設位置', '預設位置', '默认位置', 'デフォルト位置', '기본 위치'],
   ['cv.note', 'Applies live to Vest charts with zero reload. Turn off anytime to restore native visuals.', '即時套用於 Vest 圖表無需重載；關閉開關即刻還原原生樣式。', '即時套用於 Vest 圖表無需重載；關閉開關即刻還原原生樣式。', '即时应用于 Vest 图表无需重载；关闭开关即刻还原原生样式。', 'リロード不要で即時反映。オフにすると標準表示へ即座に戻ります。', '새로고침 없이 차트에 즉시 적용됩니다. 끄면 기본 차트로 즉시 복원됩니다.'],
+
+  // ---- v1.2.2-beta.1: Zero-Risk Partner Support Card ----
+  ['popup.feat.partnerCodes', 'Support Open Source · Partner Codes Card', '支持免費開源 · 合作平台優惠碼卡片', '支持免費開源 · 合作平台優惠碼卡片', '支持免费开源 · 合作平台优惠码卡片', 'オープンソース支援・提携クーポンカード', '오픈소스 후원 · 파트너 쿠폰 카드'],
+  ['partners.title', 'Support Open Source · Partner Codes', '支持免費開源 · 合作平台優惠碼', '支持免費開源 · 合作平台優惠碼', '支持免费开源 · 合作平台优惠码', 'オープンソース支援・提携プラットフォーム特典', '오픈소스 후원 · 파트너 플랫폼 코드'],
+  ['partners.count', '{n} partners', '{n} 間合作平台', '{n} 間合作平台', '{n} 家合作平台', '{n} 社', '{n}곳'],
+  [
+    'partners.disclosure',
+    'Affiliate disclosure: Partner codes carry the same official/holiday discount. The maintainer may earn a referral commission at no extra cost to you. Strictly click-only — zero background cross-site injection.',
+    '合作披露：合作碼同享官方及節日最高折扣，維護者可能獲得推薦分成（不增加你的任何費用）。純手動點擊／複製，零跨站背景注入。',
+    '合作揭露：合作碼同享官方與節日最高折扣，維護者可能獲得推薦分潤（不增加您的任何費用）。純手動點擊／複製，零跨站背景注入。',
+    '合作披露：合作码同享官方及节日最高折扣，维护者可能获得推荐分成（不增加您的任何费用）。纯手动点击／复制，零跨站后台注入。',
+    'アフィリエイト開示：提携コードでも公式・セールと同等の割引が適用され、開発者が紹介報酬を得る場合があります（追加費用なし）。手動クリック専用・他サイトへの自動注入ゼロ。',
+    '제휴 고지: 파트너 코드는 공식/프로모션 할인과 동일하게 적용되며, 유지관리자가 추가 비용 없이 추천 수수료를 받을 수 있습니다. 100% 수동 클릭 전용이며 백그라운드 타 사이트 주입이 없습니다.',
+  ],
+  ['partners.copyCode', 'Copy {code}', '複製 {code}', '複製 {code}', '复制 {code}', '{code} コピー', '{code} 복사'],
+  ['partners.copied', 'Copied!', '已複製', '已複製', '已复制', 'コピー済', '복사됨'],
+  ['partners.copiedToast', 'Copied {firm} code: {code}', '已複製 {firm} 優惠碼：{code}', '已複製 {firm} 優惠碼：{code}', '已复制 {firm} 优惠码：{code}', '{firm} のコード {code} をコピーしました', '{firm} 코드 {code} 복사됨'],
+  ['partners.openSite', 'Official Site ↗', '前往官網 ↗', '前往官網 ↗', '前往官网 ↗', '公式サイト ↗', '공식 사이트 ↗'],
+  ['partners.linkOnly', 'Link only', '連結直達', '連結直達', '链接直达', 'リンクのみ', '링크 전용'],
+  ['partners.tag.Perps', 'Perps', 'Perps', 'Perps', 'Perps', 'Perps', 'Perps'],
+  ['partners.tag.Futures', 'Futures', 'Futures', 'Futures', 'Futures', 'Futures', 'Futures'],
 ];
 
 function buildMessages(rows) {

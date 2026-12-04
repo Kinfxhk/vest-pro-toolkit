@@ -60,6 +60,8 @@ export const DEFAULT_FEATURES = Object.freeze({
   accountLock: true,
   chartVisuals: true,
   autoBe: false,
+  couponSwap: true,
+  partnerCodes: true,
 });
 
 export const DEFAULT_UI_TWEAKS = Object.freeze({
@@ -197,6 +199,8 @@ export function sanitizeFeatures(raw) {
     accountLock: bool(r.accountLock, DEFAULT_FEATURES.accountLock),
     chartVisuals: bool(r.chartVisuals, DEFAULT_FEATURES.chartVisuals),
     autoBe: bool(r.autoBe, DEFAULT_FEATURES.autoBe),
+    couponSwap: bool(r.couponSwap, DEFAULT_FEATURES.couponSwap),
+    partnerCodes: bool(r.partnerCodes, DEFAULT_FEATURES.partnerCodes),
   };
 }
 
@@ -225,9 +229,20 @@ export function mergeSettings(stored) {
       : typeof s.features?.autoBe === 'boolean'
         ? s.features.autoBe
         : d.autoBeEnabled;
+  const hasTopCoupon = typeof s.couponSwapEnabled === 'boolean';
+  const hasFeatCoupon = typeof s.features?.couponSwap === 'boolean';
+  const couponSwapEnabled =
+    hasTopCoupon && hasFeatCoupon
+      ? s.couponSwapEnabled && s.features.couponSwap
+      : hasTopCoupon
+        ? s.couponSwapEnabled
+        : hasFeatCoupon
+          ? s.features.couponSwap
+          : d.couponSwapEnabled;
   const features = {
     ...sanitizeFeatures(s.features),
     autoBe: autoBeEnabled,
+    couponSwap: couponSwapEnabled,
   };
   const uiTweaks = sanitizeUiTweaks(s.uiTweaks);
   const chartVisuals = sanitizeChartVisuals(s.chartVisuals);
@@ -258,7 +273,7 @@ export function mergeSettings(stored) {
     acceptedAt: typeof s.acceptedAt === 'string' ? s.acceptedAt : null,
     executionMode: liveExecution ? 'live' : executionMode === 'live' ? 'live' : 'dry_run',
     liveExecution,
-    couponSwapEnabled: bool(s.couponSwapEnabled, d.couponSwapEnabled),
+    couponSwapEnabled,
     locale: normalizeLocale(s.locale, d.locale),
     theme: oneOf(s.theme, THEMES, d.theme),
     viewportMode: oneOf(s.viewportMode, VIEWPORT_MODES, d.viewportMode),
@@ -320,8 +335,19 @@ const FEATURE_FLAGS = {
 
 /** Every feature (including coupon swap) is blocked until consent is valid. */
 export function isFeatureActive(settings, feature) {
-  if (feature === 'updateNotifier' || feature === 'workspaces' || feature === 'accountLock' || feature === 'chartVisuals') {
+  if (
+    feature === 'updateNotifier' ||
+    feature === 'workspaces' ||
+    feature === 'accountLock' ||
+    feature === 'chartVisuals' ||
+    feature === 'partnerCodes'
+  ) {
     return isConsentValid(settings) && settings?.features?.[feature] === true;
+  }
+  if (feature === 'couponSwap') {
+    if (!isConsentValid(settings)) return false;
+    if (settings?.couponSwapEnabled === false || settings?.features?.couponSwap === false) return false;
+    return settings?.couponSwapEnabled === true || settings?.features?.couponSwap === true;
   }
   const flag = FEATURE_FLAGS[feature];
   if (!flag) return false;
@@ -373,7 +399,7 @@ export function acceptConsent({ liveExecution = false, locale, couponSwapEnabled
       ...record,
       ...modePatch,
       autoBe: { ...modePatch.autoBe, liveExecution: false },
-      features: { ...baseFeatures, autoBe: false },
+      features: { ...baseFeatures, autoBe: false, couponSwap: record.couponSwapEnabled },
       hudVisible: true,
       translationEnabled: true,
       riskPanelEnabled: true,
@@ -388,7 +414,7 @@ export function acceptConsent({ liveExecution = false, locale, couponSwapEnabled
   return {
     ...record,
     ...modePatch,
-    features: { ...baseFeatures, autoBe: false },
+    features: { ...baseFeatures, autoBe: false, couponSwap: record.couponSwapEnabled },
     hudVisible: true,
     translationEnabled: true,
     riskPanelEnabled: true,

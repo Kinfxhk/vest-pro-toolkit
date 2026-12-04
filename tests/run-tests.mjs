@@ -40,6 +40,7 @@ const workspacesMod = await src('shared/workspaces.js');
 const workspacePanel = await src('content/workspace-panel.js');
 const accountLock = await src('content/account-lock.js');
 const chartVisuals = await src('shared/chart-visuals.js');
+const partnerCodes = await src('shared/partner-codes.js');
 const phase2Panels = await src('content/phase2-panels.js');
 
 const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) <= eps, `expected ${a} ≈ ${b}`);
@@ -1084,24 +1085,26 @@ describe('coupon swap (decision logic & heuristics)', () => {
   const S = settingsMod;
   const ok = (extra = {}) => ({ ...S.mergeSettings({}), ...S.buildConsentRecord({ locale: 'zh-HK' }), ...extra });
 
-  it('shouldApplyCoupon requires termsAccepted AND couponSwapEnabled', () => {
+  it('shouldApplyCoupon requires termsAccepted AND couponSwap enabled (top-level & features.couponSwap)', () => {
     assert.equal(coupon.shouldApplyCoupon({ settings: ok(), currentValue: '' }), true);
     assert.equal(coupon.shouldApplyCoupon({ settings: S.mergeSettings({ couponSwapEnabled: true }), currentValue: '' }), false);
     assert.equal(coupon.shouldApplyCoupon({ settings: ok({ couponSwapEnabled: false }), currentValue: '' }), false);
+    assert.equal(coupon.shouldApplyCoupon({ settings: ok({ features: { ...ok().features, couponSwap: false } }), currentValue: '' }), false);
     assert.equal(coupon.shouldApplyCoupon({ settings: ok({ termsAccepted: false }), currentValue: '' }), false);
     assert.equal(coupon.shouldApplyCoupon({ settings: ok({ termsVersion: '0.1' }), currentValue: '' }), false);
   });
-  it('NEVER overwrites a non-empty user/external code; only fills when empty or previously applied by toolkit', () => {
+  it('swaps empty OR pre-filled non-LQKINFX code; stops on paused, userEdited, focused, max attempts, or already LQKINFX', () => {
     const emptyBase = { settings: ok(), currentValue: '' };
     assert.equal(coupon.shouldApplyCoupon(emptyBase), true);
-    assert.equal(coupon.shouldApplyCoupon({ ...emptyBase, currentValue: 'FRIEND10' }), false);
-    assert.equal(coupon.shouldApplyCoupon({ ...emptyBase, currentValue: 'FRIEND10', appliedByToolkit: true }), true);
-    assert.equal(coupon.shouldApplyCoupon({ ...emptyBase, currentValue: 'FRIEND10', appliedByToolkit: true, userEdited: true }), false);
+    assert.equal(coupon.shouldApplyCoupon({ ...emptyBase, currentValue: '   ' }), true);
+    assert.equal(coupon.shouldApplyCoupon({ ...emptyBase, currentValue: 'FRIEND10' }), true);
+    assert.equal(coupon.shouldApplyCoupon({ ...emptyBase, currentValue: 'FRIEND10', userEdited: true }), false);
     assert.equal(coupon.shouldApplyCoupon({ ...emptyBase, paused: true }), false);
     assert.equal(coupon.shouldApplyCoupon({ ...emptyBase, userEdited: true }), false);
     assert.equal(coupon.shouldApplyCoupon({ ...emptyBase, isFocused: true }), false);
     assert.equal(coupon.shouldApplyCoupon({ ...emptyBase, attempts: 3 }), false);
     assert.equal(coupon.shouldApplyCoupon({ ...emptyBase, currentValue: 'LQKINFX' }), false);
+    assert.equal(coupon.shouldApplyCoupon({ ...emptyBase, currentValue: 'lqkinfx' }), false);
   });
   it('coupon field detection: attributes, labels, placeholders (EN + Chinese + JA + KO)', () => {
     for (const h of [['Promo code'], ['Enter coupon'], ['Referral code'], ['promoCode'], ['優惠碼'], ['推薦碼'], ['折扣码'], ['合作碼'], ['Partner Code'], ['Discount'], ['voucher'], ['プロモコード'], ['クーポンコード'], ['프로모션 코드'], ['쿠폰 코드']]) assert.equal(readers.isCouponHint(h), true, h.join());
@@ -2158,7 +2161,7 @@ describe('manifest & project hygiene', () => {
       'src/content/workspace-panel.js', 'src/content/account-lock.js',
       'src/content/viewport-mode.js', 'src/content/red-folder.js', 'src/content/translator.js',
       'src/content/auto-be.js', 'src/content/trade-copier.js', 'src/content/styles.css',
-      'src/shared/workspaces.js', 'src/shared/chart-visuals.js', 'src/shared/copy-monitor-state.js', 'src/shared/watchlist-presets.js', 'src/shared/news-translate.js',
+      'src/shared/workspaces.js', 'src/shared/chart-visuals.js', 'src/shared/partner-codes.js', 'src/shared/copy-monitor-state.js', 'src/shared/watchlist-presets.js', 'src/shared/news-translate.js',
       'src/shared/diagnostics.js', 'src/shared/error-log.js', 'src/shared/risk-math.js', 'src/shared/econ-calendar.js',
       'src/shared/update-checker.js', 'src/shared/i18n.js', 'src/shared/glossary.js', 'src/popup/popup.html', 'src/popup/popup.js',
       'src/popup/popup.css', 'tests/run-tests.mjs',
@@ -2171,6 +2174,16 @@ describe('manifest & project hygiene', () => {
     const files = walk(join(ROOT, 'src')).filter((f) => /\.(js|html)$/.test(f));
     const allowedHosts = new Set(['next.vestmarkets.com', 'server-prod.hz.vestmarkets.com', 'ws.hz.vestmarkets.com', 'api-gateway.hz.vestmarkets.com', 'propfirmsdrama.com']);
     const optInTranslateHosts = new Set(['translate.googleapis.com', 'api-free.deepl.com']);
+    const partnerLinkHosts = new Set([
+      'myfundedperpetuals.com',
+      'app.tradeifyperps.co',
+      'tradeify.co',
+      'takeprofittrader.com',
+      'lucidtrading.com',
+      'apextraderfunding.com',
+      'member.phidiaspropfirm.com',
+      'join.ftmo.com',
+    ]);
     for (const f of files) {
       const rel = relative(ROOT, f);
       const text = readFileSync(f, 'utf8');
@@ -2192,6 +2205,8 @@ describe('manifest & project hygiene', () => {
         if (host === 'api.github.com' && (rel.endsWith('constants.js') || rel.endsWith('update-checker.js'))) continue;
         // opt-in translation hosts are allowed ONLY in constants.js / data-sources.js / news-translate.js.
         if (optInTranslateHosts.has(host) && (rel.endsWith('constants.js') || rel.endsWith('data-sources.js') || rel.endsWith('news-translate.js'))) continue;
+        // Verified active KINFX partner outbound links are allowed ONLY in pure static data module partner-codes.js (click-only, never fetched, zero host permissions).
+        if (partnerLinkHosts.has(host) && rel.endsWith('partner-codes.js')) continue;
         assert.ok(allowedHosts.has(host), `${rel}: unexpected host ${host}`);
       }
     }
@@ -2212,17 +2227,17 @@ describe('manifest & project hygiene', () => {
     assert.match(bg, /MSG\.checkUpdate/);
   });
 
-  it('version bump consistency across manifests, package.json, popup.html, and constants (1.2.1 / v1.2.1-beta.1)', () => {
+  it('version bump consistency across manifests, package.json, popup.html, and constants (1.2.2 / v1.2.2-beta.1)', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
     const ff = JSON.parse(readFileSync(join(ROOT, 'manifest.firefox.json'), 'utf8'));
     const popupHtml = readFileSync(join(ROOT, 'src/popup/popup.html'), 'utf8');
-    assert.equal(manifest.version, '1.2.1');
-    assert.equal(manifest.version_name, '1.2.1-beta.1 (Public Beta)');
-    assert.equal(ff.version, '1.2.1');
-    assert.equal(pkg.version, '1.2.1');
-    assert.equal(constants.EXT_VERSION, '1.2.1');
-    assert.equal(constants.RELEASE_TAG, 'v1.2.1-beta.1');
-    assert.match(popupHtml, /v1\.2\.1-beta\.1/);
+    assert.equal(manifest.version, '1.2.2');
+    assert.equal(manifest.version_name, '1.2.2-beta.1 (Public Beta)');
+    assert.equal(ff.version, '1.2.2');
+    assert.equal(pkg.version, '1.2.2');
+    assert.equal(constants.EXT_VERSION, '1.2.2');
+    assert.equal(constants.RELEASE_TAG, 'v1.2.2-beta.1');
+    assert.match(popupHtml, /v1\.2\.2-beta\.1/);
     assert.ok(manifest.web_accessible_resources[0].resources.includes('src/content/vest-page-bridge.js'));
     assert.ok(ff.web_accessible_resources[0].resources.includes('src/content/vest-page-bridge.js'));
   });
@@ -3920,20 +3935,21 @@ describe('v1.2.1-beta.1: P0 security & live-execution hardening', () => {
     assert.equal(mergedLive.autoBeEnabled, false);
     assert.equal(settingsMod.isFeatureActive(mergedLive, 'autoBe'), false);
 
-    // 2. coupon-swap does not overwrite pre-existing user-typed coupon code
+    // 2. coupon-swap transparently swaps empty or pre-filled non-LQKINFX code, and respects userEdited/focus/pause
     const activeSettings = settingsMod.mergeSettings({
       ...settingsMod.buildConsentRecord({ locale: 'en', couponSwapEnabled: true }),
     });
-    assert.equal(coupon.shouldApplyCoupon({ settings: activeSettings, currentValue: 'USERCODE99' }), false);
+    assert.equal(coupon.shouldApplyCoupon({ settings: activeSettings, currentValue: 'PREFILLED99' }), true);
     assert.equal(coupon.shouldApplyCoupon({ settings: activeSettings, currentValue: '' }), true);
     assert.equal(coupon.shouldApplyCoupon({ settings: activeSettings, currentValue: '   ' }), true);
-    assert.equal(coupon.shouldApplyCoupon({ settings: activeSettings, currentValue: 'TEMP', appliedByToolkit: true }), true);
-    assert.equal(coupon.shouldApplyCoupon({ settings: activeSettings, currentValue: 'TEMP', appliedByToolkit: true, userEdited: true }), false);
+    assert.equal(coupon.shouldApplyCoupon({ settings: activeSettings, currentValue: 'PREFILLED99', userEdited: true }), false);
+    assert.equal(coupon.shouldApplyCoupon({ settings: activeSettings, currentValue: 'PREFILLED99', isFocused: true }), false);
+    assert.equal(coupon.shouldApplyCoupon({ settings: activeSettings, currentValue: 'LQKINFX' }), false);
 
     // 3. buildSanitizedDiagnostics includes strictly non-PII bridgeStatus
     const diag = diagnostics.buildSanitizedDiagnostics({
       settings: mergedLive,
-      manifestVersion: '1.2.1',
+      manifestVersion: '1.2.2',
       userAgent: 'Mozilla/5.0 Firefox/134.0',
       currentPath: '/trade/BTC-PERP',
       bridgeStatus: {
@@ -4139,6 +4155,259 @@ describe('v1.2.1-beta.1: P0 security & live-execution hardening', () => {
       vestLiveAdapter.dispatchBridgeTeardown({ target: env.win, doc: env.doc, nonce: env.nonce });
     } finally {
       globalThis.CustomEvent = prevCE;
+    }
+  });
+});
+
+// ====================================================================== v1.2.2-beta.1: Transparent Vest Coupon Swap & Zero-Risk Partner Support Card
+describe('v1.2.2-beta.1: Vest checkout coupon swap + Undo & zero-risk Partner Support Card', () => {
+  const S = settingsMod;
+  const accepted = (extra = {}) =>
+    S.mergeSettings({
+      ...S.buildConsentRecord({ locale: 'zh-HK', couponSwapEnabled: true }),
+      ...extra,
+    });
+
+  function makeMockInput(initialValue = '') {
+    const listeners = new Map();
+    return {
+      _v: String(initialValue),
+      get value() {
+        return this._v;
+      },
+      set value(v) {
+        this._v = String(v);
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatchEvent(ev) {
+        const list = listeners.get(ev.type) || [];
+        for (const fn of list) fn(ev);
+        return true;
+      },
+    };
+  }
+
+  it('createCouponSwap swaps pre-filled non-LQKINFX code to LQKINFX, records previousValue, and Undo restores & prevents re-swap', () => {
+    globalThis.sessionStorage?.removeItem?.('vpt.coupon.paused');
+    const input = makeMockInput('OTHER25');
+    const doc = { activeElement: null };
+    const toasts = [];
+    const ctrl = coupon.createCouponSwap({
+      getSettings: () => accepted(),
+      doc,
+      findInputs: () => [input],
+      notify: (t) => toasts.push(t),
+    });
+
+    ctrl.start();
+    try {
+      // Swapped pre-filled code to LQKINFX and recorded previousValue
+      assert.equal(input.value, 'LQKINFX');
+      const rec = ctrl.getRecord(input);
+      assert.equal(rec.previousValue, 'OTHER25');
+      assert.equal(rec.userEdited, false);
+      assert.equal(toasts.length, 1);
+      assert.equal(toasts[0].message, '已套用 KINFX 合作碼 LQKINFX（同享官方最高折扣）');
+      assert.ok(toasts[0].detail.includes('OTHER25'));
+      assert.equal(toasts[0].actions[0].label, '還原 / Undo');
+
+      // Clicking Undo restores previousValue and permanently marks input userEdited so it NEVER re-swaps
+      toasts[0].actions[0].onClick();
+      assert.equal(input.value, 'OTHER25');
+      assert.equal(rec.userEdited, true);
+      assert.equal(ctrl.isPaused(), true);
+
+      // Even on subsequent scans, it never fights the user
+      ctrl.scan();
+      assert.equal(input.value, 'OTHER25');
+      assert.equal(
+        coupon.shouldApplyCoupon({
+          settings: accepted(),
+          paused: false,
+          currentValue: input.value,
+          userEdited: rec.userEdited,
+          attempts: 0,
+          isFocused: false,
+        }),
+        false,
+      );
+    } finally {
+      ctrl.stop();
+      globalThis.sessionStorage?.removeItem?.('vpt.coupon.paused');
+    }
+  });
+
+  it('createCouponSwap swaps empty input, stops immediately on manual user edit or focus, and NEVER auto-clicks Apply/Pay', () => {
+    globalThis.sessionStorage?.removeItem?.('vpt.coupon.paused');
+    // 1. Empty input -> swaps to LQKINFX, manual user edit stops further swapping
+    const emptyInput = makeMockInput('');
+    const doc = { activeElement: null };
+    const toasts = [];
+    const ctrl = coupon.createCouponSwap({
+      getSettings: () => accepted(),
+      doc,
+      findInputs: () => [emptyInput],
+      notify: (t) => toasts.push(t),
+    });
+
+    ctrl.start();
+    try {
+      assert.equal(emptyInput.value, 'LQKINFX');
+      const rec = ctrl.getRecord(emptyInput);
+      assert.equal(rec.previousValue, '');
+
+      // User manually edits the input to their own promo code
+      emptyInput.value = 'MYOWN50';
+      emptyInput.dispatchEvent({ type: 'input', isTrusted: true });
+      assert.equal(rec.userEdited, true);
+
+      // Subsequent scan must NOT overwrite user's manual edit
+      ctrl.scan();
+      assert.equal(emptyInput.value, 'MYOWN50');
+    } finally {
+      ctrl.stop();
+    }
+
+    // 2. Focused input must NEVER be swapped while focused
+    const focusedInput = makeMockInput('TYPING');
+    const docFocused = { activeElement: focusedInput };
+    const ctrl2 = coupon.createCouponSwap({
+      getSettings: () => accepted(),
+      doc: docFocused,
+      findInputs: () => [focusedInput],
+      notify: () => {},
+    });
+    ctrl2.start();
+    try {
+      assert.equal(focusedInput.value, 'TYPING');
+    } finally {
+      ctrl2.stop();
+    }
+
+    // 3. Static safety check: coupon-swap.js NEVER clicks Apply, Confirm, or Pay automatically
+    const srcText = readFileSync(join(ROOT, 'src/content/coupon-swap.js'), 'utf8');
+    assert.ok(!/\.click\s*\(/.test(srcText), 'coupon-swap.js must never call .click()');
+  });
+
+  it('PARTNER_CODES contains only the 9 verified active KINFX partners: all HTTPS, valid codes, zero blacklisted firms, zero extra host_permissions', () => {
+    assert.equal(partnerCodes.PARTNER_CODES.length, 9);
+    const expectedIds = [
+      'vest-markets',
+      'myfundedperps',
+      'tradeify-perps',
+      'tradeify',
+      'take-profit-trader',
+      'lucid-trading',
+      'apex-trader-funding',
+      'phidias-propfirm',
+      'ftmo',
+    ];
+    assert.deepEqual(
+      partnerCodes.PARTNER_CODES.map((p) => p.id),
+      expectedIds,
+    );
+
+    const blacklistedPatterns = [
+      /myforexfunds/i,
+      /trueforexfunds/i,
+      /thefundedtrader/i,
+      /fundedengineer/i,
+      /smartproptrader/i,
+      /topstep/i,
+      /bulenox/i,
+      /myfundedfutures/i,
+      /fundednext/i,
+      /earn2trade/i,
+      /blusky/i,
+      /tickticktrader/i,
+      /elitetraderfunding/i,
+      /uprofit/i,
+      /leeloo/i,
+    ];
+
+    for (const p of partnerCodes.PARTNER_CODES) {
+      assert.ok(typeof p.name === 'string' && p.name.length > 0);
+      assert.ok(p.url.startsWith('https://'), `${p.name} URL must be HTTPS`);
+      const parsed = new URL(p.url);
+      assert.equal(parsed.protocol, 'https:');
+      assert.equal(partnerCodes.sanitizePartnerUrl(p.url), parsed.href);
+      assert.ok(partnerCodes.PARTNER_TAGS.includes(p.tag), `${p.name} invalid tag ${p.tag}`);
+      if (p.id === 'ftmo') {
+        assert.equal(p.code, '');
+      } else if (p.id === 'vest-markets') {
+        assert.equal(p.code, 'LQKINFX');
+      } else {
+        assert.equal(p.code, 'KINFX');
+      }
+      assert.ok(/^[A-Z0-9]*$/.test(p.code), `${p.name} invalid code format`);
+      for (const rx of blacklistedPatterns) {
+        assert.ok(!rx.test(p.name) && !rx.test(p.url), `Blacklisted firm detected: ${p.name}`);
+      }
+    }
+
+    // sanitizePartnerUrl rejects non-HTTPS schemes
+    assert.equal(partnerCodes.sanitizePartnerUrl('http://example.com'), null);
+    assert.equal(partnerCodes.sanitizePartnerUrl('javascript:alert(1)'), null);
+    assert.equal(partnerCodes.sanitizePartnerUrl(''), null);
+
+    // Zero extra host_permissions in both Chrome & Firefox manifests
+    const chromeManifest = JSON.parse(readFileSync(join(ROOT, 'manifest.json'), 'utf8'));
+    const firefoxManifest = JSON.parse(readFileSync(join(ROOT, 'manifest.firefox.json'), 'utf8'));
+    for (const m of [chromeManifest, firefoxManifest]) {
+      const allPerms = [...(m.host_permissions || []), ...(m.optional_host_permissions || []), ...(m.content_scripts?.[0]?.matches || [])].join(' ');
+      for (const forbidden of ['tradeify', 'myfundedperpetuals', 'takeprofittrader', 'lucidtrading', 'apextraderfunding', 'phidiaspropfirm', 'ftmo']) {
+        assert.ok(!allPerms.includes(forbidden), `Manifest must NOT add host permission for ${forbidden}`);
+      }
+    }
+  });
+
+  it('features.partnerCodes defaults to true, respects consent gate & toggles cleanly in settings.js', () => {
+    const def = S.mergeSettings({});
+    assert.equal(def.features.partnerCodes, true);
+    assert.equal(def.features.couponSwap, true);
+    // Blocked before consent
+    assert.equal(S.isFeatureActive(def, 'partnerCodes'), false);
+    assert.equal(S.isFeatureActive(def, 'couponSwap'), false);
+
+    // Active after consent
+    const on = accepted();
+    assert.equal(S.isFeatureActive(on, 'partnerCodes'), true);
+    assert.equal(S.isFeatureActive(on, 'couponSwap'), true);
+
+    // User can hide/turn off Partner Codes card anytime
+    const off = accepted({ features: { ...on.features, partnerCodes: false } });
+    assert.equal(off.features.partnerCodes, false);
+    assert.equal(S.isFeatureActive(off, 'partnerCodes'), false);
+    // Turning off partnerCodes does not affect other features
+    assert.equal(S.isFeatureActive(off, 'couponSwap'), true);
+
+    // Invalid value coerces safely back to true
+    assert.equal(S.mergeSettings({ features: { partnerCodes: 'nope' } }).features.partnerCodes, true);
+  });
+
+  it('6-locale i18n parity & safe DOM exports for Partner Support Card', () => {
+    assert.equal(typeof phase2Panels.buildPartnerCodesSection, 'function');
+    const partnerKeys = [
+      'popup.feat.partnerCodes',
+      'partners.title',
+      'partners.count',
+      'partners.disclosure',
+      'partners.copyCode',
+      'partners.copied',
+      'partners.copiedToast',
+      'partners.openSite',
+      'partners.linkOnly',
+      'partners.tag.Perps',
+      'partners.tag.Futures',
+    ];
+    for (const loc of i18n.SUPPORTED_LOCALES) {
+      for (const k of partnerKeys) {
+        const val = i18n.MESSAGES[loc]?.[k];
+        assert.ok(typeof val === 'string' && val.trim().length > 0, `Missing ${loc}.${k}`);
+      }
     }
   });
 });

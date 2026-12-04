@@ -7,28 +7,28 @@
 **免費、開源、零遙測的 Vest Markets 多功能交易助手與中文跟單監控套件**
 *Free, Open-Source, Zero-Telemetry Multi-Language Toolkit & Copy Monitor for [Vest Markets](https://next.vestmarkets.com/)*
 
-`Public Beta v1.2.1-beta.1` · `Chrome & Firefox Manifest V3` · `MIT License` · `Zero Telemetry` · `193/193 Tests Passing` · `Chart Visuals` · `Vest Native Theme` · `Workspaces & Account Lock` · `6 Locales`
+`Public Beta v1.2.2-beta.1` · `Chrome & Firefox Manifest V3` · `MIT License` · `Zero Telemetry` · `198/198 Tests Passing` · `Chart Visuals` · `Vest Native Theme` · `Workspaces & Account Lock` · `Zero-Risk Partner Codes` · `6 Locales`
 
 </div>
 
 ---
 
-> **公測版本聲明｜Public Beta Notice（v1.2.1-beta.1）**
-> 本版本為 **v1.2.1-beta.1 公測版**，全新推出 **非破壞性圖表視覺優化（Chart Visuals）**：自動將 Vest TradingView 預設粗大 `B`/`S` 圓點替換為**乾淨箭嘴＋細字成交價（`▲/▼ 96,420`）**（另支援純箭嘴、極簡細點、原生 `B/S` 與隱藏五種模式）、支援 **持倉／掛單／TP／SL 標籤通透淡化（20%–100%，內建 35% 通透 / 55% 輕淡 / 100% 原生一鍵預設）** 以及 **靠左停靠讓出右側 K 線**，無需重載即可即時調整並 100% 一鍵還原。同時延續 **Vest 官方原生風格主題（`vest_native`）**、**命名工作區與圖表快照**、**單分頁賬戶鎖定保護**、**非破壞性官方介面微調**、**Vest v3 實盤執行橋接（RAM-only Token）**、**實盤多賬戶跟單監控與自動保本（Auto-BE）** 及 **一鍵同步至 Vest 官方收藏清單**。任何實盤交易操作均須由使用者自行核對並承擔風險。
+> **公測版本聲明｜Public Beta Notice（v1.2.2-beta.1）**
+> 本版本為 **v1.2.2-beta.1 公測版**，恢復完整的透明 **Vest 結帳合作碼套用與一鍵還原機制（`LQKINFX`）**（僅於 `next.vestmarkets.com`、在同意條款且開啟開關時運作，自動記住原代碼並立即彈出含「還原 / Undo」按鈕的提示，絕不代點套用或付款，手動編輯或聚焦即刻停止），並新增零風險 **「支持免費開源 · 合作平台優惠碼」折疊卡片**（收錄 9 間已核實 KINFX 合作平台，純手動點擊與一鍵複製，**零跨站權限、零跨站 DOM 注入**，隨時可於彈窗與設定中關閉）。同時完整保留 **Chart Visuals 圖表視覺優化**、**Vest 原生主題（`vest_native`）**、**命名工作區與圖表快照**、**單分頁賬戶鎖定保護**、**Vest v3 實盤跟單監控與 Auto-BE** 及 **6 語言介面與公告翻譯**。
 >
-> *This is **v1.2.1-beta.1 Public Beta** by **KINFX / Propfirms Drama** (codename Project Usurper). Introduces the non-destructive, 100% reversible **Chart Visuals** module: replaces bulky default `B`/`S` fill circles with **clean execution arrows + compact price labels (`▲/▼ 96,420`)** (5 styles: Arrows+Price, Arrows Only, Minimal Dot, Vest Native B/S, Hidden), **translucent active Position/Order/TP/SL tags (`20%–100%` with 1-click presets)** so candlesticks shine through, and **left-side tag docking** to keep latest right-edge candles unobstructed—updating live with zero page reload.*
+> *This is **v1.2.2-beta.1 Public Beta** by **KINFX / Propfirms Drama** (codename Project Usurper). Restores full transparent **Vest Checkout Coupon Swap (`LQKINFX`)** on `next.vestmarkets.com` (records `previousValue`, shows an instant 1-click **Undo** toast that permanently respects user choice, stops immediately on manual edit/focus, and never auto-clicks Apply/Pay) and introduces a zero-risk collapsible **Support Open Source · Partner Codes** card in Popup & Settings (9 verified active KINFX partners, click/copy only, **zero extra `host_permissions`**, **zero cross-site DOM injection**, toggleable anytime via `features.partnerCodes`).*
 
 ---
 
 ## 快速下載與安裝 / Quick Download & Install（1 分鐘完成）
 
 ### ⬇️ 第一步：直接下載插件套件（Chrome ZIP / Firefox XPI）
-- 👉 **[一鍵下載 Chrome 公測版 ZIP（vest-pro-toolkit-v1.2.1-beta.1-chrome.zip）](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.2.1-beta.1/vest-pro-toolkit-v1.2.1-beta.1-chrome.zip)**
-- 👉 **[一鍵下載 Firefox 公測版 XPI（vest-pro-toolkit-v1.2.1-beta.1-firefox.xpi）](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.2.1-beta.1/vest-pro-toolkit-v1.2.1-beta.1-firefox.xpi)**
-*(或前往 [Releases 頁面](https://github.com/Kinfxhk/vest-pro-toolkit/releases/tag/v1.2.1-beta.1) 下載；右鍵點擊連結選「另存連結為…」即可直接保存。)*
+- 👉 **[一鍵下載 Chrome 公測版 ZIP（vest-pro-toolkit-v1.2.2-beta.1-chrome.zip）](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.2.2-beta.1/vest-pro-toolkit-v1.2.2-beta.1-chrome.zip)**
+- 👉 **[一鍵下載 Firefox 公測版 XPI（vest-pro-toolkit-v1.2.2-beta.1-firefox.xpi）](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.2.2-beta.1/vest-pro-toolkit-v1.2.2-beta.1-firefox.xpi)**
+*(或前往 [Releases 頁面](https://github.com/Kinfxhk/vest-pro-toolkit/releases/tag/v1.2.2-beta.1) 下載；右鍵點擊連結選「另存連結為…」即可直接保存。)*
 
 ### 🧩 第二步：載入到 Chrome / Brave / Edge
-1. **解壓縮**剛下載的 `vest-pro-toolkit-v1.2.1-beta.1-chrome.zip`（Mac 雙擊 / Windows 右鍵「全部解壓縮」），會出現一個叫 **`vest-pro-toolkit-chrome`** 的資料夾（裡面只有插件檔案，已幫你整理好）。
+1. **解壓縮**剛下載的 `vest-pro-toolkit-v1.2.2-beta.1-chrome.zip`（Mac 雙擊 / Windows 右鍵「全部解壓縮」），會出現一個叫 **`vest-pro-toolkit-chrome`** 的資料夾（裡面只有插件檔案，已幫你整理好）。
 2. 在瀏覽器網址列輸入 **`chrome://extensions`** 並按 Enter。
 3. 打開頁面右上角的 **「開發人員模式（Developer mode）」** 開關。
 4. 點擊左上角的 **「載入未封裝項目（Load unpacked）」**，直接選取剛才解壓出來的整個 **`vest-pro-toolkit-chrome`** 資料夾（不用再點進子資料夾）→ 按「選取」。
@@ -37,7 +37,7 @@
    - **「先看一下（安全模擬模式）/ Preview First (Dry-Run Mode)」**：啟用所有介面、計算器、翻譯、自選與紅色新聞功能，跟單與自動保本維持安全模擬模式，隨時可一鍵切換為實盤。
    - **「暫時退出 / Decline & Exit」**：關閉彈窗，本次不啟用任何功能（隨時可由彈窗或右下角膠囊重新開啟）。
 
-> *Quick English Install (Chrome/Brave/Edge): Download [`vest-pro-toolkit-v1.2.1-beta.1-chrome.zip`](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.2.1-beta.1/vest-pro-toolkit-v1.2.1-beta.1-chrome.zip) → unzip to get `vest-pro-toolkit-chrome/` → open `chrome://extensions` → toggle **Developer mode** ON → click **Load unpacked** and select `vest-pro-toolkit-chrome/` → visit `next.vestmarkets.com` and choose **Accept & Enable Live**, **Preview First (Dry-Run Mode)**, or **Decline & Exit**. For **Firefox 121+**, download [`vest-pro-toolkit-v1.2.1-beta.1-firefox.xpi`](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.2.1-beta.1/vest-pro-toolkit-v1.2.1-beta.1-firefox.xpi) or see the Firefox installation section below.*
+> *Quick English Install (Chrome/Brave/Edge): Download [`vest-pro-toolkit-v1.2.2-beta.1-chrome.zip`](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.2.2-beta.1/vest-pro-toolkit-v1.2.2-beta.1-chrome.zip) → unzip to get `vest-pro-toolkit-chrome/` → open `chrome://extensions` → toggle **Developer mode** ON → click **Load unpacked** and select `vest-pro-toolkit-chrome/` → visit `next.vestmarkets.com` and choose **Accept & Enable Live**, **Preview First (Dry-Run Mode)**, or **Decline & Exit**. For **Firefox 121+**, download [`vest-pro-toolkit-v1.2.2-beta.1-firefox.xpi`](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.2.2-beta.1/vest-pro-toolkit-v1.2.2-beta.1-firefox.xpi) or see the Firefox installation section below.*
 
 ---
 
@@ -94,7 +94,7 @@ An open-source Chrome & Firefox WebExtension (Manifest V3) for [Vest Markets](ht
 
 > *註：同類工具 A 代表主流閉源瀏覽器跟單擴充，同類工具 B 代表常見收費／社群跟單腳本；下表僅以常見公開功能形態作一般參考，實際規格以各工具最新發佈為準。*
 
-| 功能項目 / Feature | **Vest Pro Toolkit**<br>(`v1.2.1-beta.1`) | 同類工具 A<br>*(閉源跟單擴充)* | 同類工具 B<br>*(收費／社群腳本)* |
+| 功能項目 / Feature | **Vest Pro Toolkit**<br>(`v1.2.2-beta.1`) | 同類工具 A<br>*(閉源跟單擴充)* | 同類工具 B<br>*(收費／社群腳本)* |
 |---|:---:|:---:|:---:|
 | 免費且 MIT 全開源（源碼公開可審計）<br>*Free & MIT Open Source* | **✓** | ✗ | ✗ |
 | 零遙測・零第三方伺服器・Token 僅留分頁 RAM<br>*Zero Telemetry / RAM-Only Token* | **✓** | 部分 | ✗ |
@@ -132,7 +132,7 @@ An open-source Chrome & Firefox WebExtension (Manifest V3) for [Vest Markets](ht
 | **一鍵自選合約組合 ＋ Vest 官方收藏同步**<br>Watchlist Presets & Official Favorites Sync | `src/shared/watchlist-presets.js`, `src/content/risk-panel.js` | 獨立開關（`watchlistEnabled`），內建 5 套已核實 Vest 合約組合（期指核心、貴金屬與能源、外匯主流、加密貨幣、美股科技晶片）。支援一鍵合併／覆蓋、篩選、友好別名顯示、快速跳轉交易頁，以及 **「同步至 Vest 官方收藏」**（呼叫 `PATCH /v3/user-state/accounts/{accountId}/favorites`，未登入時優雅保留本機清單）。 |
 | **3 層免費公告／新聞機器翻譯**<br>3-Tier Announcement Translator | `src/shared/news-translate.js`, `src/content/news-translator.js` | 預設關閉（`newsTranslateEnabled` 手動啟用）。提供 3 種免費引擎：`chrome_builtin`（預設，100% 本機零網絡）、`google_free`（手動啟用，採用 `optional_host_permissions`，僅傳送公開公告文字）、`deepl_free`（自備免費 API Key，僅存於本機）。僅掃描公開公告與長英文段落（≥24字），絕不改動表單、價位、表格與圖表，每段附 `[原文 / 譯文]` 一鍵切換與免責提示。 |
 | **全模組獨立開關與非遮擋佈局**<br>Universal Toggles & Layout Safety | `src/popup/*`, `src/content/styles.css`, `src/shared/data-sources.js` | 每個視窗與功能（HUD、介面翻譯、公告翻譯、紅色新聞、自選組合、跟單監控、Auto-BE、Copier、支持碼 `LQKINFX`）皆可於 Popup 與 HUD 獨立開關。內建雙向合約別名映射（`NQ-PERP` ↔ `NDX-USD-PERP`、`ES-PERP` ↔ `SPX-USD-PERP`、`RTY-PERP` ↔ `RTY-USD-PERP`），預設停靠避開 Vest 圖表與右側下單區。 |
-| **透明支持碼機制 (`LQKINFX`)**<br>Transparent Support Code Toggle | `src/content/consent.js`, `src/content/coupon-swap.js` | 首次使用須閱讀並捲動同意條款後才啟用所有功能。結帳／註冊頁套用 `LQKINFX`（同享官方最高折扣）前皆清楚披露，隨時可一鍵關閉；每次套用必彈出含即時 **還原 / Undo** 按鈕的提示，絕不代點「套用」或付款。 |
+| **透明支持碼機制 (`LQKINFX`) ＋ 合作平台優惠碼卡片**<br>Transparent Support Code & Zero-Risk Partner Codes Card | `src/content/consent.js`, `src/content/coupon-swap.js`, `src/shared/partner-codes.js`, `src/content/phase2-panels.js`, `src/popup/popup.js` | 首次使用須閱讀並捲動同意條款後才啟用所有功能。於 `next.vestmarkets.com` 結帳頁自動套用 `LQKINFX`（記住原代碼並即時彈出含 **還原 / Undo** 按鈕的提示，手動輸入或聚焦即停，絕不代點「套用」或付款）。另於彈窗及設定內建可折疊、可隱藏的「支持免費開源 · 合作平台優惠碼」卡片（9 間已核實 KINFX 合作平台，純點擊／複製，零跨站權限與注入）。 |
 | **私隱優先 GitHub 問題回報與本機去敏錯誤日誌**<br>Privacy-First Issue Reporting & Local Error Log | `src/shared/diagnostics.js`, `src/shared/error-log.js`, `.github/ISSUE_TEMPLATE/*` | 內建「前往 GitHub 回報」、「複製匿名診斷資料」及「檢視／清除本機錯誤日誌」控制項。僅於本機 `chrome.storage.local` 保留最多 50 筆（診斷附帶最近 8 筆）擴充功能專屬的去敏錯誤紀錄，**自動遮蔽 Token、JWT、電郵、URL 查詢字串、`0x` 地址及 6 位以上長數字，嚴格排除任何賬戶結餘、跟隨賬戶、價位或持倉**。 |
 | **唯讀新版本通知（不自動更新）**<br>Read-Only Update Notifier | `src/shared/update-checker.js`, `src/content/phase2-panels.js`, `src/popup/popup.js` | 僅在同意條款且啟用「新版本提示」時，每 12 小時以不帶 Cookie 的公開唯讀 GET 檢查 GitHub Releases 是否有新版本，**絕不自動下載、絕不自動更新、絕不自動開頁**。通知列提供「前往 GitHub 查看」、「略過此版本」與「不再提示」，亦可於設定／彈窗完全關閉。 |
 
@@ -160,7 +160,7 @@ node tools/build-packages.mjs
 
 這會於 `dist/` 建立：
 - `dist/vest-pro-toolkit-firefox/`（已將 `manifest.firefox.json` 複製為 `manifest.json` 的乾淨插件資料夾）
-- `dist/vest-pro-toolkit-v1.2.1-beta.1-firefox.xpi`（Firefox 封裝檔）
+- `dist/vest-pro-toolkit-v1.2.2-beta.1-firefox.xpi`（Firefox 封裝檔）
 
 ### 方式一：標準版 Firefox 121+（載入暫用附加元件 / Load Temporary Add-on）
 1. 在 Firefox 網址列輸入 **`about:debugging#/runtime/this-firefox`** 並按 Enter。
@@ -170,7 +170,7 @@ node tools/build-packages.mjs
 
 ### 方式二：Firefox Developer Edition / Nightly（安裝 `.xpi` 檔）
 1. 於 `about:config` 將 `xpinstall.signatures.required` 設為 `false`（未簽署公測包所需）。
-2. 開啟 **`about:addons`** → 點擊右上角齒輪圖示 → **「從檔案安裝附加元件…（Install Add-on From File…）」** → 選取 **`dist/vest-pro-toolkit-v1.2.1-beta.1-firefox.xpi`**（或直接拖曳 `.xpi` 至視窗）。
+2. 開啟 **`about:addons`** → 點擊右上角齒輪圖示 → **「從檔案安裝附加元件…（Install Add-on From File…）」** → 選取 **`dist/vest-pro-toolkit-v1.2.2-beta.1-firefox.xpi`**（或直接拖曳 `.xpi` 至視窗）。
 
 > **Firefox 公告翻譯提示 / Note on Announcement Translation in Firefox:**
 > Firefox 並未內建 Chrome 的本機 `Translator` API；於 Firefox 開啟公告／新聞翻譯時，插件會自動提示並引導你於設定中切換為可選的 **Google Free** 或 **DeepL Free**（並於擴充功能彈出視窗點按授權可選網域權限）。
@@ -201,6 +201,7 @@ manifest.firefox.json                 Firefox 121+ MV3; background.scripts (modu
 src/background.js                     Background worker/event page: alarms -> cache exchangeInfo (60m) & econ calendar (6h)
 src/shared/                           Pure ES modules (Node unit-testable, zero top-level DOM/chrome)
   constants.js                        URLs, themes (6, default vest_native), viewport modes (3), versions, support code
+  partner-codes.js                    Pure static directory of 9 verified KINFX partners (click/copy only, zero host permissions)
   chart-visuals.js                    Pure Chart Visuals normalization, alpha color conversion & Vest mark transforms
   settings.js                         Schema, consent record, feature gating, uiTweaks, chartVisuals, HUD position sanitization
   workspaces.js                       Named Workspaces schema (max 16), 120KB chart snapshot cap, strict JSON import/export
