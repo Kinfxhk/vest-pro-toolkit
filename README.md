@@ -90,6 +90,29 @@ An open-source Chrome & Firefox WebExtension (Manifest V3) for [Vest Markets](ht
 
 ---
 
+## 功能對比：Vest Pro Toolkit vs 坊間同類工具 / Feature Comparison
+
+> *註：同類工具 A 代表主流閉源瀏覽器跟單擴充，同類工具 B 代表常見收費／社群跟單腳本；下表僅以常見公開功能形態作一般參考，實際規格以各工具最新發佈為準。*
+
+| 功能項目 / Feature | **Vest Pro Toolkit**<br>(`v1.2.0-beta.1`) | 同類工具 A<br>*(閉源跟單擴充)* | 同類工具 B<br>*(收費／社群腳本)* |
+|---|:---:|:---:|:---:|
+| 免費且 MIT 全開源（源碼公開可審計）<br>*Free & MIT Open Source* | **✓** | ✗ | ✗ |
+| 零遙測・零第三方伺服器・Token 僅留分頁 RAM<br>*Zero Telemetry / RAM-Only Token* | **✓** | 部分 | ✗ |
+| 多帳號 Trade Copy ＋ 逐帳 BE／二次確認平倉<br>*Multi-Account Copy + Per-Account BE/Close* | **✓** | ✓ | ✓ |
+| 啟動 3 選 1（實盤 / Dry-Run 模擬 / 暫時退出）<br>*3-Option Startup (Live / Dry-Run / Exit)* | **✓** | ✗ | ✗ |
+| 下單前止損風險計算器 ＋ 反推手數一鍵填入<br>*Pre-Trade Stop-Loss Calculator & Sizer* | **✓** | ✗ | 部分 |
+| Auto-BE 自動保本 ＋ 日最大虧損／止盈保護鎖<br>*Auto-BE + Daily Loss & Profit Lock* | **✓** | 部分 | 部分 |
+| 6 語言專業介面翻譯（繁中為主）＋ 公告三層翻譯<br>*6-Locale UI i18n + 3-Tier News Translate* | **✓** | ✗ | ✗ |
+| 命名 Workspaces（16 組・6 色綁帳・圖表快照）<br>*Named Workspaces & Chart Snapshots* | **✓** | ✗ | ✗ |
+| 分頁鎖定交易帳號防呆警告（多開防落錯帳）<br>*Per-Tab Account Lock Mismatch Guard* | **✓** | ✗ | ✗ |
+| 圖表視覺自訂（箭嘴＋細字成交價・浮盈標籤透明化）<br>*Chart Visuals (Arrows+Price & Translucent Tags)* | **✓** | ✗ | ✗ |
+| Red Folder 財經日曆倒數 ＋ 一鍵 Watchlist 預設包<br>*Red Folder Calendar + Watchlist Presets* | **✓** | ✗ | ✗ |
+| 6 款主題（含 Vest 原生風格）＋ 平板／手機切換 (`Alt+V`)<br>*6 Themes (Vest Native) + Viewport Switcher* | **✓** | ✗ | ✗ |
+| Chrome ＋ Firefox 雙瀏覽器支援（MV3）<br>*Chrome & Firefox MV3 Dual Support* | **✓** | ✗ | ✗ |
+| 透明支持碼還原掣（可隨時關閉、絕不偷換）<br>*Transparent Support Code w/ Undo & Toggle* | **✓** | ✗ | ✗ |
+
+---
+
 ## 核心功能一覽 / Key Features
 
 | 功能 / Feature | 檔案 / Files | 說明 / Details |
