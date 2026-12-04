@@ -499,6 +499,14 @@ export function createVestLiveAdapter({ transport } = {}) {
       });
     },
 
+    async fetchAccountBalances() {
+      return call({
+        op: 'get-accounts-balances',
+        method: 'GET',
+        path: '/v3/accounts?active=true&limit=500',
+      });
+    },
+
     async fetchOpenedPositions(accountId) {
       const id = accountId !== undefined && accountId !== null && String(accountId).trim() ? String(accountId).trim() : undefined;
       return call({
@@ -1012,14 +1020,20 @@ export function normalizeVestAccountsAndPositions(
 
   let livePricesBySymbol = null;
   let activeAccountId = typeof copierSettings?.activeAccountId === 'string' ? copierSettings.activeAccountId.trim() : '';
+  let balancesResp = null;
   if (livePricesOrOpts && typeof livePricesOrOpts === 'object') {
     const looksLikeOptions =
       !(livePricesOrOpts instanceof Map) &&
-      ('livePricesBySymbol' in livePricesOrOpts || 'activeAccountId' in livePricesOrOpts);
+      ('livePricesBySymbol' in livePricesOrOpts ||
+        'activeAccountId' in livePricesOrOpts ||
+        'balancesResp' in livePricesOrOpts);
     if (looksLikeOptions) {
       livePricesBySymbol = livePricesOrOpts.livePricesBySymbol || null;
       if (typeof livePricesOrOpts.activeAccountId === 'string' && livePricesOrOpts.activeAccountId.trim()) {
         activeAccountId = livePricesOrOpts.activeAccountId.trim();
+      }
+      if (livePricesOrOpts.balancesResp !== undefined) {
+        balancesResp = livePricesOrOpts.balancesResp;
       }
     } else {
       livePricesBySymbol = livePricesOrOpts;
@@ -1030,6 +1044,17 @@ export function normalizeVestAccountsAndPositions(
     if (typeof extraOpts.activeAccountId === 'string' && extraOpts.activeAccountId.trim()) {
       activeAccountId = extraOpts.activeAccountId.trim();
     }
+    if (extraOpts.balancesResp !== undefined) {
+      balancesResp = extraOpts.balancesResp;
+    }
+  }
+
+  const rawBalances = unwrapArray(balancesResp, ['accounts', 'items', 'results']);
+  const balanceByAccount = new Map();
+  for (const b of rawBalances) {
+    if (!b || typeof b !== 'object') continue;
+    const bId = String(b.account_id ?? b.accountId ?? b.id ?? '').trim();
+    if (bId) balanceByAccount.set(bId, b);
   }
 
   const accountIdSet = new Set(
@@ -1101,7 +1126,50 @@ export function normalizeVestAccountsAndPositions(
     const stopLossId = primaryPos?.stopLossId ?? null;
     const positionId = primaryPos?.positionId || null;
     const totalUpnl = normalizedPositions.reduce((sum, p) => sum + (Number.isFinite(p.unrealizedPnlUsd) ? p.unrealizedPnlUsd : 0), 0);
-    const dailyRealized = toNum(acc.dailyRealizedPnl ?? acc.dailyPnl ?? acc.realizedPnlToday);
+    const balRec = balanceByAccount.get(accountId) || null;
+    const rawInitCap = toNum(acc.initial_capital ?? acc.initialCapital ?? balRec?.initial_capital ?? balRec?.initialCapital);
+    const initialCapital = Number.isFinite(rawInitCap) && rawInitCap > 0 ? rawInitCap : 0;
+
+    const hasServerBalance =
+      balRec !== null &&
+      balRec.balance !== undefined &&
+      balRec.balance !== null &&
+      String(balRec.balance).trim() !== '' &&
+      Number.isFinite(toNum(balRec.balance));
+    const serverBalNum = hasServerBalance ? toNum(balRec.balance) : NaN;
+    const rawCollateral =
+      balRec !== null &&
+      balRec.collateral !== undefined &&
+      balRec.collateral !== null &&
+      String(balRec.collateral).trim() !== ''
+        ? toNum(balRec.collateral)
+        : 0;
+    const collateralNum = Number.isFinite(rawCollateral) ? rawCollateral : 0;
+    const rawBalanceUsd = hasServerBalance
+      ? serverBalNum + collateralNum
+      : initialCapital > 0
+        ? initialCapital
+        : Number.isFinite(toNum(acc.balance))
+          ? toNum(acc.balance)
+          : 0;
+    const balanceUsd = Number(rawBalanceUsd.toFixed(8));
+    const equityUsd = Number((balanceUsd + totalUpnl).toFixed(8));
+
+    const rawDailyReset = toNum(
+      balRec?.daily_reset_balance ??
+        balRec?.dailyResetBalance ??
+        acc.daily_reset_balance ??
+        acc.dailyResetBalance,
+    );
+    const dailyResetBalance = Number.isFinite(rawDailyReset) && rawDailyReset > 0 ? rawDailyReset : 0;
+    const explicitDailyRealized = toNum(acc.dailyRealizedPnl ?? acc.dailyPnl ?? acc.realizedPnlToday);
+    const realizedBaseline = dailyResetBalance || initialCapital;
+    const realizedPnlUsd =
+      hasServerBalance && initialCapital > 0
+        ? Number((balanceUsd - realizedBaseline).toFixed(8))
+        : Number.isFinite(explicitDailyRealized)
+          ? explicitDailyRealized
+          : 0;
     const displayName = formatVestAccountLabel(acc);
 
     out.push({
@@ -1117,8 +1185,12 @@ export function normalizeVestAccountsAndPositions(
       entryPrice: Number.isFinite(entryPrice) && entryPrice > 0 ? entryPrice : null,
       markPrice: Number.isFinite(markPrice) && markPrice > 0 ? markPrice : null,
       stopPrice: Number.isFinite(stopPrice) && stopPrice > 0 ? stopPrice : null,
+      initialCapital,
+      balanceUsd,
+      equityUsd,
+      realizedPnlUsd,
       unrealizedPnlUsd: totalUpnl,
-      dailyRealizedPnlUsd: Number.isFinite(dailyRealized) ? dailyRealized : 0,
+      dailyRealizedPnlUsd: realizedPnlUsd,
       beApplied:
         Number.isFinite(stopPrice) &&
         Number.isFinite(entryPrice) &&

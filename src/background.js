@@ -1,6 +1,13 @@
 // Service worker: caches public data (contract specs 60m, econ calendar 6h) so pages never hit CORS.
 // Zero telemetry: only public read-only GETs, sent without cookies. Nothing is gated on or sent with user data.
-import { ALARMS, CACHE_KEYS, MSG, REFRESH_MINUTES, EXT_NAME } from './shared/constants.js';
+import {
+  ALARMS,
+  CACHE_KEYS,
+  MSG,
+  REFRESH_MINUTES,
+  EXT_NAME,
+  buildDeviceWindowCreateOptions,
+} from './shared/constants.js';
 import { installGlobalErrorCapture, recordError } from './shared/error-log.js';
 import { refreshExchangeInfo, refreshEconCalendar, fetchOptInTranslationJson } from './shared/data-sources.js';
 import { loadSettings, isConsentValid } from './shared/settings.js';
@@ -153,9 +160,29 @@ async function handleTranslateNews(msg) {
   }
 }
 
+async function handleOpenDeviceWindow(msg) {
+  const built = buildDeviceWindowCreateOptions({ mode: msg?.mode, url: msg?.url });
+  if (!built.ok) return built;
+  if (!chrome.windows?.create) return { ok: false, error: 'windows_api_unavailable' };
+  const win = await chrome.windows.create(built.options);
+  return {
+    ok: true,
+    windowId: win?.id ?? null,
+    mode: msg.mode,
+    width: built.options.width,
+    height: built.options.height,
+  };
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // Only our own extension pages / content scripts may message the service worker.
   if (sender.id !== chrome.runtime.id) return false;
+  if (msg?.type === MSG.openDeviceWindow) {
+    handleOpenDeviceWindow(msg)
+      .then(sendResponse)
+      .catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
+    return true;
+  }
   if (msg?.type === MSG.refresh) {
     consentGiven()
       .then(async (ok) => {

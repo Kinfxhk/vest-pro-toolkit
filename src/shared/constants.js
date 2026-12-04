@@ -1,8 +1,8 @@
 // Shared constants. No DOM / chrome.* access at module top level (unit-testable in Node).
 
 export const EXT_NAME = 'Vest Pro Toolkit';
-export const EXT_VERSION = '1.2.4';
-export const RELEASE_TAG = 'v1.2.4-beta.1';
+export const EXT_VERSION = '1.2.7';
+export const RELEASE_TAG = 'v1.2.7-beta.1';
 export const TERMS_VERSION = '1.0.0';
 export const SUPPORT_CODE = 'LQKINFX';
 export const GITHUB_REPO = 'Kinfxhk/vest-pro-toolkit';
@@ -18,6 +18,31 @@ export const DEFAULT_VIEWPORT_MODE = 'desktop';
 export const VIEWPORT_WIDTHS = Object.freeze({
   tablet: 768,
   mobile: 390,
+});
+
+export const DEVICE_WINDOW_SIZES = Object.freeze({
+  mobile: Object.freeze({ width: 390, height: 844 }),
+  tablet: Object.freeze({ width: 768, height: 1024 }),
+});
+
+export const ZERO_OBSTRUCTION_LAYOUT = Object.freeze({
+  desktopMinWidth: 1200,
+  capsule: Object.freeze({
+    desktop: Object.freeze({ top: 10, left: 572, height: 32 }),
+    narrow: Object.freeze({ bottom: 14, right: 16, height: 32 }),
+  }),
+  copyMonitorMini: Object.freeze({
+    desktop: Object.freeze({ top: 9, left: 730, height: 34 }),
+    narrow: Object.freeze({ bottom: 54, right: 16, height: 34 }),
+  }),
+  copyMonitorExpanded: Object.freeze({
+    desktop: Object.freeze({ bottom: 44, left: 72 }),
+    narrow: Object.freeze({ bottom: 54, left: 12 }),
+  }),
+  redFolder: Object.freeze({
+    desktop: Object.freeze({ top: 10, left: 930, maxWidth: 240, height: 32 }),
+    narrow: Object.freeze({ top: 6, right: 12, maxWidth: 240, height: 30 }),
+  }),
 });
 
 export const URLS = Object.freeze({
@@ -43,7 +68,11 @@ export const NEWS_TRANSLATE_ENGINES = Object.freeze(['chrome_builtin', 'google_f
 export const DEFAULT_NEWS_TRANSLATE_ENGINE = 'chrome_builtin';
 
 export const COPY_MONITOR_MODES = Object.freeze(['expanded', 'mini', 'hidden']);
-export const DEFAULT_COPY_MONITOR_MODE = 'expanded';
+export const DEFAULT_COPY_MONITOR_MODE = 'mini';
+export const COPY_MONITOR_POLL_PRESETS = Object.freeze([1, 2, 3, 5, 10, 15, 30]);
+export const DEFAULT_COPY_MONITOR_POLL_SEC = 5;
+export const COPY_MONITOR_POLL_MIN_SEC = 1;
+export const COPY_MONITOR_POLL_MAX_SEC = 60;
 
 export const REFRESH_MINUTES = Object.freeze({
   exchangeInfo: 60,
@@ -69,4 +98,33 @@ export const MSG = Object.freeze({
   refresh: 'vpt:refresh',
   translateNews: 'vpt:translate-news',
   checkUpdate: 'vpt:check-update',
+  openDeviceWindow: 'vpt:open-device-window',
 });
+
+/** Validate that a target URL for native device windows belongs strictly to https://next.vestmarkets.com/. */
+export function isValidVestWindowUrl(url) {
+  if (typeof url !== 'string' || !url.startsWith(URLS.vestApp)) return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' && parsed.hostname === 'next.vestmarkets.com';
+  } catch {
+    return false;
+  }
+}
+
+/** Build validated chrome.windows.create options for Real Mobile (390x844) / Tablet (768x1024) popups. */
+export function buildDeviceWindowCreateOptions({ mode, url } = {}) {
+  const size = DEVICE_WINDOW_SIZES[mode];
+  if (!size) return { ok: false, error: 'invalid_mode' };
+  if (!isValidVestWindowUrl(url)) return { ok: false, error: 'invalid_url' };
+  return {
+    ok: true,
+    options: {
+      url,
+      type: 'popup',
+      width: size.width,
+      height: size.height,
+      focused: true,
+    },
+  };
+}

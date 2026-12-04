@@ -9,11 +9,17 @@ import {
   DEFAULT_NEWS_TRANSLATE_ENGINE,
   COPY_MONITOR_MODES,
   DEFAULT_COPY_MONITOR_MODE,
+  COPY_MONITOR_POLL_PRESETS,
+  DEFAULT_COPY_MONITOR_POLL_SEC,
+  COPY_MONITOR_POLL_MIN_SEC,
+  COPY_MONITOR_POLL_MAX_SEC,
   EXECUTION_MODES,
   DEFAULT_EXECUTION_MODE,
 } from './constants.js';
 import { normalizeLocale, DEFAULT_LOCALE } from './i18n.js';
 import { DEFAULT_CHART_VISUALS, normalizeChartVisuals } from './chart-visuals.js';
+
+export { COPY_MONITOR_POLL_PRESETS, DEFAULT_COPY_MONITOR_POLL_SEC };
 
 export const DEFAULT_WATCHLIST_SYMBOLS = Object.freeze([
   'NDX-USD-PERP',
@@ -55,6 +61,7 @@ export const DEFAULT_COPIER = Object.freeze({
 });
 
 export const DEFAULT_FEATURES = Object.freeze({
+  floatingCapsule: true,
   tradeCopier: true,
   copyMonitor: true,
   chartVisuals: true,
@@ -100,6 +107,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   copyMonitorMode: DEFAULT_COPY_MONITOR_MODE,
   copyMonitorPosition: null,
   copyMonitorSamplePreview: true,
+  copyMonitorPollSec: DEFAULT_COPY_MONITOR_POLL_SEC,
   autoBeEnabled: false,
   tradeCopierEnabled: true,
 
@@ -131,6 +139,12 @@ const bool = (v, d) => (typeof v === 'boolean' ? v : d);
 const num = (v, d, min = -Infinity, max = Infinity) => (typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? v : d);
 const str = (v, d, maxLen = 64) => (typeof v === 'string' && v.length > 0 ? v.slice(0, maxLen) : d);
 const oneOf = (v, list, d) => (list.includes(v) ? v : d);
+
+export function sanitizeCopyMonitorPollSec(raw) {
+  const n = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN;
+  if (!Number.isFinite(n)) return DEFAULT_COPY_MONITOR_POLL_SEC;
+  return Math.min(COPY_MONITOR_POLL_MAX_SEC, Math.max(COPY_MONITOR_POLL_MIN_SEC, Math.round(n)));
+}
 
 export function sanitizeHudPosition(raw) {
   if (!raw || typeof raw !== 'object') return null;
@@ -203,6 +217,7 @@ export function sanitizeCopier(raw) {
 export function sanitizeFeatures(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
   return {
+    floatingCapsule: bool(r.floatingCapsule, DEFAULT_FEATURES.floatingCapsule),
     tradeCopier: bool(r.tradeCopier, DEFAULT_FEATURES.tradeCopier),
     copyMonitor: bool(r.copyMonitor, DEFAULT_FEATURES.copyMonitor),
     chartVisuals: bool(r.chartVisuals, DEFAULT_FEATURES.chartVisuals),
@@ -362,6 +377,7 @@ export function mergeSettings(stored) {
     copyMonitorMode: oneOf(s.copyMonitorMode, COPY_MONITOR_MODES, d.copyMonitorMode),
     copyMonitorPosition: sanitizeHudPosition(s.copyMonitorPosition),
     copyMonitorSamplePreview: bool(s.copyMonitorSamplePreview, d.copyMonitorSamplePreview),
+    copyMonitorPollSec: sanitizeCopyMonitorPollSec(s.copyMonitorPollSec),
     autoBeEnabled,
     tradeCopierEnabled,
 
@@ -406,6 +422,7 @@ export function isAutoBeLive(settings) {
 }
 
 const FEATURE_SPECS = Object.freeze({
+  floatingCapsule: { feat: 'floatingCapsule' },
   hudVisible: { top: 'hudVisible' },
   translation: { top: 'translationEnabled', feat: 'uiTranslate' },
   uiTranslate: { top: 'translationEnabled', feat: 'uiTranslate' },

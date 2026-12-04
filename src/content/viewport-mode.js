@@ -1,9 +1,71 @@
 // Non-destructive Desktop <-> Tablet (768px) / Mobile (390px) interface switcher.
 // Pure helpers are unit-testable in Node; DOM is only touched inside createViewportMode().
 // Never mutates or reparents Vest's React component trees — only toggles root CSS classes + renders our own top pill.
-import { VIEWPORT_MODES, VIEWPORT_WIDTHS, DEFAULT_VIEWPORT_MODE, DEFAULT_THEME } from '../shared/constants.js';
+import {
+  VIEWPORT_MODES,
+  VIEWPORT_WIDTHS,
+  DEVICE_WINDOW_SIZES,
+  DEFAULT_VIEWPORT_MODE,
+  DEFAULT_THEME,
+  MSG,
+  URLS,
+  isValidVestWindowUrl,
+} from '../shared/constants.js';
 import { t } from '../shared/i18n.js';
 import { h, showToast } from './dom-utils.js';
+
+/** Resolve a safe Vest URL (falling back to https://next.vestmarkets.com/ if current URL is not Vest). */
+export function resolveVestWindowUrl(rawUrl) {
+  if (isValidVestWindowUrl(rawUrl)) return rawUrl;
+  return URLS.vestApp;
+}
+
+/**
+ * Request the service worker to open a genuine native Chrome/Firefox popup window at real
+ * Mobile (390×844) or Tablet (768×1024) dimensions sharing the active Vest login session.
+ */
+export async function openRealDeviceWindow(mode, { url, locale = 'zh-HK', showFeedback = true } = {}) {
+  const size = DEVICE_WINDOW_SIZES[mode];
+  if (!size) return { ok: false, error: 'invalid_mode' };
+  const targetUrl = resolveVestWindowUrl(url || globalThis.location?.href);
+  try {
+    const send = globalThis.chrome?.runtime?.sendMessage;
+    if (typeof send !== 'function') {
+      return { ok: false, error: 'runtime_unavailable' };
+    }
+    const res = await send({ type: MSG.openDeviceWindow, mode, url: targetUrl });
+    if (res?.ok) {
+      if (showFeedback) {
+        showToast({
+          message: t(locale, 'viewport.windowOpened', {
+            mode: t(locale, `viewport.${mode}`),
+            size: `${size.width}×${size.height}`,
+          }),
+          tone: 'success',
+          timeoutMs: 3000,
+        });
+      }
+      return res;
+    }
+    const errText = res?.error || 'unknown';
+    if (showFeedback) {
+      showToast({
+        message: t(locale, 'viewport.windowFailed', { error: errText }),
+        timeoutMs: 3500,
+      });
+    }
+    return { ok: false, error: errText };
+  } catch (err) {
+    const errText = String(err?.message || err);
+    if (showFeedback) {
+      showToast({
+        message: t(locale, 'viewport.windowFailed', { error: errText }),
+        timeoutMs: 3500,
+      });
+    }
+    return { ok: false, error: errText };
+  }
+}
 
 /** Cycle desktop -> tablet -> mobile -> desktop. */
 export function nextViewportMode(current) {
@@ -39,7 +101,10 @@ export function createViewportMode({ getSettings, saveSettings }) {
   let active = false;
   let pill = null;
   let pillModeLabel = null;
+  let pillWindowBtn = null;
   let pillExitBtn = null;
+  let currentMode = DEFAULT_VIEWPORT_MODE;
+  let currentLocale = 'zh-HK';
 
   function applyClasses(mode) {
     const cls = getViewportRootClasses(mode);
@@ -56,10 +121,13 @@ export function createViewportMode({ getSettings, saveSettings }) {
     pill?.remove();
     pill = null;
     pillModeLabel = null;
+    pillWindowBtn = null;
     pillExitBtn = null;
   }
 
   function renderPill(mode, locale, theme) {
+    currentMode = mode;
+    currentLocale = locale || 'zh-HK';
     if (mode === 'desktop') {
       removePill();
       return;
@@ -67,8 +135,22 @@ export function createViewportMode({ getSettings, saveSettings }) {
     const width = getViewportWidth(mode);
     const modeName = t(locale, `viewport.${mode}`);
     const exitLabel = t(locale, mode === 'mobile' ? 'viewport.exitMobile' : 'viewport.exitTablet');
+    const winLabel = t(locale, mode === 'mobile' ? 'viewport.openMobileWindow' : 'viewport.openTabletWindow');
     if (!pill || !pill.isConnected) {
       pillModeLabel = h('span', { class: 'vpt-vp-pill-label' });
+      pillWindowBtn = h(
+        'button',
+        {
+          type: 'button',
+          class: 'vpt-vp-pill-win',
+          onClick: () => {
+            if (currentMode === 'mobile' || currentMode === 'tablet') {
+              void openRealDeviceWindow(currentMode, { locale: currentLocale });
+            }
+          },
+        },
+        winLabel,
+      );
       pillExitBtn = h(
         'button',
         {
@@ -92,12 +174,14 @@ export function createViewportMode({ getSettings, saveSettings }) {
         },
         h('span', { class: 'vpt-vp-pill-dot', 'aria-hidden': 'true' }),
         pillModeLabel,
+        pillWindowBtn,
         pillExitBtn,
       );
       document.documentElement.append(pill);
     }
     pill.dataset.vptTheme = theme || DEFAULT_THEME;
     pillModeLabel.textContent = `${modeName} · ${width}px`;
+    pillWindowBtn.textContent = winLabel;
     pillExitBtn.textContent = exitLabel;
   }
 

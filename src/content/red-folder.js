@@ -10,9 +10,15 @@ import {
   formatLocalTime,
   localizedEventName,
 } from '../shared/econ-calendar.js';
-import { DEFAULT_THEME } from '../shared/constants.js';
+import { DEFAULT_THEME, ZERO_OBSTRUCTION_LAYOUT } from '../shared/constants.js';
 import { h } from './dom-utils.js';
 import { findOrderInputs } from './page-readers.js';
+
+/** Pure zero-obstruction default dock position for the compact Red Folder header pill (unit-testable in Node). */
+export function getRedFolderDefaultDock(viewportWidth = 1440) {
+  const isDesktop = typeof viewportWidth === 'number' && viewportWidth >= ZERO_OBSTRUCTION_LAYOUT.desktopMinWidth;
+  return isDesktop ? ZERO_OBSTRUCTION_LAYOUT.redFolder.desktop : ZERO_OBSTRUCTION_LAYOUT.redFolder.narrow;
+}
 
 export function createRedFolder() {
   let settings = null;
@@ -102,20 +108,33 @@ export function createRedFolder() {
       document.documentElement.classList.add('vpt-has-rf');
       bar.dataset.vptTheme = settings.theme || DEFAULT_THEME;
       const name = localizedEventName(primary, loc);
-      refs.badge.textContent = t(loc, 'rf.badge');
-      refs.name.textContent = name.primary;
-      refs.sub.textContent = name.secondary;
-      refs.time.textContent = formatLocalTime(primary.startMs, loc);
-      refs.time.title = t(loc, 'rf.local');
+      const localTimeText = formatLocalTime(primary.startMs, loc);
       const ms = status.msUntilStart;
-      refs.countdown.textContent =
+      const countdownText =
         status.phase === 'active'
           ? t(loc, 'rf.live', { time: formatCountdown(status.msSinceStart) })
           : status.phase === 'alert_after'
             ? t(loc, 'rf.after', { time: formatCountdown(status.msSinceStart) })
             : t(loc, 'rf.in', { time: formatCountdown(ms) });
-      refs.more.textContent = list.length > 1 ? t(loc, 'rf.more', { n: list.length - 1 }) : '';
+      const moreText = list.length > 1 ? t(loc, 'rf.more', { n: list.length - 1 }) : '';
+      refs.badge.textContent = t(loc, 'rf.badge');
+      refs.name.textContent = name.primary;
+      refs.sub.textContent = name.secondary;
+      refs.time.textContent = localTimeText;
+      refs.time.title = t(loc, 'rf.local');
+      refs.countdown.textContent = countdownText;
+      refs.more.textContent = moreText;
       refs.close.title = t(loc, 'rf.dismiss');
+      bar.title = [
+        t(loc, 'rf.badge'),
+        name.primary,
+        name.secondary,
+        `${localTimeText} (${t(loc, 'rf.local')})`,
+        countdownText,
+        moreText,
+      ]
+        .filter(Boolean)
+        .join(' · ');
       bar.classList.toggle('vpt-rf-danger', status.inDanger);
     }
 

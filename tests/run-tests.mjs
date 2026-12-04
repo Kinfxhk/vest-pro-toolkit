@@ -42,6 +42,8 @@ const accountLock = await src('content/account-lock.js');
 const chartVisuals = await src('shared/chart-visuals.js');
 const partnerCodes = await src('shared/partner-codes.js');
 const phase2Panels = await src('content/phase2-panels.js');
+const copyMonitorMod = await src('content/copy-monitor.js');
+const redFolderMod = await src('content/red-folder.js');
 
 const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) <= eps, `expected ${a} ≈ ${b}`);
 
@@ -2228,17 +2230,17 @@ describe('manifest & project hygiene', () => {
     assert.match(bg, /MSG\.checkUpdate/);
   });
 
-  it('version bump consistency across manifests, package.json, popup.html, and constants (1.2.4 / v1.2.4-beta.1)', () => {
+  it('version bump consistency across manifests, package.json, popup.html, and constants (1.2.7 / v1.2.7-beta.1)', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
     const ff = JSON.parse(readFileSync(join(ROOT, 'manifest.firefox.json'), 'utf8'));
     const popupHtml = readFileSync(join(ROOT, 'src/popup/popup.html'), 'utf8');
-    assert.equal(manifest.version, '1.2.4');
-    assert.equal(manifest.version_name, '1.2.4-beta.1 (Public Beta)');
-    assert.equal(ff.version, '1.2.4');
-    assert.equal(pkg.version, '1.2.4');
-    assert.equal(constants.EXT_VERSION, '1.2.4');
-    assert.equal(constants.RELEASE_TAG, 'v1.2.4-beta.1');
-    assert.match(popupHtml, /v1\.2\.4-beta\.1/);
+    assert.equal(manifest.version, '1.2.7');
+    assert.equal(manifest.version_name, '1.2.7-beta.1 (Public Beta)');
+    assert.equal(ff.version, '1.2.7');
+    assert.equal(pkg.version, '1.2.7');
+    assert.equal(constants.EXT_VERSION, '1.2.7');
+    assert.equal(constants.RELEASE_TAG, 'v1.2.7-beta.1');
+    assert.match(popupHtml, /v1\.2\.7-beta\.1/);
     assert.ok(manifest.web_accessible_resources[0].resources.includes('src/content/vest-page-bridge.js'));
     assert.ok(ff.web_accessible_resources[0].resources.includes('src/content/vest-page-bridge.js'));
   });
@@ -5351,5 +5353,811 @@ describe('v1.2.4-beta.1: Live Real-Account Verified Polish (Fixes 1–4)', () =>
     } finally {
       globalThis.CustomEvent = prevCE;
     }
+  });
+});
+
+// ====================================================================== v1.2.5-beta.1: Copy Monitor Dashboard Polish
+describe('v1.2.5-beta.1: Copy Monitor Dashboard Polish', () => {
+  it('copyMonitorPollSec defaults to 5, exposes [1,2,3,5,10,15,30] presets, and clamps safely to 1..60 in mergeSettings', () => {
+    assert.equal(settingsMod.DEFAULT_SETTINGS.copyMonitorPollSec, 5);
+    assert.deepEqual([...settingsMod.COPY_MONITOR_POLL_PRESETS], [1, 2, 3, 5, 10, 15, 30]);
+    assert.deepEqual([...constants.COPY_MONITOR_POLL_PRESETS], [1, 2, 3, 5, 10, 15, 30]);
+
+    // Default when missing or non-numeric
+    assert.equal(settingsMod.mergeSettings({}).copyMonitorPollSec, 5);
+    assert.equal(settingsMod.mergeSettings({ copyMonitorPollSec: 'invalid' }).copyMonitorPollSec, 5);
+    assert.equal(settingsMod.mergeSettings({ copyMonitorPollSec: NaN }).copyMonitorPollSec, 5);
+
+    // Clamping bounds (0 -> 1, negative -> 1, 999 -> 60)
+    assert.equal(settingsMod.mergeSettings({ copyMonitorPollSec: 0 }).copyMonitorPollSec, 1);
+    assert.equal(settingsMod.mergeSettings({ copyMonitorPollSec: -10 }).copyMonitorPollSec, 1);
+    assert.equal(settingsMod.mergeSettings({ copyMonitorPollSec: 999 }).copyMonitorPollSec, 60);
+
+    // Every allowed preset round-trips cleanly
+    for (const sec of settingsMod.COPY_MONITOR_POLL_PRESETS) {
+      assert.equal(settingsMod.mergeSettings({ copyMonitorPollSec: sec }).copyMonitorPollSec, sec);
+    }
+  });
+
+  it('fetchAccountBalances() routes to GET /v3/accounts?active=true&limit=500 through adapter and vest-page-bridge.js', async () => {
+    // 1. Direct adapter transport descriptor check
+    const seenReqs = [];
+    const mockAdapter = vestLiveAdapter.createVestLiveAdapter({
+      transport: async (req) => {
+        seenReqs.push(req);
+        return { ok: true, status: 200, data: { accounts: [{ account_id: 'acc-1', balance: '500.14', collateral: '0' }] } };
+      },
+    });
+    const directRes = await mockAdapter.fetchAccountBalances();
+    assert.equal(directRes.ok, true);
+    assert.equal(seenReqs.length, 1);
+    assert.equal(seenReqs[0].op, 'get-accounts-balances');
+    assert.equal(seenReqs[0].method, 'GET');
+    assert.equal(seenReqs[0].path, '/v3/accounts?active=true&limit=500');
+
+    // 2. End-to-end VM execution through vest-page-bridge.js
+    const bridgeSrc = readFileSync(join(ROOT, 'src/content/vest-page-bridge.js'), 'utf8');
+    const nonce = 'fedcba9876543210fedcba9876543210';
+    const listeners = new Map();
+    const fetchLog = [];
+    class FakeCustomEvent {
+      constructor(type, init = {}) {
+        this.type = type;
+        this.detail = init.detail;
+      }
+    }
+    const primaryTok = `Bearer ${Buffer.from('{"alg":"HS256"}').toString('base64url')}.${Buffer.from('{"userId":"u1"}').toString('base64url')}.sig`;
+    const balancesFixture = {
+      accounts: [
+        { account_id: '04dfa437-9f3b-5b14-806c-77a290b92207', balance: '500.14', collateral: '0' },
+        { account_id: '0ac68d81-4421-4c91-9b30-112233445566', balance: '497.50', collateral: '2.50' },
+      ],
+    };
+
+    const win = {
+      location: { origin: 'https://next.vestmarkets.com', pathname: '/trade/BTC-PERP' },
+      history: { pushState() {}, replaceState() {} },
+      fetch: async (url, init = {}) => {
+        const u = new URL(String(url));
+        const method = String(init.method || 'GET').toUpperCase();
+        const auth = init.headers?.Authorization || init.headers?.authorization || '';
+        fetchLog.push({ fullPath: `${u.pathname}${u.search}`, method, auth });
+        const payload = u.pathname === '/v3/accounts' ? balancesFixture : { accounts: [] };
+        const jsonStr = JSON.stringify(payload);
+        return { ok: true, status: 200, clone() { return this; }, async json() { return payload; }, async text() { return jsonStr; } };
+      },
+      CustomEvent: FakeCustomEvent,
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        listeners.get(type)?.delete(fn);
+      },
+      dispatchEvent(ev) {
+        for (const fn of [...(listeners.get(ev.type) || [])]) fn(ev);
+        return true;
+      },
+    };
+    win.window = win;
+    const doc = {
+      documentElement: { dataset: {} },
+      currentScript: { dataset: { vptNonce: nonce }, removeAttribute() {} },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+    vm.runInNewContext(bridgeSrc, {
+      window: win, document: doc, CustomEvent: FakeCustomEvent, URL, Headers, TextEncoder, atob,
+      Map, Set, WeakMap, Symbol, Promise, Date, Math, JSON, Object, Array, Number, String, Boolean, RegExp, Error,
+      setInterval, clearInterval, setTimeout, clearTimeout,
+    }, { filename: 'vest-page-bridge.js' });
+
+    const prevCE = globalThis.CustomEvent;
+    globalThis.CustomEvent = FakeCustomEvent;
+    try {
+      await win.fetch('https://api-gateway.hz.vestmarkets.com/v3/capital/accounts/active', {
+        method: 'GET',
+        headers: { Authorization: primaryTok },
+      });
+      const transport = vestLiveAdapter.createBridgeTransport({ target: win, timeoutMs: 1000, nonce });
+      const liveAdapter = vestLiveAdapter.createVestLiveAdapter({ transport });
+      const res = await liveAdapter.fetchAccountBalances();
+      assert.equal(res.ok, true);
+      assert.equal(res.data.accounts.length, 2);
+      assert.equal(res.data.accounts[0].balance, '500.14');
+      const hit = fetchLog.find((c) => c.fullPath === '/v3/accounts?active=true&limit=500');
+      assert.ok(hit, 'Expected GET /v3/accounts?active=true&limit=500 call');
+      assert.equal(hit.method, 'GET');
+      assert.equal(hit.auth, primaryTok);
+      vestLiveAdapter.dispatchBridgeTeardown({ target: win, doc, nonce });
+    } finally {
+      globalThis.CustomEvent = prevCE;
+    }
+  });
+
+  it('normalizeVestAccountsAndPositions computes balanceUsd, equityUsd, and post-close realizedPnlUsd accurately from real Vest fixtures', () => {
+    const accountsFixture = {
+      accounts: [
+        {
+          id: '04dfa437-9f3b-5b14-806c-77a290b92207',
+          plan_name: 'Vest Capital Instant Funded | 500',
+          initial_capital: '500.00000000',
+          attempt_index: 16,
+        },
+        {
+          id: '0ac68d81-4421-4c91-9b30-112233445566',
+          plan_name: 'Vest Capital Instant Funded | 500',
+          initial_capital: '500.00000000',
+          attempt_index: 17,
+        },
+        {
+          id: '99aa1122-3344-5566-7788-9900aabbccdd',
+          plan_name: 'Vest Capital 2-Step Evaluation | 10000',
+          initial_capital: '10000.00000000',
+          daily_reset_balance: '10050.00000000',
+          attempt_index: 3,
+        },
+        {
+          id: 'fallback-no-balance-acc',
+          plan_name: 'Vest Capital Instant Funded | 500',
+          initial_capital: '500.00000000',
+          attempt_index: 18,
+        },
+      ],
+    };
+
+    const positionsFixture = {
+      positions: [
+        {
+          positionId: 'pos-open-1',
+          accountId: '0ac68d81-4421-4c91-9b30-112233445566',
+          symbol: 'BTC-PERP',
+          side: 'long',
+          quantity: '0.01',
+          openPrice: '50000',
+          pnl: '0',
+        },
+      ],
+    };
+
+    const balancesFixture = {
+      accounts: [
+        // Post-close profitable account: balance 500.14 + collateral 0 -> realized +0.14
+        { account_id: '04dfa437-9f3b-5b14-806c-77a290b92207', balance: '500.14', collateral: '0' },
+        // Open position account: balance 480.00 + collateral 20.00 = 500.00, uPnL = (50250 - 50000) * 0.01 = +2.50 -> equity = 502.50
+        { account_id: '0ac68d81-4421-4c91-9b30-112233445566', balance: '480.00', collateral: '20.00' },
+        // Account with daily_reset_balance 10050 and current balance 10035 -> realized -15.00
+        { id: '99aa1122-3344-5566-7788-9900aabbccdd', balance: '10035.00', collateral: '0' },
+      ],
+    };
+
+    const rows = vestLiveAdapter.normalizeVestAccountsAndPositions(
+      accountsFixture,
+      positionsFixture,
+      {},
+      { livePricesBySymbol: { 'BTC-PERP': 50250 }, balancesResp: balancesFixture },
+    );
+
+    assert.equal(rows.length, 4);
+
+    // 1. Post-close account: balance $500.14, equity $500.14, realized +$0.14
+    const closedAcc = rows.find((r) => r.accountId === '04dfa437-9f3b-5b14-806c-77a290b92207');
+    assert.equal(closedAcc.initialCapital, 500);
+    near(closedAcc.balanceUsd, 500.14);
+    near(closedAcc.equityUsd, 500.14);
+    near(closedAcc.realizedPnlUsd, 0.14);
+    near(closedAcc.dailyRealizedPnlUsd, 0.14);
+    assert.equal(closedAcc.unrealizedPnlUsd, 0);
+
+    // 2. Open position account: balance+collateral $500.00, uPnL +$2.50, equity $502.50, realized $0.00
+    const openAcc = rows.find((r) => r.accountId === '0ac68d81-4421-4c91-9b30-112233445566');
+    assert.equal(openAcc.initialCapital, 500);
+    near(openAcc.balanceUsd, 500);
+    near(openAcc.unrealizedPnlUsd, 2.5);
+    near(openAcc.equityUsd, 502.5);
+    near(openAcc.realizedPnlUsd, 0);
+
+    // 3. Account with daily_reset_balance: balance $10035 - reset $10050 = -$15.00
+    const resetAcc = rows.find((r) => r.accountId === '99aa1122-3344-5566-7788-9900aabbccdd');
+    assert.equal(resetAcc.initialCapital, 10000);
+    near(resetAcc.balanceUsd, 10035);
+    near(resetAcc.equityUsd, 10035);
+    near(resetAcc.realizedPnlUsd, -15);
+
+    // 4. Missing from balancesResp degrades gracefully to initialCapital
+    const fallbackAcc = rows.find((r) => r.accountId === 'fallback-no-balance-acc');
+    assert.equal(fallbackAcc.initialCapital, 500);
+    near(fallbackAcc.balanceUsd, 500);
+    near(fallbackAcc.equityUsd, 500);
+    near(fallbackAcc.realizedPnlUsd, 0);
+
+    // 5. summarizeAccounts aggregates totalEquityUsd, totalUnrealizedPnlUsd, and totalRealizedPnlUsd
+    const summary = copyMonitorState.summarizeAccounts(rows);
+    near(summary.totalEquityUsd, 500.14 + 502.5 + 10035 + 500);
+    near(summary.totalUnrealizedPnlUsd, 2.5);
+    near(summary.totalRealizedPnlUsd, 0.14 + 0 - 15 + 0);
+  });
+
+  it('6-locale i18n parity, Copy Monitor UI/Settings wiring, and zero innerHTML / zero telemetry / zero extra host_permissions invariants', () => {
+    const newKeys = [
+      'cm.totalEquity',
+      'cm.totalRealized',
+      'cm.balance',
+      'cm.realized',
+      'cm.pollInterval',
+      'cm.pollIntervalNote',
+      'cm.pollSecOption',
+      'cm.liveNote',
+    ];
+    for (const loc of i18n.SUPPORTED_LOCALES) {
+      for (const k of newKeys) {
+        assert.ok(i18n.MESSAGES[loc][k], `Missing i18n key ${k} for locale ${loc}`);
+      }
+      const renderedNote = i18n.t(loc, 'cm.liveNote', { sec: 2 });
+      assert.ok(renderedNote.includes('2'), `Expected cm.liveNote for ${loc} to interpolate {sec}`);
+      assert.ok(!renderedNote.includes('{sec}'), `Unreplaced {sec} placeholder in ${loc}`);
+    }
+    assert.match(i18n.t('zh-HK', 'cm.liveNote', { sec: 2 }), /每 2 秒同步持倉與 uPnL/);
+
+    // Verify Copy Monitor & phase2-panels wiring without innerHTML or telemetry
+    const cmSrc = readFileSync(join(ROOT, 'src/content/copy-monitor.js'), 'utf8');
+    const p2Src = readFileSync(join(ROOT, 'src/content/phase2-panels.js'), 'utf8');
+    const rpSrc = readFileSync(join(ROOT, 'src/content/risk-panel.js'), 'utf8');
+    assert.match(cmSrc, /vpt-cm-poll-select/);
+    assert.match(cmSrc, /fetchAccountBalances/);
+    assert.match(cmSrc, /POST_CLOSE_POLL_DELAY_MS\s*=\s*1200/);
+    assert.match(cmSrc, /cm\.totalEquity/);
+    assert.match(cmSrc, /cm\.totalRealized/);
+    assert.match(cmSrc, /cm\.balance/);
+    assert.match(cmSrc, /cm\.realized/);
+    assert.match(p2Src, /export function buildCopyMonitorSettingsSection/);
+    assert.match(p2Src, /copyMonitorPollSec/);
+    assert.match(rpSrc, /buildCopyMonitorSettingsSection/);
+    for (const src of [cmSrc, p2Src, rpSrc]) {
+      assert.doesNotMatch(src, /\.innerHTML\s*=/);
+      assert.doesNotMatch(src, /insertAdjacentHTML/);
+      assert.doesNotMatch(src, /navigator\.sendBeacon/);
+    }
+
+    // Zero extra host_permissions in Chrome & Firefox manifests
+    const chromeManifest = JSON.parse(readFileSync(join(ROOT, 'manifest.json'), 'utf8'));
+    const ff = JSON.parse(readFileSync(join(ROOT, 'manifest.firefox.json'), 'utf8'));
+    const expectedHosts = [
+      'https://api.github.com/*',
+      'https://next.vestmarkets.com/*',
+      'https://propfirmsdrama.com/*',
+      'https://server-prod.hz.vestmarkets.com/*',
+    ];
+    assert.deepEqual([...chromeManifest.host_permissions].sort(), expectedHosts);
+    assert.deepEqual([...ff.host_permissions].sort(), expectedHosts);
+  });
+});
+
+// ====================================================================== v1.2.6-beta.1: Zero-Obstruction Layout + Persistent Capsule + Real Device Window + SC/EN -> TC Translation
+describe('v1.2.6-beta.1: Zero-Obstruction Layout, Persistent Capsule, Real Device Window & Dual-Source SC/EN->TC', () => {
+  const S = settingsMod;
+
+  it('features.floatingCapsule defaults to true, toggles cleanly to false, and keeps compact capsule visible when all floating windows are closed', () => {
+    assert.equal(S.DEFAULT_FEATURES.floatingCapsule, true);
+    assert.equal(S.DEFAULT_SETTINGS.features.floatingCapsule, true);
+
+    const def = S.mergeSettings({});
+    assert.equal(def.features.floatingCapsule, true);
+    // Blocked before consent
+    assert.equal(S.isFeatureActive(def, 'floatingCapsule'), false);
+
+    // Active after consent
+    const consented = S.mergeSettings(S.acceptConsent({ liveExecution: false, locale: 'zh-HK' }));
+    assert.equal(consented.features.floatingCapsule, true);
+    assert.equal(S.isFeatureActive(consented, 'floatingCapsule'), true);
+
+    // Toggleable to false via buildFeatureTogglePatch
+    const offPatch = S.buildFeatureTogglePatch(consented, 'floatingCapsule', false);
+    const offSettings = S.mergeSettings({ ...consented, ...offPatch });
+    assert.equal(offSettings.features.floatingCapsule, false);
+    assert.equal(S.isFeatureActive(offSettings, 'floatingCapsule'), false);
+
+    // HUD / Persistent Capsule display state matrix:
+    // 1. All floating windows closed (hudVisible=false, copyMonitor=hidden, redFolder=false), floatingCapsule=true -> capsule stays visible!
+    const allClosedCapsuleOn = S.mergeSettings({
+      ...consented,
+      hudVisible: false,
+      copyMonitorEnabled: false,
+      redFolderEnabled: false,
+      features: { ...consented.features, floatingCapsule: true },
+    });
+    assert.deepEqual(riskPanel.resolveHudDisplayState(allClosedCapsuleOn), { mode: 'capsule', visible: true });
+
+    // 2. All floating windows closed AND floatingCapsule=false -> completely hidden
+    const allClosedCapsuleOff = S.mergeSettings({
+      ...allClosedCapsuleOn,
+      features: { ...allClosedCapsuleOn.features, floatingCapsule: false },
+    });
+    assert.deepEqual(riskPanel.resolveHudDisplayState(allClosedCapsuleOff), { mode: 'hidden', visible: false });
+
+    // 3. Expanded HUD (hudVisible=true, hudCollapsed=false) -> expanded
+    assert.deepEqual(
+      riskPanel.resolveHudDisplayState(S.mergeSettings({ ...consented, hudVisible: true, hudCollapsed: false })),
+      { mode: 'expanded', visible: true },
+    );
+
+    // 4. Collapsed HUD with floatingCapsule=false -> hidden
+    assert.deepEqual(
+      riskPanel.resolveHudDisplayState(
+        S.mergeSettings({
+          ...consented,
+          hudVisible: true,
+          hudCollapsed: true,
+          features: { ...consented.features, floatingCapsule: false },
+        }),
+      ),
+      { mode: 'hidden', visible: false },
+    );
+
+    // main.js mounts HUD shell whenever hudVisible OR floatingCapsule is active
+    const mainSrc = readFileSync(join(ROOT, 'src/content/main.js'), 'utf8');
+    assert.match(mainSrc, /isFeatureActive\(settings,\s*'hudVisible'\)\s*\|\|\s*isFeatureActive\(settings,\s*'floatingCapsule'\)/);
+  });
+
+  it('defaults copyMonitorMode to "mini" and uses zero-obstruction Vest header & bottom-left dock coordinates', () => {
+    assert.equal(constants.DEFAULT_COPY_MONITOR_MODE, 'mini');
+    assert.equal(S.DEFAULT_SETTINGS.copyMonitorMode, 'mini');
+    assert.equal(S.mergeSettings({}).copyMonitorMode, 'mini');
+
+    // Desktop (>= 1200px) zero-obstruction header zone (x: 560..1129, y: 0..53) + bottom-left expanded dock
+    assert.deepEqual(riskPanel.getCapsuleDefaultDock(1606), { top: 10, left: 572, height: 32 });
+    assert.deepEqual(riskPanel.getCapsuleDefaultDock(1024), { bottom: 14, right: 16, height: 32 });
+    assert.deepEqual(copyMonitorMod.getCopyMonitorDefaultDock('mini', 1606), { top: 9, left: 730, height: 34 });
+    assert.deepEqual(copyMonitorMod.getCopyMonitorDefaultDock('expanded', 1606), { bottom: 44, left: 72 });
+    assert.deepEqual(redFolderMod.getRedFolderDefaultDock(1606), { top: 10, left: 930, maxWidth: 240, height: 32 });
+
+    // Verify matching CSS rules in src/content/styles.css
+    const css = readFileSync(join(ROOT, 'src/content/styles.css'), 'utf8');
+    assert.match(css, /@media\s*\(min-width:\s*1200px\)/);
+    assert.match(css, /top:\s*10px;\s*left:\s*572px;/);
+    assert.match(css, /top:\s*9px;\s*left:\s*730px;/);
+    assert.match(css, /bottom:\s*44px;\s*left:\s*72px;/);
+    assert.match(css, /top:\s*10px;\s*left:\s*930px;\s*right:\s*auto;\s*max-width:\s*240px;\s*height:\s*32px;/);
+  });
+
+  it('vpt:open-device-window validates next.vestmarkets.com URLs strictly and computes exact 390x844 / 768x1024 popup dimensions', async () => {
+    assert.equal(constants.MSG.openDeviceWindow, 'vpt:open-device-window');
+
+    // Valid Mobile (390x844) & Tablet (768x1024)
+    const mob = constants.buildDeviceWindowCreateOptions({
+      mode: 'mobile',
+      url: 'https://next.vestmarkets.com/trade/BTC-PERP',
+    });
+    assert.equal(mob.ok, true);
+    assert.deepEqual(mob.options, {
+      url: 'https://next.vestmarkets.com/trade/BTC-PERP',
+      type: 'popup',
+      width: 390,
+      height: 844,
+      focused: true,
+    });
+
+    const tab = constants.buildDeviceWindowCreateOptions({
+      mode: 'tablet',
+      url: 'https://next.vestmarkets.com/',
+    });
+    assert.equal(tab.ok, true);
+    assert.deepEqual(tab.options, {
+      url: 'https://next.vestmarkets.com/',
+      type: 'popup',
+      width: 768,
+      height: 1024,
+      focused: true,
+    });
+
+    // Strictly reject non-Vest URLs, subdomain spoofing, HTTP, javascript:, and invalid modes
+    for (const badUrl of [
+      'http://next.vestmarkets.com/trade/BTC-PERP',
+      'https://next.vestmarkets.com.evil.com/trade/BTC-PERP',
+      'https://evil.com/?u=https://next.vestmarkets.com/',
+      'https://vestmarkets.com/trade/BTC-PERP',
+      'javascript:alert(1)',
+      '',
+      null,
+      undefined,
+    ]) {
+      assert.equal(constants.isValidVestWindowUrl(badUrl), false, `must reject URL: ${String(badUrl)}`);
+      const res = constants.buildDeviceWindowCreateOptions({ mode: 'mobile', url: badUrl });
+      assert.equal(res.ok, false);
+      assert.equal(res.error, 'invalid_url');
+    }
+
+    for (const badMode of ['desktop', 'watch', '', null, undefined]) {
+      const res = constants.buildDeviceWindowCreateOptions({
+        mode: badMode,
+        url: 'https://next.vestmarkets.com/trade/BTC-PERP',
+      });
+      assert.equal(res.ok, false);
+      assert.equal(res.error, 'invalid_mode');
+    }
+
+    // Verify openRealDeviceWindow() sends vpt:open-device-window with validated URL
+    const sent = [];
+    const prevChrome = globalThis.chrome;
+    globalThis.chrome = {
+      runtime: {
+        sendMessage: async (payload) => {
+          sent.push(payload);
+          return { ok: true, windowId: 42, mode: payload.mode, width: 390, height: 844 };
+        },
+      },
+    };
+    try {
+      const r1 = await viewportMode.openRealDeviceWindow('mobile', {
+        url: 'https://next.vestmarkets.com/trade/BTC-PERP',
+        showFeedback: false,
+      });
+      assert.equal(r1.ok, true);
+      assert.deepEqual(sent[0], {
+        type: 'vpt:open-device-window',
+        mode: 'mobile',
+        url: 'https://next.vestmarkets.com/trade/BTC-PERP',
+      });
+
+      // Fallback to https://next.vestmarkets.com/ when non-Vest URL passed to helper
+      const r2 = await viewportMode.openRealDeviceWindow('tablet', {
+        url: 'https://example.com/foo',
+        showFeedback: false,
+      });
+      assert.equal(r2.ok, true);
+      assert.deepEqual(sent[1], {
+        type: 'vpt:open-device-window',
+        mode: 'tablet',
+        url: 'https://next.vestmarkets.com/',
+      });
+    } finally {
+      globalThis.chrome = prevChrome;
+    }
+
+    // Verify background.js handles MSG.openDeviceWindow with chrome.windows.create
+    const bgSrc = readFileSync(join(ROOT, 'src/background.js'), 'utf8');
+    assert.match(bgSrc, /MSG\.openDeviceWindow/);
+    assert.match(bgSrc, /buildDeviceWindowCreateOptions/);
+    assert.match(bgSrc, /chrome\.windows\.create/);
+  });
+
+  it('dual-source SC + EN -> TC translation translates real Vest Simplified Chinese labels, English labels, and SC fallback phrases cleanly', () => {
+    // 1. Real Vest Simplified Chinese labels -> zh-HK & zh-TW
+    const scCases = [
+      ['买入 / 多头', '買入 / 做多', '買進 / 做多'],
+      ['卖出 / 空头', '賣出 / 做空', '賣出 / 放空'],
+      ['订单价值', '訂單價值', '委託價值'],
+      ['账户健康度', '賬戶健康度', '帳戶健康度'],
+      ['账户价值', '賬戶價值', '帳戶價值'],
+      ['未平仓量', '未平倉量', '未平倉量'],
+      ['止盈/止损', '止盈/止蝕', '停利/停損'],
+      ['资金费率', '資金費率', '資金費率'],
+      ['市价', '市價', '市價'],
+      ['限价', '限價', '限價'],
+      ['比例', '比例', '比例'],
+      ['深度', '深度', '深度'],
+      ['交易', '交易', '交易'],
+      ['获取资金', '獲取資金', '獲取資金'],
+      ['失败价格', '失敗價格', '失敗價格'],
+      ['全部平仓', '全部平倉', '全部平倉'],
+      ['持仓', '持倉', '持倉'],
+      ['挂单', '掛單', '掛單'],
+      ['历史记录', '歷史記錄', '歷史紀錄'],
+      ['保证金', '保證金', '保證金'],
+      ['强平价格', '強平價格', '強平價格'],
+      ['杠杆', '槓桿', '槓桿'],
+      ['可用余额', '可用結餘', '可用餘額'],
+    ];
+    for (const [sc, expectedHk, expectedTw] of scCases) {
+      assert.equal(glossary.translateUiString(sc, 'zh-HK'), expectedHk, `zh-HK failed for SC "${sc}"`);
+      assert.equal(glossary.translateUiString(sc, 'zh-TW'), expectedTw, `zh-TW failed for SC "${sc}"`);
+    }
+
+    // 2. English labels still translate cleanly to zh-HK / zh-TW / zh-CN / ja / ko
+    assert.equal(glossary.translateUiString('Buy / Long', 'zh-HK'), '買入 / 做多');
+    assert.equal(glossary.translateUiString('Sell / Short', 'zh-TW'), '賣出 / 放空');
+    assert.equal(glossary.translateUiString('Account Health', 'zh-HK'), '賬戶健康度');
+    assert.equal(glossary.translateUiString('Account Health', 'zh-TW'), '帳戶健康度');
+    assert.equal(glossary.translateUiString('Order Value', 'zh-HK'), '訂單價值');
+    assert.equal(glossary.translateUiString('Funding Rate', 'zh-HK'), '資金費率');
+    assert.equal(glossary.translateUiString('Get Funded', 'zh-HK'), '獲取資金');
+
+    // 3. Curated Simplified-to-Traditional fallback converter for unseen SC UI strings (preserves numbers & tickers)
+    assert.equal(glossary.convertSimplifiedToTraditional('账户安全验证', 'zh-HK'), '賬戶安全驗證');
+    assert.equal(glossary.convertSimplifiedToTraditional('账户安全验证', 'zh-TW'), '帳戶安全驗證');
+    assert.equal(glossary.translateUiString('BTC-PERP 预计资金费用 +0.01%', 'zh-HK'), 'BTC-PERP 預計資金費用 +0.01%');
+    assert.equal(glossary.translateUiString('最大可开仓数量: 100', 'zh-HK'), '最大可開倉數量: 100');
+    // Already-Traditional, numeric, and bare tickers remain untouched (null)
+    assert.equal(glossary.translateUiString('全倉保證金', 'zh-HK'), null);
+    assert.equal(glossary.translateUiString('BTC-PERP', 'zh-HK'), null);
+    assert.equal(glossary.translateUiString('1,234.50', 'zh-HK'), null);
+    assert.equal(glossary.convertSimplifiedToTraditional('BTC-PERP 96,420.50'), 'BTC-PERP 96,420.50');
+  });
+
+  it('6-locale i18n parity, Popup & Settings wiring, and zero innerHTML / zero telemetry / zero extra host_permissions', () => {
+    const v126Keys = [
+      'popup.feat.floatingCapsule',
+      'popup.feat.floatingCapsuleHint',
+      'cm.miniCount',
+      'viewport.realWindowLabel',
+      'viewport.openMobileWindow',
+      'viewport.openTabletWindow',
+      'viewport.openWindowShort',
+      'viewport.windowOpened',
+      'viewport.windowFailed',
+      'viewport.realWindowHint',
+    ];
+    for (const loc of i18n.SUPPORTED_LOCALES) {
+      for (const k of v126Keys) {
+        assert.ok(i18n.MESSAGES[loc][k], `Missing v1.2.6 i18n key ${k} for locale ${loc}`);
+      }
+    }
+    assert.equal(i18n.t('zh-HK', 'viewport.openMobileWindow'), '真實手機視窗 (390×844)');
+    assert.equal(i18n.t('zh-HK', 'viewport.openTabletWindow'), '真實平板視窗 (768×1024)');
+
+    const popupHtml = readFileSync(join(ROOT, 'src/popup/popup.html'), 'utf8');
+    const popupJs = readFileSync(join(ROOT, 'src/popup/popup.js'), 'utf8');
+    const p2Src = readFileSync(join(ROOT, 'src/content/phase2-panels.js'), 'utf8');
+    const bgSrc = readFileSync(join(ROOT, 'src/background.js'), 'utf8');
+    assert.match(popupHtml, /data-feature="floatingCapsule"/);
+    assert.match(popupHtml, /id="open-mobile-window"/);
+    assert.match(popupHtml, /id="open-tablet-window"/);
+    assert.match(popupJs, /MSG\.openDeviceWindow/);
+    assert.match(p2Src, /buildLayoutAndDeviceSection/);
+    assert.match(p2Src, /floatingCapsule/);
+    assert.match(p2Src, /openRealDeviceWindow/);
+
+    for (const code of [popupJs, p2Src, bgSrc]) {
+      assert.doesNotMatch(code, /\.innerHTML\s*=/);
+      assert.doesNotMatch(code, /insertAdjacentHTML/);
+      assert.doesNotMatch(code, /navigator\.sendBeacon/);
+    }
+
+    const chromeManifest = JSON.parse(readFileSync(join(ROOT, 'manifest.json'), 'utf8'));
+    const ff = JSON.parse(readFileSync(join(ROOT, 'manifest.firefox.json'), 'utf8'));
+    const expectedHosts = [
+      'https://api.github.com/*',
+      'https://next.vestmarkets.com/*',
+      'https://propfirmsdrama.com/*',
+      'https://server-prod.hz.vestmarkets.com/*',
+    ];
+    assert.deepEqual([...chromeManifest.host_permissions].sort(), expectedHosts);
+    assert.deepEqual([...ff.host_permissions].sort(), expectedHosts);
+    assert.deepEqual(chromeManifest.permissions, ['storage', 'alarms', 'notifications']);
+    assert.deepEqual(ff.permissions, ['storage', 'alarms', 'notifications']);
+  });
+});
+
+// ====================================================================== v1.2.7-beta.1: Dynamic Island Copy Monitor UX + Free Drag & 1-Click Re-Dock
+describe('v1.2.7-beta.1: Copy Monitor Dynamic Island Hover/Pin UX, 260ms Leave Guard & 1-Click Re-Dock', () => {
+  function makeFakeTimers() {
+    let nextId = 1;
+    const queue = new Map();
+    return {
+      queue,
+      setTimer(fn, ms) {
+        const id = nextId++;
+        queue.set(id, { fn, ms });
+        return id;
+      },
+      clearTimer(id) {
+        queue.delete(id);
+      },
+      flushAll() {
+        for (const [id, entry] of [...queue.entries()]) {
+          queue.delete(id);
+          entry.fn();
+        }
+      },
+    };
+  }
+
+  it('transitions cleanly between Dynamic Island collapsed, Hover Preview, and Click-to-Pin states', () => {
+    const timers = makeFakeTimers();
+    const events = [];
+    const island = copyMonitorMod.createDynamicIslandState({
+      mode: 'mini',
+      setTimer: timers.setTimer,
+      clearTimer: timers.clearTimer,
+      onChange: (reason, state) => events.push({ reason, visualMode: state.visualMode, mode: state.mode }),
+    });
+
+    assert.equal(copyMonitorMod.DYNAMIC_ISLAND_LEAVE_DELAY_MS, 260);
+    assert.equal(island.getState().visualMode, 'island');
+    assert.equal(island.getState().mode, 'mini');
+    assert.equal(island.getState().hoverPreview, false);
+
+    // 1. Hover enter -> transient Hover Preview (mode stays 'mini', not permanently locked)
+    const afterEnter = island.enterHover();
+    assert.equal(afterEnter.visualMode, 'preview');
+    assert.equal(afterEnter.mode, 'mini');
+    assert.equal(afterEnter.hoverPreview, true);
+    assert.equal(events.at(-1).reason, 'hover_open');
+
+    // 2. Click pill or Pin button -> locks open into pinned expanded floating window
+    const pinned = island.pinExpanded();
+    assert.deepEqual(pinned.settingsPatch, { copyMonitorMode: 'expanded' });
+    assert.equal(pinned.state.visualMode, 'pinned');
+    assert.equal(pinned.state.mode, 'expanded');
+    assert.equal(pinned.state.hoverPreview, false);
+
+    // 3. Mouse leave while pinned must NOT collapse or schedule any leave timer
+    const afterPinnedLeave = island.leaveHover();
+    assert.equal(afterPinnedLeave.visualMode, 'pinned');
+    assert.equal(afterPinnedLeave.hasPendingLeaveTimer, false);
+    assert.equal(timers.queue.size, 0);
+
+    // 4. Minimize back to mini pill returns cleanly to collapsed island
+    const minimized = island.collapseToMini();
+    assert.deepEqual(minimized.settingsPatch, { copyMonitorMode: 'mini' });
+    assert.equal(minimized.state.visualMode, 'island');
+    assert.equal(minimized.state.hoverPreview, false);
+  });
+
+  it('enforces 260ms leave collapse grace delay, cancels on re-enter, and never collapses while interacting or dragging', () => {
+    const timers = makeFakeTimers();
+    const events = [];
+    const island = copyMonitorMod.createDynamicIslandState({
+      mode: 'mini',
+      setTimer: timers.setTimer,
+      clearTimer: timers.clearTimer,
+      onChange: (reason, state) => events.push({ reason, visualMode: state.visualMode }),
+    });
+
+    // Open preview on hover
+    island.enterHover();
+    assert.equal(island.getState().visualMode, 'preview');
+
+    // Leave schedules a 260ms grace timer (does NOT collapse immediately)
+    const left = island.leaveHover();
+    assert.equal(left.visualMode, 'preview');
+    assert.equal(left.hasPendingLeaveTimer, true);
+    assert.equal(timers.queue.size, 1);
+    assert.equal([...timers.queue.values()][0].ms, 260);
+
+    // Re-enter before 260ms cancels the collapse timer and keeps preview open
+    const reentered = island.enterHover();
+    assert.equal(reentered.visualMode, 'preview');
+    assert.equal(reentered.hasPendingLeaveTimer, false);
+    assert.equal(timers.queue.size, 0);
+
+    // Active interaction with <select>/<input> prevents auto-collapse on leave
+    island.setInteracting(true);
+    const leftWhileInteracting = island.leaveHover();
+    assert.equal(leftWhileInteracting.visualMode, 'preview');
+    assert.equal(leftWhileInteracting.hasPendingLeaveTimer, false);
+    assert.equal(timers.queue.size, 0);
+
+    // Also guard explicit isInteractiveActive flag
+    island.setInteracting(false);
+    island.enterHover();
+    const leftWithActiveEl = island.leaveHover({ isInteractiveActive: true });
+    assert.equal(leftWithActiveEl.visualMode, 'preview');
+    assert.equal(leftWithActiveEl.hasPendingLeaveTimer, false);
+
+    // Active dragging prevents auto-collapse on leave
+    island.enterHover();
+    island.setDragging(true);
+    const leftWhileDragging = island.leaveHover();
+    assert.equal(leftWhileDragging.visualMode, 'preview');
+    assert.equal(leftWhileDragging.hasPendingLeaveTimer, false);
+    island.setDragging(false);
+
+    // Finishing interaction while pointer is outside schedules 260ms collapse -> collapses after grace delay
+    island.setInteracting(true);
+    island.leaveHover();
+    assert.equal(timers.queue.size, 0);
+    island.setInteracting(false);
+    assert.equal(timers.queue.size, 1);
+    assert.equal([...timers.queue.values()][0].ms, 260);
+    timers.flushAll();
+    assert.equal(island.getState().visualMode, 'island');
+    assert.equal(island.getState().hoverPreview, false);
+    assert.equal(events.at(-1).reason, 'hover_collapse');
+  });
+
+  it('1-click Dock to Header clears custom dragged position, snaps back to top-header Dynamic Island slot, and clamps preview placement', () => {
+    const timers = makeFakeTimers();
+    const island = copyMonitorMod.createDynamicIslandState({
+      mode: 'expanded',
+      position: { x: 240, y: 180 },
+      setTimer: timers.setTimer,
+      clearTimer: timers.clearTimer,
+    });
+
+    assert.equal(island.getState().visualMode, 'pinned');
+    assert.deepEqual(island.getState().position, { x: 240, y: 180 });
+
+    // 1-click Dock to Header resets position to null & mode to 'mini'
+    const docked = island.dockToHeader();
+    assert.deepEqual(docked.settingsPatch, { copyMonitorMode: 'mini', copyMonitorPosition: null });
+    assert.equal(docked.state.mode, 'mini');
+    assert.equal(docked.state.visualMode, 'island');
+    assert.equal(docked.state.position, null);
+    assert.equal(docked.state.hoverPreview, false);
+
+    // Also works when dragging mini pill away and docking back from hover preview
+    island.setPosition({ x: 920, y: 410 });
+    island.enterHover();
+    assert.equal(island.getState().visualMode, 'preview');
+    const redocked = island.dockToHeader();
+    assert.deepEqual(redocked.settingsPatch, { copyMonitorMode: 'mini', copyMonitorPosition: null });
+    assert.equal(redocked.state.position, null);
+    assert.equal(redocked.state.visualMode, 'island');
+
+    // Preview panel viewport-safe placement:
+    // 1. Default desktop header dock (1440px) opens cleanly below with left offset 0
+    const desk1440 = copyMonitorMod.computePreviewPanelOffset({
+      pillRect: { left: 730, top: 9, width: 260, height: 34, bottom: 43 },
+      panelWidth: 600,
+      panelHeight: 340,
+      viewportWidth: 1440,
+      viewportHeight: 860,
+    });
+    assert.equal(desk1440.placement, 'below');
+    assert.equal(desk1440.left, 0);
+
+    // 2. Narrower desktop (1220px) clamps horizontally so preview never clips off the right edge
+    const desk1220 = copyMonitorMod.computePreviewPanelOffset({
+      pillRect: { left: 730, top: 9, width: 260, height: 34, bottom: 43 },
+      panelWidth: 600,
+      panelHeight: 340,
+      viewportWidth: 1220,
+      viewportHeight: 860,
+    });
+    assert.equal(desk1220.placement, 'below');
+    assert.ok(730 + desk1220.left + 600 <= 1220 - 12);
+
+    // 3. Dragged near bottom flips preview cleanly above the pill
+    const nearBottom = copyMonitorMod.computePreviewPanelOffset({
+      pillRect: { left: 200, top: 760, width: 260, height: 34, bottom: 794 },
+      panelWidth: 600,
+      panelHeight: 340,
+      viewportWidth: 1440,
+      viewportHeight: 860,
+    });
+    assert.equal(nearBottom.placement, 'above');
+  });
+
+  it('6-locale i18n parity for Dynamic Island keys, CSS rules, and zero innerHTML / zero telemetry / zero extra host_permissions invariants', () => {
+    const v127Keys = ['cm.dockHeader', 'cm.hoverPreviewHint', 'cm.pinned'];
+    for (const loc of i18n.SUPPORTED_LOCALES) {
+      for (const k of v127Keys) {
+        assert.ok(i18n.MESSAGES[loc][k], `Missing v1.2.7 i18n key ${k} for locale ${loc}`);
+      }
+    }
+    assert.equal(i18n.t('en', 'cm.dockHeader'), 'Dock to Header');
+    assert.equal(i18n.t('zh-HK', 'cm.dockHeader'), '歸位頂欄');
+    assert.equal(i18n.t('zh-HK', 'cm.pinned'), '已釘選');
+
+    const cmSrc = readFileSync(join(ROOT, 'src/content/copy-monitor.js'), 'utf8');
+    const css = readFileSync(join(ROOT, 'src/content/styles.css'), 'utf8');
+    assert.match(cmSrc, /DYNAMIC_ISLAND_LEAVE_DELAY_MS\s*=\s*260/);
+    assert.match(cmSrc, /cm\.dockHeader/);
+    assert.match(cmSrc, /cm\.hoverPreviewHint/);
+    assert.match(cmSrc, /cm\.pinned/);
+    assert.match(cmSrc, /vpt-cm-preview-panel/);
+    assert.match(cmSrc, /vpt-cm-dock-btn/);
+    assert.match(cmSrc, /pointerenter/);
+    assert.match(cmSrc, /pointerleave/);
+    assert.match(css, /top:\s*9px;\s*left:\s*730px;[\s\S]*height:\s*34px;/);
+    assert.match(css, /0\.22s cubic-bezier\(0\.22, 1, 0\.36, 1\)/);
+    assert.match(css, /\.vpt-cm-preview-panel/);
+    assert.match(css, /\.vpt-cm-dot-pulse/);
+
+    assert.doesNotMatch(cmSrc, /\.innerHTML\s*=/);
+    assert.doesNotMatch(cmSrc, /insertAdjacentHTML/);
+    assert.doesNotMatch(cmSrc, /navigator\.sendBeacon/);
+
+    const chromeManifest = JSON.parse(readFileSync(join(ROOT, 'manifest.json'), 'utf8'));
+    const ff = JSON.parse(readFileSync(join(ROOT, 'manifest.firefox.json'), 'utf8'));
+    const expectedHosts = [
+      'https://api.github.com/*',
+      'https://next.vestmarkets.com/*',
+      'https://propfirmsdrama.com/*',
+      'https://server-prod.hz.vestmarkets.com/*',
+    ];
+    assert.deepEqual([...chromeManifest.host_permissions].sort(), expectedHosts);
+    assert.deepEqual([...ff.host_permissions].sort(), expectedHosts);
   });
 });

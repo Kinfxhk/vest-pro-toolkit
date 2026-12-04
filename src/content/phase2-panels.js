@@ -5,12 +5,20 @@ import { parseNumber, fmtNum } from '../shared/format.js';
 import { h, showToast } from './dom-utils.js';
 import { AutoBeEngine } from './auto-be.js';
 import { TradeCopierEngine } from './trade-copier.js';
-import { sanitizeFollower, isCopierLive, isAutoBeLive, buildFeatureTogglePatch } from '../shared/settings.js';
+import {
+  sanitizeFollower,
+  isCopierLive,
+  isAutoBeLive,
+  buildFeatureTogglePatch,
+  COPY_MONITOR_POLL_PRESETS,
+  sanitizeCopyMonitorPollSec,
+} from '../shared/settings.js';
 import { shouldShowUpdateBanner, sanitizeReleaseUrl } from '../shared/update-checker.js';
 import { CHART_MARKER_STYLES, DEFAULT_CHART_VISUALS, normalizeChartVisuals } from '../shared/chart-visuals.js';
 import { PARTNER_CODES, sanitizePartnerUrl } from '../shared/partner-codes.js';
 import { readVestActiveAccountFromStorage } from './account-lock.js';
 import { buildSyncedCopierAccountsPatch } from './vest-live-adapter.js';
+import { openRealDeviceWindow } from './viewport-mode.js';
 
 const SIM_POSITION_ID = 'sim-1';
 
@@ -653,6 +661,42 @@ export function buildChartVisualsSection({ getSettings, saveSettings }) {
 }
 
 /**
+ * Copy Monitor Live Sync Interval settings section (pure DOM via h()/textContent only).
+ * @param {{ getSettings:()=>object, saveSettings:(patch:object)=>Promise<void> }} deps
+ */
+export function buildCopyMonitorSettingsSection({ getSettings, saveSettings }) {
+  const loc = () => getSettings().locale;
+  const tr = (k, v) => t(loc(), k, v);
+  const currentSec = () => sanitizeCopyMonitorPollSec(getSettings()?.copyMonitorPollSec);
+
+  const pollSel = select(
+    COPY_MONITOR_POLL_PRESETS.map((sec) => [String(sec), `${sec}s`]),
+    String(currentSec()),
+    (v) => saveSettings({ copyMonitorPollSec: sanitizeCopyMonitorPollSec(Number(v)) }),
+  );
+
+  const el = h(
+    'div',
+    { class: 'vpt-section-card' },
+    h('h4', { class: 'vpt-section-title' }, tr('cm.title')),
+    field(tr('cm.pollInterval'), pollSel),
+    h('p', { class: 'vpt-note' }, tr('cm.pollIntervalNote')),
+  );
+
+  function sync() {
+    const sec = currentSec();
+    const val = String(sec);
+    if (![...pollSel.options].some((o) => o.value === val)) {
+      pollSel.append(h('option', { value: val }, `${sec}s`));
+    }
+    pollSel.value = val;
+  }
+
+  sync();
+  return { el, sync, destroy() {} };
+}
+
+/**
  * Zero-risk collapsible Partner Support Card (pure DOM via h()/textContent only).
  * Strictly user-initiated click / 1-click copy: zero cross-site DOM injection or background requests.
  * @param {{ getSettings:()=>object }} deps
@@ -777,4 +821,60 @@ export function buildPartnerCodesSection({ getSettings }) {
 
   sync();
   return { el, sync, destroy };
+}
+
+/**
+ * Real Native Mobile (390x844) & Tablet (768x1024) Window Switcher + Persistent Floating Capsule Toggle.
+ * Pure DOM via h()/textContent only.
+ * @param {{ getSettings:()=>object, saveSettings:(patch:object)=>Promise<void> }} deps
+ */
+export function buildLayoutAndDeviceSection({ getSettings, saveSettings }) {
+  const loc = () => getSettings().locale;
+  const tr = (k, v) => t(loc(), k, v);
+
+  const capsuleBox = h('input', { type: 'checkbox' });
+  capsuleBox.addEventListener('change', () => {
+    saveSettings(buildFeatureTogglePatch(getSettings(), 'floatingCapsule', capsuleBox.checked));
+  });
+
+  const mobileWinBtn = h(
+    'button',
+    {
+      type: 'button',
+      class: 'vpt-btn vpt-btn-xs vpt-device-win-btn',
+      onClick: () => {
+        void openRealDeviceWindow('mobile', { locale: loc() });
+      },
+    },
+    tr('viewport.openMobileWindow'),
+  );
+  const tabletWinBtn = h(
+    'button',
+    {
+      type: 'button',
+      class: 'vpt-btn vpt-btn-xs vpt-device-win-btn',
+      onClick: () => {
+        void openRealDeviceWindow('tablet', { locale: loc() });
+      },
+    },
+    tr('viewport.openTabletWindow'),
+  );
+
+  const el = h(
+    'div',
+    { class: 'vpt-section-card vpt-layout-device-card' },
+    h('h4', { class: 'vpt-section-title' }, tr('viewport.realWindowLabel')),
+    h('div', { class: 'vpt-device-win-row' }, mobileWinBtn, tabletWinBtn),
+    h('p', { class: 'vpt-note' }, tr('viewport.realWindowHint')),
+    h('label', { class: 'vpt-check' }, capsuleBox, h('span', {}, tr('popup.feat.floatingCapsule'))),
+    h('p', { class: 'vpt-note' }, tr('popup.feat.floatingCapsuleHint')),
+  );
+
+  function sync() {
+    const s = getSettings();
+    capsuleBox.checked = s?.features?.floatingCapsule !== false;
+  }
+
+  sync();
+  return { el, sync, destroy() {} };
 }

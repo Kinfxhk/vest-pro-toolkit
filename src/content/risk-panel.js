@@ -10,6 +10,7 @@ import {
   DEFAULT_VIEWPORT_MODE,
   NEWS_TRANSLATE_ENGINES,
   DEFAULT_NEWS_TRANSLATE_ENGINE,
+  ZERO_OBSTRUCTION_LAYOUT,
 } from '../shared/constants.js';
 import { t, SUPPORTED_LOCALES, LOCALE_LABELS, normalizeLocale } from '../shared/i18n.js';
 import { calcRiskMetrics, calcQtyFromRisk, getSizeDecimals, getPriceDecimals } from '../shared/risk-math.js';
@@ -38,7 +39,15 @@ import {
 } from '../shared/watchlist-presets.js';
 import { h, setNativeValue, debounce, showToast } from './dom-utils.js';
 import { findOrderInputs, detectSymbolFromPage } from './page-readers.js';
-import { buildAutoBeTab, buildCopierTab, buildUpdateBanner, buildChartVisualsSection, buildPartnerCodesSection } from './phase2-panels.js';
+import {
+  buildAutoBeTab,
+  buildCopierTab,
+  buildUpdateBanner,
+  buildChartVisualsSection,
+  buildCopyMonitorSettingsSection,
+  buildPartnerCodesSection,
+  buildLayoutAndDeviceSection,
+} from './phase2-panels.js';
 import {
   buildWorkspacesTab,
   buildCapsuleWorkspaceSwitcher,
@@ -63,6 +72,30 @@ const THEME_SWATCHES = Object.freeze({
   emerald: 'linear-gradient(135deg, #071714 45%, #34d399 45%)',
   light: 'linear-gradient(135deg, #f8fafc 45%, #0f766e 45%)',
 });
+
+/**
+ * Pure zero-obstruction default dock coordinates for the compact Floating Capsule (unit-testable in Node).
+ * Docks in Vest's empty top header dead-space (top: 10px, left: 572px, height: 32px) on desktop >= 1200px,
+ * and gracefully falls back to bottom: 14px, right: 16px on narrow screens.
+ */
+export function getCapsuleDefaultDock(viewportWidth = 1440) {
+  const isDesktop = typeof viewportWidth === 'number' && viewportWidth >= ZERO_OBSTRUCTION_LAYOUT.desktopMinWidth;
+  return isDesktop ? ZERO_OBSTRUCTION_LAYOUT.capsule.desktop : ZERO_OBSTRUCTION_LAYOUT.capsule.narrow;
+}
+
+/**
+ * Determine whether the HUD shell renders as 'expanded', compact persistent 'capsule', or 'hidden'.
+ * Even when hudVisible === false (all floating windows closed), the compact capsule remains visible
+ * whenever features.floatingCapsule === true.
+ */
+export function resolveHudDisplayState(settings) {
+  const hudVisible = settings?.hudVisible === true;
+  const hudCollapsed = settings?.hudCollapsed === true;
+  const floatingCapsule = settings?.features?.floatingCapsule !== false;
+  if (hudVisible && !hudCollapsed) return { mode: 'expanded', visible: true };
+  if (floatingCapsule) return { mode: 'capsule', visible: true };
+  return { mode: 'hidden', visible: false };
+}
 
 /**
  * Clamp a saved or dragged HUD position { x, y } within viewport bounds.
@@ -810,7 +843,15 @@ export function createHud({
       h('label', { class: 'vpt-check' }, partnerCodesFeatBox, h('span', {}, tr('popup.feat.partnerCodes'))),
     );
 
+    const layoutAndDeviceSection = buildLayoutAndDeviceSection({
+      getSettings: () => ctx.settings,
+      saveSettings,
+    });
     const chartVisualsSection = buildChartVisualsSection({
+      getSettings: () => ctx.settings,
+      saveSettings,
+    });
+    const copyMonitorSettingsSection = buildCopyMonitorSettingsSection({
       getSettings: () => ctx.settings,
       saveSettings,
     });
@@ -1028,7 +1069,9 @@ export function createHud({
       accountLockFeatBox.checked = s.features?.accountLock === true;
       chartVisualsFeatBox.checked = s.features?.chartVisuals === true;
       partnerCodesFeatBox.checked = s.features?.partnerCodes === true;
+      layoutAndDeviceSection.sync();
       chartVisualsSection.sync();
+      copyMonitorSettingsSection.sync();
       partnerCodesSection.sync();
       compactModeBox.checked = s.uiTweaks?.compactMode === true;
       accountAccentBarBox.checked = s.uiTweaks?.accountAccentBar === true;
@@ -1077,7 +1120,9 @@ export function createHud({
         h('label', { class: 'vpt-check' }, compactModeBox, h('span', {}, tr('tweaks.compactMode'))),
         h('label', { class: 'vpt-check' }, accountAccentBarBox, h('span', {}, tr('tweaks.accountAccentBar'))),
       ),
+      layoutAndDeviceSection.el,
       chartVisualsSection.el,
+      copyMonitorSettingsSection.el,
       h(
         'div',
         { class: 'vpt-section-card' },
@@ -1133,7 +1178,9 @@ export function createHud({
       el,
       sync,
       destroy() {
+        layoutAndDeviceSection.destroy();
         chartVisualsSection.destroy();
+        copyMonitorSettingsSection.destroy();
         partnerCodesSection.destroy();
       },
     };
@@ -1149,16 +1196,35 @@ export function createHud({
     if (localPosition) applyPosition(localPosition);
   }, 80);
 
-  function setCollapsed(nextCollapsed) {
-    collapsed = !!nextCollapsed;
-    if (!root) return;
+  function applyDisplayState(s) {
+    if (!root || !s) return;
+    const display = resolveHudDisplayState(s);
+    collapsed = display.mode !== 'expanded';
     root.classList.toggle('vpt-collapsed', collapsed);
+    root.style.display = display.visible ? '' : 'none';
+  }
+
+  function setCollapsed(nextCollapsed) {
+    const next = !!nextCollapsed;
+    if (!root) return;
+    if (!next) {
+      collapsed = false;
+      root.classList.remove('vpt-collapsed');
+      root.style.display = '';
+      if (localPosition) applyPosition(localPosition);
+      saveSettings({ hudVisible: true, hudCollapsed: false });
+      if (activeTab === 'risk') riskApi?.sync();
+      if (activeTab === 'watchlist') watchlistApi?.sync();
+      if (activeTab === 'workspaces') workspacesApi?.sync();
+      if (activeTab === 'settings') settingsApi?.sync();
+      return;
+    }
+    const nextState = resolveHudDisplayState({ ...ctx.settings, hudCollapsed: true });
+    collapsed = true;
+    root.classList.toggle('vpt-collapsed', true);
+    root.style.display = nextState.visible ? '' : 'none';
     if (localPosition) applyPosition(localPosition);
-    saveSettings({ hudCollapsed: collapsed });
-    if (!collapsed && activeTab === 'risk') riskApi?.sync();
-    if (!collapsed && activeTab === 'watchlist') watchlistApi?.sync();
-    if (!collapsed && activeTab === 'workspaces') workspacesApi?.sync();
-    if (!collapsed && activeTab === 'settings') settingsApi?.sync();
+    saveSettings({ hudCollapsed: true });
   }
 
   function build() {
@@ -1186,11 +1252,10 @@ export function createHud({
     updateBannerApi = null;
     root.textContent = '';
 
-    collapsed = s.hudCollapsed;
     localPosition = s.hudPosition || null;
     root.dataset.dock = s.hudDock;
     root.dataset.vptTheme = s.theme || DEFAULT_THEME;
-    root.classList.toggle('vpt-collapsed', collapsed);
+    applyDisplayState(s);
 
     const deps = {
       getSettings: () => ctx.settings,
@@ -1399,10 +1464,7 @@ export function createHud({
         // settings changed in popup/settings tab: keep focus & inputs, refresh derived values
         root.dataset.dock = s.hudDock;
         root.dataset.vptTheme = s.theme || DEFAULT_THEME;
-        if (collapsed !== s.hudCollapsed) {
-          collapsed = s.hudCollapsed;
-          root.classList.toggle('vpt-collapsed', collapsed);
-        }
+        applyDisplayState(s);
         const posChanged =
           (!!localPosition !== !!s.hudPosition) ||
           (localPosition && s.hudPosition && (localPosition.x !== s.hudPosition.x || localPosition.y !== s.hudPosition.y));

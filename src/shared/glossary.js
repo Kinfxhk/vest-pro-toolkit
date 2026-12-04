@@ -35,8 +35,12 @@ const ROWS = [
   ['Entry Price', '入場價', '進場價', '入场价', 'エントリー価格', '진입 가격'],
   ['Avg. Entry Price', '平均入場價', '平均進場價', '平均入场价', '平均エントリー価格', '평균 진입가'],
   ['Est. Liq. Price', '預估強平價', '預估強平價', '预估强平价', '推定清算価格', '예상 청산가'],
+  ['Est. Liquidation Price', '強平價格', '強平價格', '强平价格', '推定清算価格', '예상 청산 가격'],
+  ['Fail Price', '失敗價格', '失敗價格', '失败价格', '失格価格', '실격 가격'],
   ['Liq. Price', '強平價', '強平價', '强平价', '清算価格', '청산가'],
   ['Liquidation Price', '強制平倉價', '強制平倉價', '强制平仓价', '強制清算価格', '강제 청산 가격'],
+  ['Latest Price', '最新價格', '最新價格', '最新价格', '最新価格', '최신 가격'],
+  ['Order Price', '落單價格', '委託價格', '委托价格', '注文価格', '주문 가격'],
   ['Price', '價格', '價格', '价格', '価格', '가격'],
   ['Limit Price', '限價', '限價', '限价', '指値価格', '지정가'],
   ['Stop Price', '止蝕價', '停損價', '止损价', '逆指値価格', '스톱 가격'],
@@ -85,10 +89,15 @@ const ROWS = [
   ['Max Slippage', '最大滑價', '最大滑價', '最大滑点', '最大スリッページ', '최대 슬리피지'],
   ['Buy', '買入', '買進', '买入', '買い', '매수'],
   ['Sell', '賣出', '賣出', '卖出', '売り', '매도'],
-  ['Buy / Long', '買入 / 做多', '買進 / 做多', '买入 / 做多', '買い / ロング', '매수 / 롱'],
-  ['Sell / Short', '賣出 / 做空', '賣出 / 放空', '卖出 / 做空', '売り / ショート', '매도 / 숏'],
+  ['Buy / Long', '買入 / 做多', '買進 / 做多', '买入 / 多头', '買い / ロング', '매수 / 롱'],
+  ['Sell / Short', '賣出 / 做空', '賣出 / 放空', '卖出 / 空头', '売り / ショート', '매도 / 숏'],
+  ['Buy / Go Long', '買入 / 做多', '買進 / 做多', '买入 / 做多', '買いエントリー', '매수 진입'],
+  ['Sell / Go Short', '賣出 / 做空', '賣出 / 放空', '卖出 / 做空', '売りエントリー', '매도 진입'],
+  ['Long Side', '多頭', '多頭', '多头', 'ロング側', '롱 포지션'],
+  ['Short Side', '空頭', '空頭', '空头', 'ショート側', '숏 포지션'],
   ['Long', '做多', '做多', '做多', 'ロング', '롱'],
   ['Short', '做空', '放空', '做空', 'ショート', '숏'],
+  ['Open Position', '開倉', '開倉', '开仓', '新規建玉', '포지션 진입'],
   ['Close Position', '平倉', '平倉', '平仓', '決済', '포지션 종료'],
   ['Close All', '全部平倉', '全部平倉', '全部平仓', '全決済', '전체 종료'],
   ['Close Long', '平多', '平多', '平多', 'ロング決済', '롱 종료'],
@@ -117,6 +126,7 @@ const ROWS = [
   ['Order History', '訂單記錄', '委託紀錄', '订单记录', '注文履歴', '주문 내역'],
   ['Trade History', '成交記錄', '成交紀錄', '成交记录', '約定履歴', '체결 내역'],
   ['Funding History', '資金費率記錄', '資金費率紀錄', '资金费率记录', '資金調達履歴', '펀딩비 내역'],
+  ['Activity History', '歷史記錄', '歷史紀錄', '历史记录', '取引履歴一覧', '활동 내역'],
   ['History', '記錄', '紀錄', '记录', '履歴', '내역'],
   ['Order Book', '掛單簿', '委託簿', '订单簿', '板情報', '호가창'],
   ['Recent Trades', '最近成交', '最近成交', '最近成交', '最新約定', '최근 체결'],
@@ -151,7 +161,10 @@ const ROWS = [
   ['Next Funding', '下次資金費率', '下次資金費率', '下次资金费率', '次回資金調達', '다음 펀딩'],
   ['Funding', '資金費用', '資金費用', '资金费用', '資金調達', '펀딩'],
   ['Funding Payment', '資金費用收付', '資金費用收付', '资金费用收付', '資金調達料', '펀딩 정산'],
-  ['Open Interest', '未平倉合約', '未平倉量', '未平仓合约', '未決済建玉', '미결제 약정'],
+  ['Open Interest', '未平倉量', '未平倉量', '未平仓量', '未決済建玉', '미결제 약정'],
+  ['Open Interest Contracts', '未平倉合約', '未平倉合約', '未平仓合约', '未決済建玉数', '미결제 약정 수'],
+  ['Ratio', '比例', '比例', '比例', '比率', '비율'],
+  ['Contract', '合約', '合約', '合约', 'コントラクト', '계약'],
   ['Volume', '成交量', '成交量', '成交量', '出来高', '거래량'],
   ['24h Volume', '24小時成交量', '24小時成交量', '24小时成交量', '24時間出来高', '24시간 거래량'],
   ['24h High', '24小時最高', '24小時最高', '24小时最高', '24時間高値', '24시간 고가'],
@@ -180,6 +193,11 @@ const ROWS = [
   // --- account / wallet ---
   ['Account', '賬戶', '帳戶', '账户', '口座', '계정'],
   ['Account Value', '賬戶價值', '帳戶價值', '账户价值', '口座評価額', '계좌 자산'],
+  ['Account Health', '賬戶健康度', '帳戶健康度', '账户健康度', '口座健全性', '계좌 건전성'],
+  ['Available Balance', '可用結餘', '可用餘額', '可用余额', '利用可能残高', '사용 가능 잔고'],
+  ['Get Funded', '獲取資金', '獲取資金', '获取资金', '資金調達プラン', '펀딩 받기'],
+  ['Wallet', '錢包', '錢包', '钱包', 'ウォレット', '지갑'],
+  ['Assets', '資產', '資產', '资产', '資産', '자산'],
   ['Primary Account', '主賬戶', '主帳戶', '主账户', 'メイン口座', '메인 계좌'],
   ['Funded Account', '資助賬戶', '資助帳戶', '资助账户', 'ファンデッド口座', '펀디드 계좌'],
   ['Balance', '結餘', '餘額', '余额', '残高', '잔고'],
@@ -257,16 +275,23 @@ export function normalizeKey(text) {
 
 function buildGlossary(rows) {
   const entries = {};
+  const seenEn = new Set();
   const lookups = { 'zh-HK': new Map(), 'zh-TW': new Map(), 'zh-CN': new Map(), ja: new Map(), ko: new Map() };
   for (const row of rows) {
     const en = row[0];
     if (row.length !== 6 || row.some((c) => typeof c !== 'string' || !c)) {
       throw new Error(`Glossary row malformed: ${JSON.stringify(row)}`);
     }
-    const key = normalizeKey(en);
+    const enKey = normalizeKey(en);
+    if (seenEn.has(enKey)) throw new Error(`Duplicate glossary key: ${en}`);
+    seenEn.add(enKey);
+    const cnKey = normalizeKey(row[3]);
     for (const loc of GLOSSARY_LOCALES) {
-      if (lookups[loc].has(key)) throw new Error(`Duplicate glossary key: ${en}`);
-      lookups[loc].set(key, row[LOCALE_INDEX[loc]]);
+      const targetVal = row[LOCALE_INDEX[loc]];
+      lookups[loc].set(enKey, targetVal);
+      if (cnKey && cnKey !== enKey && !lookups[loc].has(cnKey)) {
+        lookups[loc].set(cnKey, targetVal);
+      }
     }
     entries[en] = { 'zh-HK': row[1], 'zh-TW': row[2], 'zh-CN': row[3], ja: row[4], ko: row[5] };
   }
@@ -279,12 +304,123 @@ const BUILT = buildGlossary(ROWS);
 export const GLOSSARY = Object.freeze(BUILT.entries);
 export const GLOSSARY_SIZE = ROWS.length;
 
-/** Direct glossary lookup. Returns translated string or null. English -> null. */
+/** Direct dual-source glossary lookup (matches English OR Simplified Chinese). Returns translated string or null. */
 export function lookupTerm(text, locale) {
   const map = BUILT.lookups[locale];
   if (!map) return null;
-  const hit = map.get(normalizeKey(text));
+  const k = normalizeKey(text);
+  let hit = map.get(k);
+  if (hit === undefined && k.includes('/')) {
+    hit = map.get(k.replace(/\s*\/\s*/g, '/')) ?? map.get(k.replace(/\s*\/\s*/g, ' / '));
+  }
   return hit === undefined ? null : hit;
+}
+
+// Curated Simplified-only -> Traditional Chinese character map for Vest trading & UI fallback conversion.
+// Stored as explicit space-separated "sc:tc" tokens to guarantee exact 1:1 pairing.
+// Contains strictly Simplified-only characters so existing Traditional Chinese and ASCII/tickers stay untouched.
+const SC_TO_TC_TOKENS =
+  '万:萬 与:與 专:專 业:業 东:東 丝:絲 两:兩 严:嚴 丧:喪 个:個 临:臨 为:為 举:舉 义:義 乐:樂 习:習 乡:鄉 书:書 ' +
+  '买:買 乱:亂 争:爭 亏:虧 亚:亞 产:產 亲:親 亿:億 仅:僅 从:從 仓:倉 仪:儀 们:們 价:價 众:衆 优:優 会:會 伟:偉 ' +
+  '传:傳 伤:傷 伦:倫 伪:偽 体:體 佣:傭 侧:側 侦:偵 储:儲 兑:兌 党:黨 关:關 兴:興 养:養 册:冊 写:寫 军:軍 农:農 ' +
+  '冲:衝 决:決 况:況 冻:凍 净:淨 减:減 凤:鳳 凭:憑 击:擊 划:劃 则:則 刚:剛 创:創 删:刪 别:別 剂:劑 剑:劍 剧:劇 ' +
+  '劝:勸 办:辦 务:務 励:勵 劲:勁 劳:勞 势:勢 勋:勳 匀:勻 区:區 医:醫 华:華 协:協 单:單 卖:賣 卫:衛 却:卻 厂:廠 ' +
+  '厅:廳 历:歷 厉:厲 压:壓 厌:厭 参:參 双:雙 发:發 变:變 叠:疊 号:號 听:聽 启:啟 员:員 响:響 团:團 园:園 围:圍 ' +
+  '国:國 图:圖 圆:圓 圣:聖 场:場 坏:壞 块:塊 坚:堅 坛:壇 坠:墜 垫:墊 报:報 执:執 扩:擴 扫:掃 扬:揚 扰:擾 护:護 ' +
+  '担:擔 拟:擬 拥:擁 拦:攔 拨:撥 择:擇 挂:掛 挡:擋 挤:擠 挥:揮 损:損 换:換 据:據 携:攜 摄:攝 摆:擺 摇:搖 摊:攤 ' +
+  '摘:摘 撑:撐 撤:撤 敌:敵 数:數 断:斷 无:無 时:時 显:顯 晓:曉 暂:暫 畅:暢 机:機 杂:雜 权:權 极:極 构:構 标:標 ' +
+  '栏:欄 树:樹 样:樣 档:檔 桥:橋 检:檢 杠:槓 欢:歡 欧:歐 岁:歲 归:歸 残:殘 杀:殺 毁:毀 毕:畢 气:氣 汇:匯 汉:漢 ' +
+  '没:沒 泽:澤 洁:潔 浅:淺 测:測 济:濟 浏:瀏 浓:濃 涨:漲 润:潤 渐:漸 温:溫 湾:灣 湿:濕 滚:滾 满:滿 滤:濾 滥:濫 ' +
+  '灭:滅 灯:燈 灵:靈 灾:災 炉:爐 点:點 炼:煉 热:熱 爱:愛 爷:爺 独:獨 狭:狹 献:獻 环:環 现:現 电:電 画:畫 留:留 ' +
+  '疗:療 监:監 盖:蓋 盗:盜 盘:盤 矿:礦 码:碼 研:研 砖:磚 确:確 碍:礙 礼:禮 祸:禍 离:離 种:種 积:積 称:稱 税:稅 ' +
+  '稳:穩 穷:窮 窃:竊 竞:競 笔:筆 筛:篩 筹:籌 签:簽 简:簡 篮:籃 类:類 粮:糧 紧:緊 纠:糾 红:紅 约:約 级:級 纪:紀 ' +
+  '纯:純 纲:綱 纳:納 纵:縱 纷:紛 纸:紙 线:線 练:練 组:組 细:細 织:織 终:終 经:經 绑:綁 结:結 绕:繞 绘:繪 给:給 ' +
+  '络:絡 绝:絕 统:統 继:繼 绩:績 绪:緒 续:續 维:維 综:綜 绿:綠 缓:緩 编:編 缘:緣 缩:縮 缴:繳 网:網 罗:羅 罚:罰 ' +
+  '罢:罷 职:職 联:聯 聪:聰 胜:勝 脱:脫 脏:臟 脑:腦 腾:騰 旧:舊 航:航 舰:艦 舱:艙 艰:艱 艺:藝 节:節 营:營 获:獲 ' +
+  '蓝:藍 藏:藏 虑:慮 虽:雖 蚀:蝕 补:補 装:裝 观:觀 规:規 视:視 览:覽 觉:覺 触:觸 誉:譽 计:計 订:訂 认:認 讨:討 ' +
+  '让:讓 训:訓 议:議 讯:訊 记:記 讲:講 许:許 论:論 设:設 访:訪 证:證 评:評 识:識 诉:訴 词:詞 译:譯 试:試 诚:誠 ' +
+  '话:話 询:詢 该:該 详:詳 语:語 误:誤 诱:誘 说:說 请:請 诸:諸 诺:諾 读:讀 课:課 谁:誰 调:調 谅:諒 谈:談 谢:謝 ' +
+  '谨:謹 谱:譜 贝:貝 贞:貞 负:負 贡:貢 财:財 责:責 贤:賢 败:敗 账:賬 货:貨 质:質 贪:貪 贫:貧 贬:貶 购:購 贯:貫 ' +
+  '贴:貼 贵:貴 贷:貸 贸:貿 费:費 贺:賀 资:資 赋:賦 赏:賞 赐:賜 赔:賠 赖:賴 赚:賺 赛:賽 赞:贊 赠:贈 赢:贏 赶:趕 ' +
+  '趋:趨 跃:躍 踪:蹤 车:車 轨:軌 转:轉 轮:輪 软:軟 轻:輕 载:載 较:較 辅:輔 辉:輝 辑:輯 输:輸 辖:轄 辞:辭 辩:辯 ' +
+  '边:邊 达:達 迁:遷 过:過 迈:邁 运:運 还:還 这:這 进:進 远:遠 违:違 连:連 迟:遲 适:適 选:選 逊:遜 递:遞 遗:遺 ' +
+  '遥:遙 逻:邏 邮:郵 邻:鄰 释:釋 针:針 钞:鈔 钟:鍾 钢:鋼 钥:鑰 钮:鈕 钱:錢 钻:鑽 铁:鐵 铜:銅 银:銀 链:鏈 销:銷 ' +
+  '锁:鎖 错:錯 键:鍵 镇:鎮 镜:鏡 长:長 门:門 闪:閃 闭:閉 问:問 闯:闖 闲:閒 间:間 闸:閘 闹:鬧 闻:聞 阀:閥 阁:閣 ' +
+  '阅:閱 阔:闊 队:隊 阳:陽 阴:陰 阵:陣 阶:階 际:際 陆:陸 险:險 随:隨 隐:隱 难:難 雾:霧 静:靜 韦:韋 韧:韌 韩:韓 ' +
+  '韵:韻 页:頁 顶:頂 项:項 顺:順 须:須 顾:顧 顿:頓 颁:頒 预:預 领:領 频:頻 颗:顆 题:題 额:額 颜:顏 愿:願 颠:顛 ' +
+  '风:風 飘:飄 飞:飛 饮:飲 饰:飾 饱:飽 馆:館 马:馬 驱:驅 验:驗 骑:騎 骗:騙 骤:驟 鱼:魚 鲜:鮮 鸣:鳴 鹰:鷹 麦:麥 ' +
+  '黄:黃 齐:齊 齿:齒 龄:齡 龙:龍 龟:龜 开:開 户:戶 强:強 处:處 异:異 备:備 宝:寶 宽:寬 币:幣 弃:棄 战:戰 帮:幫 ' +
+  '带:帶 弹:彈 归:歸 录:錄 滞:滯 签:簽 缴:繳 奖:獎 审:審 实:實 馈:饋 赎:贖 荐:薦 虚:虛 够:夠 滞:滯 废:廢 应:應 ' +
+  '将:將 对:對 当:當 来:來 动:動 声:聲 头:頭 态:態 状:狀 偿:償 层:層';
+
+const SC_TO_TC_MAP = new Map();
+for (const token of SC_TO_TC_TOKENS.split(/\s+/)) {
+  if (!token) continue;
+  const [sc, tc] = token.split(':');
+  if (sc && tc && sc !== tc && !SC_TO_TC_MAP.has(sc)) {
+    SC_TO_TC_MAP.set(sc, tc);
+  }
+}
+
+const SC_TO_TC_PHRASES_HK = [
+  ['杠杆', '槓桿'],
+  ['余额', '餘額'],
+  ['账户', '賬戶'],
+  ['帐户', '賬戶'],
+  ['止损', '止蝕'],
+  ['记录', '記錄'],
+  ['复制', '複製'],
+  ['恢复', '恢復'],
+  ['重复', '重複'],
+  ['联系', '聯繫'],
+  ['标准', '標準'],
+];
+
+const SC_TO_TC_PHRASES_TW = [
+  ['杠杆', '槓桿'],
+  ['余额', '餘額'],
+  ['账户', '帳戶'],
+  ['帐户', '帳戶'],
+  ['止损', '停損'],
+  ['记录', '紀錄'],
+  ['复制', '複製'],
+  ['恢复', '恢復'],
+  ['重复', '重複'],
+  ['联系', '聯繫'],
+  ['标准', '標準'],
+];
+
+/**
+ * Lightweight curated Simplified-to-Traditional trading character converter.
+ * Preserves ASCII, numbers, symbols, tickers, and already-Traditional text untouched.
+ */
+export function convertSimplifiedToTraditional(str, locale = 'zh-HK') {
+  if (typeof str !== 'string' || !str) return '';
+  if (!/[\u4e00-\u9fff]/.test(str)) return str;
+  const phrases = locale === 'zh-TW' ? SC_TO_TC_PHRASES_TW : SC_TO_TC_PHRASES_HK;
+  let working = str;
+  for (const [scPhrase, tcPhrase] of phrases) {
+    if (working.includes(scPhrase)) {
+      working = working.split(scPhrase).join(tcPhrase);
+    }
+  }
+  let out = '';
+  let changed = working !== str;
+  for (const ch of working) {
+    if (locale === 'zh-TW' && ch === '账') {
+      out += '帳';
+      changed = true;
+      continue;
+    }
+    const mapped = SC_TO_TC_MAP.get(ch);
+    if (mapped) {
+      out += mapped;
+      changed = true;
+    } else {
+      out += ch;
+    }
+  }
+  return changed ? out : str;
 }
 
 const NUMERIC_LIKE = /^[\s\d.,:%+\-\u2212\u2013\u2014$\u20AC\u00A3\u00A5/()x\u00D7@#~<>=*]*$/;
@@ -303,10 +439,10 @@ export function isTickerLike(text) {
 }
 
 /**
- * Translate one UI string for a locale. Returns the translated string, or null
- * when the string must be left untouched (English locale, numeric/price text,
- * unknown strings, ticker symbols without a glossary entry).
- * Handles: surrounding whitespace, trailing ':' and a trailing "(...)" suffix.
+ * Translate one UI string for a locale (supports BOTH English and Simplified Chinese sources).
+ * Returns the translated string, or null when the string must be left untouched (English locale,
+ * numeric/price text, unknown non-SC strings, ticker symbols without a glossary entry).
+ * Handles: surrounding whitespace, trailing ':', trailing "(...)" suffix, and curated SC->TC fallback.
  */
 export function translateUiString(text, locale) {
   if (locale === 'en' || !BUILT.lookups[locale]) return null;
@@ -335,6 +471,12 @@ export function translateUiString(text, locale) {
       }
     }
   }
-  if (hit === null) return null; // includes bare tickers: never translated
+  if (hit === null && (locale === 'zh-HK' || locale === 'zh-TW') && /[\u4e00-\u9fff]/.test(body)) {
+    const converted = convertSimplifiedToTraditional(body, locale);
+    if (converted !== body) {
+      hit = converted;
+    }
+  }
+  if (hit === null) return null; // includes bare tickers & unknown English: never translated
   return lead + hit + suffix + colon + trail;
 }

@@ -11,9 +11,11 @@ import {
   THEMES,
   DEFAULT_THEME,
   VIEWPORT_MODES,
+  DEVICE_WINDOW_SIZES,
   DEFAULT_VIEWPORT_MODE,
   NEWS_TRANSLATE_ENGINES,
   DEFAULT_NEWS_TRANSLATE_ENGINE,
+  isValidVestWindowUrl,
 } from '../shared/constants.js';
 import {
   loadSettings,
@@ -345,6 +347,39 @@ function flashMessage(text) {
   }, 4000);
 }
 
+async function resolveActiveVestUrl() {
+  try {
+    if (chrome.tabs?.query) {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (isValidVestWindowUrl(tab?.url)) return tab.url;
+    }
+  } catch {
+    /* ignore and fallback */
+  }
+  return URLS.vestApp;
+}
+
+async function openDeviceWindowFromPopup(mode) {
+  const size = DEVICE_WINDOW_SIZES[mode];
+  if (!size) return;
+  const url = await resolveActiveVestUrl();
+  try {
+    const res = await chrome.runtime.sendMessage({ type: MSG.openDeviceWindow, mode, url });
+    if (res?.ok) {
+      flashMessage(
+        t(loc(), 'viewport.windowOpened', {
+          mode: t(loc(), `viewport.${mode}`),
+          size: `${size.width}×${size.height}`,
+        }),
+      );
+    } else {
+      flashMessage(t(loc(), 'viewport.windowFailed', { error: res?.error || 'unknown' }));
+    }
+  } catch (err) {
+    flashMessage(t(loc(), 'viewport.windowFailed', { error: String(err?.message || err) }));
+  }
+}
+
 async function renderErrorLog() {
   const entries = await getErrorLog();
   const count = entries.length;
@@ -419,6 +454,12 @@ function wire() {
       saveSettings({ uiTweaks: { ...(settings.uiTweaks || {}), [box.dataset.tweak]: box.checked } });
     });
   }
+  $('#open-mobile-window')?.addEventListener('click', () => {
+    void openDeviceWindowFromPopup('mobile');
+  });
+  $('#open-tablet-window')?.addEventListener('click', () => {
+    void openDeviceWindowFromPopup('tablet');
+  });
   $('#restore-hud').addEventListener('click', () => {
     saveSettings({ hudVisible: true, hudCollapsed: false, hudPosition: null });
   });

@@ -545,8 +545,10 @@ export function createController() {
       f.copyMonitor = null;
     }
 
-    // Floating HUD (independently toggleable via hudVisible; contains Risk, Watchlist, Workspaces, Auto-BE, Copier, Settings)
-    if (isFeatureActive(settings, 'hudVisible')) {
+    // Floating HUD & Persistent Floating Capsule:
+    // Even when HUD (and all other floating windows) are closed, keep the compact KINFX · Vest capsule mounted
+    // as long as features.floatingCapsule === true. Hide completely only when both are off.
+    if (isFeatureActive(settings, 'hudVisible') || isFeatureActive(settings, 'floatingCapsule')) {
       f.hud ||= createHud({
         saveSettings: save,
         liveAdapter,

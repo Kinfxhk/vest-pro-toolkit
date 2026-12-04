@@ -63,6 +63,9 @@ export function evaluateAccountGuards(account) {
 export function summarizeAccounts(accounts) {
   const list = Array.isArray(accounts) ? accounts : [];
   let totalUnrealizedPnlUsd = 0;
+  let totalRealizedPnlUsd = 0;
+  let totalBalanceUsd = 0;
+  let totalEquityUsd = 0;
   let totalDailyPnlUsd = 0;
   let openCount = 0;
   let activeCount = 0;
@@ -71,19 +74,37 @@ export function summarizeAccounts(accounts) {
 
   const evaluated = list.map((acc) => {
     const uPnl = num(acc.unrealizedPnlUsd, 0);
+    const realizedPnlUsd =
+      typeof acc.realizedPnlUsd === 'number' && Number.isFinite(acc.realizedPnlUsd)
+        ? acc.realizedPnlUsd
+        : num(acc.dailyRealizedPnlUsd, 0);
+    const balanceUsd =
+      typeof acc.balanceUsd === 'number' && Number.isFinite(acc.balanceUsd)
+        ? acc.balanceUsd
+        : num(acc.initialCapital, 0);
+    const equityUsd =
+      typeof acc.equityUsd === 'number' && Number.isFinite(acc.equityUsd)
+        ? acc.equityUsd
+        : balanceUsd + uPnl;
     const guard = evaluateAccountGuards(acc);
     const isOpen = (acc.side === 'long' || acc.side === 'short') && num(acc.qty, 0) > 0;
     totalUnrealizedPnlUsd += uPnl;
+    totalRealizedPnlUsd += realizedPnlUsd;
+    totalBalanceUsd += balanceUsd;
+    totalEquityUsd += equityUsd;
     totalDailyPnlUsd += guard.effectiveDailyPnl;
     if (isOpen) openCount += 1;
     if (guard.protected) protectedCount += 1;
     else if (guard.paused) pausedCount += 1;
     else activeCount += 1;
-    return { ...acc, isOpen, guard };
+    return { ...acc, balanceUsd, equityUsd, realizedPnlUsd, isOpen, guard };
   });
 
   return {
     totalUnrealizedPnlUsd,
+    totalRealizedPnlUsd,
+    totalBalanceUsd,
+    totalEquityUsd,
     totalDailyPnlUsd,
     accountCount: evaluated.length,
     openCount,
@@ -139,7 +160,10 @@ export function applyAccountAction(accounts, action) {
       const next = list.map((acc) => {
         if (acc.accountId !== action.accountId || !isAccountOpen(acc)) return { ...acc };
         affectedIds.push(acc.accountId);
-        const realized = num(acc.dailyRealizedPnlUsd, 0) + num(acc.unrealizedPnlUsd, 0);
+        const uPnl = num(acc.unrealizedPnlUsd, 0);
+        const realized = num(acc.dailyRealizedPnlUsd, 0) + uPnl;
+        const hasBal = typeof acc.balanceUsd === 'number' && Number.isFinite(acc.balanceUsd);
+        const nextBalance = hasBal ? acc.balanceUsd + uPnl : acc.balanceUsd;
         return {
           ...acc,
           side: 'flat',
@@ -147,7 +171,9 @@ export function applyAccountAction(accounts, action) {
           entryPrice: null,
           stopPrice: null,
           unrealizedPnlUsd: 0,
+          realizedPnlUsd: realized,
           dailyRealizedPnlUsd: realized,
+          ...(hasBal ? { balanceUsd: nextBalance, equityUsd: nextBalance } : {}),
           beApplied: false,
         };
       });
@@ -158,7 +184,10 @@ export function applyAccountAction(accounts, action) {
       const next = list.map((acc) => {
         if (!isAccountOpen(acc)) return { ...acc };
         affectedIds.push(acc.accountId);
-        const realized = num(acc.dailyRealizedPnlUsd, 0) + num(acc.unrealizedPnlUsd, 0);
+        const uPnl = num(acc.unrealizedPnlUsd, 0);
+        const realized = num(acc.dailyRealizedPnlUsd, 0) + uPnl;
+        const hasBal = typeof acc.balanceUsd === 'number' && Number.isFinite(acc.balanceUsd);
+        const nextBalance = hasBal ? acc.balanceUsd + uPnl : acc.balanceUsd;
         return {
           ...acc,
           side: 'flat',
@@ -166,7 +195,9 @@ export function applyAccountAction(accounts, action) {
           entryPrice: null,
           stopPrice: null,
           unrealizedPnlUsd: 0,
+          realizedPnlUsd: realized,
           dailyRealizedPnlUsd: realized,
+          ...(hasBal ? { balanceUsd: nextBalance, equityUsd: nextBalance } : {}),
           beApplied: false,
         };
       });
@@ -218,6 +249,10 @@ export function createSampleMonitorAccounts() {
       entryPrice: 21450.0,
       markPrice: 21540.0,
       stopPrice: 21400.0,
+      initialCapital: 10000,
+      balanceUsd: 10065.0,
+      equityUsd: 10245.0,
+      realizedPnlUsd: 65.0,
       unrealizedPnlUsd: 180.0,
       dailyRealizedPnlUsd: 65.0,
       beApplied: false,
@@ -236,6 +271,10 @@ export function createSampleMonitorAccounts() {
       entryPrice: 21450.5,
       markPrice: 21540.0,
       stopPrice: 21400.5,
+      initialCapital: 5000,
+      balanceUsd: 5040.0,
+      equityUsd: 5129.5,
+      realizedPnlUsd: 40.0,
       unrealizedPnlUsd: 89.5,
       dailyRealizedPnlUsd: 40.0,
       beApplied: false,
@@ -254,6 +293,10 @@ export function createSampleMonitorAccounts() {
       entryPrice: 6025.0,
       markPrice: 6049.0,
       stopPrice: 6065.0,
+      initialCapital: 5000,
+      balanceUsd: 4985.0,
+      equityUsd: 4961.0,
+      realizedPnlUsd: -15.0,
       unrealizedPnlUsd: -24.0,
       dailyRealizedPnlUsd: -15.0,
       beApplied: false,
@@ -270,6 +313,7 @@ export function createSampleMonitorAccounts() {
 export function buildAccountsFromCopierSettings(copier) {
   const c = copier && typeof copier === 'object' ? copier : {};
   const masterId = c.masterAccountId || 'master';
+  const masterEq = Math.max(0, num(c.masterEquity, 0));
   const rows = [
     {
       accountId: masterId,
@@ -282,6 +326,10 @@ export function buildAccountsFromCopierSettings(copier) {
       entryPrice: null,
       markPrice: null,
       stopPrice: null,
+      initialCapital: masterEq,
+      balanceUsd: masterEq,
+      equityUsd: masterEq,
+      realizedPnlUsd: 0,
       unrealizedPnlUsd: 0,
       dailyRealizedPnlUsd: 0,
       beApplied: false,
@@ -292,6 +340,7 @@ export function buildAccountsFromCopierSettings(copier) {
   ];
   const followers = Array.isArray(c.followers) ? c.followers : [];
   for (const f of followers) {
+    const fEq = Math.max(0, num(f.equity, 0));
     rows.push({
       accountId: f.accountId || 'follower',
       name: f.label || f.accountId || 'follower',
@@ -303,6 +352,10 @@ export function buildAccountsFromCopierSettings(copier) {
       entryPrice: null,
       markPrice: null,
       stopPrice: null,
+      initialCapital: fEq,
+      balanceUsd: fEq,
+      equityUsd: fEq,
+      realizedPnlUsd: 0,
       unrealizedPnlUsd: 0,
       dailyRealizedPnlUsd: 0,
       beApplied: false,

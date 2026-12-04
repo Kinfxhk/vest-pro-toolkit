@@ -74,6 +74,10 @@ function main() {
   if (chromeManifest.version !== firefoxManifest.version || chromeManifest.version !== pkg.version) {
     throw new Error(`Version mismatch: manifest.json (${chromeManifest.version}), manifest.firefox.json (${firefoxManifest.version}), package.json (${pkg.version})`);
   }
+  const constantsSrc = readFileSync(join(ROOT, 'src/shared/constants.js'), 'utf8');
+  if (!constantsSrc.includes(`EXT_VERSION = '${chromeManifest.version}'`)) {
+    throw new Error(`Version mismatch: src/shared/constants.js EXT_VERSION does not match manifest.json (${chromeManifest.version})`);
+  }
   if (!firefoxManifest.browser_specific_settings?.gecko?.id) {
     throw new Error('manifest.firefox.json is missing browser_specific_settings.gecko.id');
   }

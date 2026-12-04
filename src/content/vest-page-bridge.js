@@ -592,6 +592,8 @@
     switch (op) {
       case 'get-active-accounts':
         return { method: 'GET', path: '/v3/capital/accounts/active', useAccountToken: false };
+      case 'get-accounts-balances':
+        return { method: 'GET', path: '/v3/accounts?active=true&limit=500', useAccountToken: false, maxArray: 500 };
       case 'get-opened-positions':
         return { method: 'GET', path: '/v3/positions/opened', useAccountToken: !!p.accountId };
       case 'get-opened-orders':
@@ -740,7 +742,12 @@
         return;
       }
 
-      const data = parsed !== null ? sanitizePayload(parsed) : rawText ? { raw: scrubErrorMessage(rawText) } : null;
+      const data =
+        parsed !== null
+          ? sanitizePayload(parsed, 0, spec.maxArray ? { maxArray: spec.maxArray } : undefined)
+          : rawText
+            ? { raw: scrubErrorMessage(rawText) }
+            : null;
       if (!res.ok) {
         const errMsg = (parsed && (parsed.message || parsed.error)) || `HTTP_${res.status}`;
         reply(reqId, { ok: false, status: res.status, data, error: scrubErrorMessage(errMsg) });

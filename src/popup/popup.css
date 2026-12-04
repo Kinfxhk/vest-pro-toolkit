@@ -246,6 +246,9 @@ h2 { margin: 0 0 6px; font-size: 11.5px; color: var(--accent); text-transform: u
 }
 .seg-btn:hover { color: var(--text); }
 .seg-btn-on { background: var(--accent); color: var(--accent-ink); }
+.device-win-row { margin-top: 4px; gap: 6px; }
+.device-win-btn { padding: 6px 8px; font-size: 11px; border-color: color-mix(in oklch, var(--accent) 42%, transparent); background: var(--accent-soft); color: var(--text); }
+.device-win-btn:hover:not(:disabled) { background: var(--accent); color: var(--accent-ink); }
 
 .terms { margin-top: 10px; max-height: 220px; overflow: auto; border-top: 1px solid var(--border); padding-top: 6px; }
 .terms h3 { margin: 8px 0 3px; font-size: 12px; color: var(--accent); }

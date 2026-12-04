@@ -29,6 +29,12 @@
       <div id="theme-grid" class="theme-grid" role="group"></div>
       <div class="sub-label" data-i18n="viewport.label">Viewport Mode</div>
       <div id="viewport-seg" class="seg" role="group"></div>
+      <div class="sub-label" data-i18n="viewport.realWindowLabel">Real Responsive Window</div>
+      <div class="row device-win-row">
+        <button id="open-mobile-window" class="btn device-win-btn" type="button" data-i18n="viewport.openMobileWindow">Real Mobile Window (390×844)</button>
+        <button id="open-tablet-window" class="btn device-win-btn" type="button" data-i18n="viewport.openTabletWindow">Real Tablet Window (768×1024)</button>
+      </div>
+      <p class="hint" data-i18n="viewport.realWindowHint"></p>
       <p class="hint" data-i18n="viewport.shortcutHint">Shortcut: Alt+V to cycle Desktop / Tablet / Mobile</p>
       <div class="sub-label" data-i18n="tweaks.title">Non-Destructive UI Tweaks</div>
       <label class="toggle"><input type="checkbox" data-tweak="compactMode" /><span data-i18n="tweaks.compactMode">Compact Mode (tighter padding, more chart height)</span></label>
@@ -37,6 +43,8 @@
 
     <section class="card">
       <h2 data-i18n="popup.features">Features</h2>
+      <label class="toggle"><input type="checkbox" data-feature="floatingCapsule" /><span data-i18n="popup.feat.floatingCapsule">Persistent Floating Capsule (KINFX · Vest)</span></label>
+      <p class="hint" data-i18n="popup.feat.floatingCapsuleHint"></p>
       <label class="toggle"><input type="checkbox" data-flag="hudVisible" /><span data-i18n="popup.feat.hudVisible">Floating HUD Window</span></label>
       <button id="restore-hud" class="btn primary restore-btn" type="button" data-i18n="hud.restore" hidden>Restore Floating HUD</button>
       <label class="toggle"><input type="checkbox" data-flag="riskPanelEnabled" /><span data-i18n="popup.feat.risk">Risk Calculator HUD</span></label>
@@ -157,7 +165,7 @@
       <div data-i18n="popup.privacyNote"></div>
       <div data-i18n="legal.hkCompliance"></div>
       <div data-i18n="legal.mtCompact"></div>
-      <div class="ver">v1.2.4-beta.1 · MIT</div>
+      <div class="ver">v1.2.7-beta.1 · MIT</div>
     </footer>
     <script type="module" src="popup.js"></script>
   </body>

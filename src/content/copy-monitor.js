@@ -1,12 +1,25 @@
-// Independent Floating "Trade Copy Monitor" Window.
-// Supports 3 modes (Expanded / Mini Pill / Hidden), draggable saved position, combined Total uPnL,
-// Live Vest v3 polling (5s, paused when tab hidden, backoff on errors) + 1-click Live/Dry-Run switch,
+// Independent Floating "Trade Copy Monitor" Window (v1.2.7-beta.1 Dynamic Island UX).
+// Supports Dynamic Island collapsed pill (top-header slot), transient Hover Preview with 260ms leave grace,
+// Click-to-Pin expanded floating window, full free dragging with saved coordinates, and 1-click Re-Dock to Header.
+// Live Vest v3 polling (configurable 1-30s, paused when tab hidden, backoff on errors) + 1-click Live/Dry-Run switch,
 // All BE, 2-click 4s-confirm Flatten All, per-account BE / 2-click Close / Pause / Daily Max Loss & Profit Lock Guards,
 // and seamless Dry-Run sample fallback when Dry-Run or logged out. Pure DOM construction, zero top-level DOM/chrome access.
-import { DEFAULT_THEME, DEFAULT_COPY_MONITOR_MODE } from '../shared/constants.js';
+import {
+  DEFAULT_THEME,
+  DEFAULT_COPY_MONITOR_MODE,
+  COPY_MONITOR_POLL_PRESETS,
+  DEFAULT_COPY_MONITOR_POLL_SEC,
+  ZERO_OBSTRUCTION_LAYOUT,
+} from '../shared/constants.js';
 import { t } from '../shared/i18n.js';
 import { fmtUsd, fmtNum, fmtQty, parseNumber } from '../shared/format.js';
-import { buildExecutionModePatch, buildFeatureTogglePatch, isFeatureActive, isCopierLive } from '../shared/settings.js';
+import {
+  buildExecutionModePatch,
+  buildFeatureTogglePatch,
+  isFeatureActive,
+  isCopierLive,
+  sanitizeCopyMonitorPollSec,
+} from '../shared/settings.js';
 import {
   summarizeAccounts,
   applyAccountAction,
@@ -25,9 +38,225 @@ import {
 
 const DRAG_THRESHOLD_PX = 4;
 const CONFIRM_TIMEOUT_MS = 4000;
-const BASE_POLL_MS = 5000;
 const MAX_POLL_BACKOFF_MS = 30000;
+const POST_CLOSE_POLL_DELAY_MS = 1200;
 const TICKER_CACHE_TTL_MS = 15000;
+export const DYNAMIC_ISLAND_LEAVE_DELAY_MS = 260;
+
+/**
+ * Pure zero-obstruction default dock coordinates for Copy Monitor (unit-testable in Node).
+ * - 'mini' docks in Vest's empty top header dead-space (top: 9px, left: 730px, height: 34px) on desktop >= 1200px.
+ * - 'expanded' docks at bottom-left above footer (bottom: 44px, left: 72px) so TradingView candles stay unobstructed.
+ */
+export function getCopyMonitorDefaultDock(monitorMode = DEFAULT_COPY_MONITOR_MODE, viewportWidth = 1440) {
+  const isDesktop = typeof viewportWidth === 'number' && viewportWidth >= ZERO_OBSTRUCTION_LAYOUT.desktopMinWidth;
+  if (monitorMode === 'mini') {
+    return isDesktop ? ZERO_OBSTRUCTION_LAYOUT.copyMonitorMini.desktop : ZERO_OBSTRUCTION_LAYOUT.copyMonitorMini.narrow;
+  }
+  return isDesktop ? ZERO_OBSTRUCTION_LAYOUT.copyMonitorExpanded.desktop : ZERO_OBSTRUCTION_LAYOUT.copyMonitorExpanded.narrow;
+}
+
+/**
+ * Compute viewport-safe offset for the Hover Preview panel relative to the Dynamic Island pill (pure, unit-testable).
+ * Opens cleanly below the pill by default; flips above if near viewport bottom; clamps horizontally to stay onscreen.
+ */
+export function computePreviewPanelOffset({
+  pillRect = { left: 730, top: 9, width: 260, height: 34, bottom: 43 },
+  panelWidth = 600,
+  panelHeight = 340,
+  viewportWidth = 1440,
+  viewportHeight = 860,
+  gap = 8,
+  margin = 12,
+} = {}) {
+  const safeVw = Math.max(320, Number(viewportWidth) || 1440);
+  const safeVh = Math.max(320, Number(viewportHeight) || 860);
+  const effectiveW = Math.min(Math.max(240, Number(panelWidth) || 600), safeVw - margin * 2);
+  const effectiveH = Math.max(120, Number(panelHeight) || 340);
+  const pLeft = Number(pillRect?.left) || 0;
+  const pTop = Number(pillRect?.top) || 0;
+  const pHeight = Number(pillRect?.height) || 34;
+  const pBottom = typeof pillRect?.bottom === 'number' ? pillRect.bottom : pTop + pHeight;
+
+  const maxAbsLeft = Math.max(margin, safeVw - effectiveW - margin);
+  const clampedAbsLeft = Math.min(Math.max(pLeft, margin), maxAbsLeft);
+  const left = Math.round(clampedAbsLeft - pLeft);
+
+  const spaceBelow = safeVh - pBottom - gap - margin;
+  const spaceAbove = pTop - gap - margin;
+  const placement = spaceBelow >= effectiveH || spaceBelow >= spaceAbove ? 'below' : 'above';
+
+  return {
+    left,
+    gap,
+    placement,
+  };
+}
+
+/**
+ * Pure Dynamic Island state machine for Copy Monitor (unit-testable in Node).
+ * Manages:
+ * - Collapsed Island (`mode: 'mini', hoverPreview: false`) -> `visualMode: 'island'`
+ * - Transient Hover Preview (`mode: 'mini', hoverPreview: true`) -> `visualMode: 'preview'`
+ * - Pinned Floating Window (`mode: 'expanded'`) -> `visualMode: 'pinned'`
+ * - 260ms grace-delay leave collapse with re-enter cancel and active-interaction / drag guards
+ * - 1-click Dock to Header reset (`copyMonitorPosition: null, copyMonitorMode: 'mini'`)
+ */
+export function createDynamicIslandState({
+  mode: initialMode = DEFAULT_COPY_MONITOR_MODE,
+  position: initialPosition = null,
+  leaveDelayMs = DYNAMIC_ISLAND_LEAVE_DELAY_MS,
+  setTimer = (fn, ms) => setTimeout(fn, ms),
+  clearTimer = (id) => clearTimeout(id),
+  onChange = () => {},
+} = {}) {
+  let mode = initialMode === 'expanded' ? 'expanded' : initialMode === 'hidden' ? 'hidden' : 'mini';
+  let hoverPreview = false;
+  let pointerInside = false;
+  let interacting = false;
+  let dragging = false;
+  let position = initialPosition || null;
+  let leaveTimer = null;
+
+  function getVisualMode() {
+    if (mode === 'hidden') return 'hidden';
+    if (mode === 'expanded') return 'pinned';
+    return hoverPreview ? 'preview' : 'island';
+  }
+
+  function getState() {
+    return {
+      mode,
+      hoverPreview,
+      visualMode: getVisualMode(),
+      pointerInside,
+      interacting,
+      dragging,
+      position,
+      hasPendingLeaveTimer: leaveTimer !== null,
+    };
+  }
+
+  function cancelLeaveTimer() {
+    if (leaveTimer !== null) {
+      clearTimer(leaveTimer);
+      leaveTimer = null;
+    }
+  }
+
+  function scheduleLeaveCollapse() {
+    cancelLeaveTimer();
+    if (mode !== 'mini' || !hoverPreview) return;
+    if (pointerInside || dragging || interacting) return;
+    leaveTimer = setTimer(() => {
+      leaveTimer = null;
+      if (pointerInside || dragging || interacting || mode !== 'mini' || !hoverPreview) return;
+      hoverPreview = false;
+      onChange('hover_collapse', getState());
+    }, leaveDelayMs);
+  }
+
+  return {
+    getState,
+    cancelLeaveTimer,
+    enterHover() {
+      pointerInside = true;
+      cancelLeaveTimer();
+      if (mode === 'mini' && !dragging && !hoverPreview) {
+        hoverPreview = true;
+        onChange('hover_open', getState());
+      }
+      return getState();
+    },
+    leaveHover({ isInteractiveActive = false } = {}) {
+      pointerInside = false;
+      if (mode !== 'mini' || !hoverPreview) {
+        cancelLeaveTimer();
+        return getState();
+      }
+      if (dragging || interacting || isInteractiveActive) {
+        cancelLeaveTimer();
+        return getState();
+      }
+      scheduleLeaveCollapse();
+      return getState();
+    },
+    setInteracting(active) {
+      interacting = Boolean(active);
+      if (interacting) {
+        cancelLeaveTimer();
+      } else if (!pointerInside && !dragging && mode === 'mini' && hoverPreview) {
+        scheduleLeaveCollapse();
+      }
+      return getState();
+    },
+    setDragging(active) {
+      dragging = Boolean(active);
+      if (dragging) {
+        cancelLeaveTimer();
+      }
+      return getState();
+    },
+    pinExpanded() {
+      cancelLeaveTimer();
+      mode = 'expanded';
+      hoverPreview = false;
+      const state = getState();
+      onChange('pin', state);
+      return {
+        settingsPatch: { copyMonitorMode: 'expanded' },
+        state,
+      };
+    },
+    collapseToMini() {
+      cancelLeaveTimer();
+      mode = 'mini';
+      hoverPreview = false;
+      const state = getState();
+      onChange('mini', state);
+      return {
+        settingsPatch: { copyMonitorMode: 'mini' },
+        state,
+      };
+    },
+    setPosition(nextPos) {
+      position = nextPos || null;
+      return getState();
+    },
+    dockToHeader() {
+      cancelLeaveTimer();
+      position = null;
+      mode = 'mini';
+      hoverPreview = false;
+      dragging = false;
+      interacting = false;
+      const state = getState();
+      onChange('dock_header', state);
+      return {
+        settingsPatch: { copyMonitorMode: 'mini', copyMonitorPosition: null },
+        state,
+      };
+    },
+    syncFromSettings({ copyMonitorMode, copyMonitorPosition } = {}) {
+      const nextMode = copyMonitorMode === 'expanded' ? 'expanded' : copyMonitorMode === 'hidden' ? 'hidden' : 'mini';
+      mode = nextMode;
+      if (mode !== 'mini') {
+        cancelLeaveTimer();
+        hoverPreview = false;
+      }
+      position = copyMonitorPosition || null;
+      return getState();
+    },
+    destroy() {
+      cancelLeaveTimer();
+    },
+  };
+}
+
+function isInteractiveControl(el) {
+  const tag = el?.tagName?.toUpperCase?.();
+  return tag === 'SELECT' || tag === 'INPUT' || tag === 'TEXTAREA';
+}
 
 /**
  * Create the floating Trade Copy Monitor controller.
@@ -38,25 +267,51 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
   let settings = null;
   let root = null;
   let localPosition = null;
-  let mode = DEFAULT_COPY_MONITOR_MODE; // 'expanded' | 'mini' | 'hidden'
   let sampleAccounts = createSampleMonitorAccounts();
   let liveAccounts = [];
   let hasFetchedLiveData = false;
   let liveConnected = false;
   let pollTimer = null;
+  let postClosePollTimer = null;
   let pollInFlight = false;
   let consecutiveErrors = 0;
   let expandedGuards = new Set(); // accountIds with guard config drawer open
   let cachedTickerPrices = {};
   let lastTickerFetchAt = 0;
+  let justOpenedPreview = false;
+  let deferredPollRender = false;
 
   // 2-click safety confirm state (4s auto-reset)
   let flattenArmed = false;
   let flattenTimer = null;
   const closeArmed = new Map(); // accountId -> timeoutId
 
+  const island = createDynamicIslandState({
+    mode: DEFAULT_COPY_MONITOR_MODE,
+    leaveDelayMs: DYNAMIC_ISLAND_LEAVE_DELAY_MS,
+    onChange(reason) {
+      if (reason === 'hover_open') {
+        justOpenedPreview = true;
+        render();
+        justOpenedPreview = false;
+      } else if (reason === 'hover_collapse') {
+        render();
+      }
+    },
+  });
+
   const loc = () => settings?.locale || 'zh-HK';
   const tr = (k, v) => t(loc(), k, v);
+
+  function getMode() {
+    return island.getState().mode;
+  }
+
+  function isInteractiveControlFocused() {
+    const active = globalThis.document?.activeElement;
+    if (!active || !root || !isInteractiveControl(active)) return false;
+    return typeof root.contains === 'function' ? root.contains(active) : false;
+  }
 
   function isLiveRequested() {
     if (!settings) return false;
@@ -91,18 +346,37 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
     closeArmed.clear();
   }
 
+  function getPollSec() {
+    return sanitizeCopyMonitorPollSec(settings?.copyMonitorPollSec ?? DEFAULT_COPY_MONITOR_POLL_SEC);
+  }
+
+  function getPollMs() {
+    return Math.max(1000, getPollSec() * 1000);
+  }
+
   function stopPolling() {
     if (pollTimer) clearTimeout(pollTimer);
     pollTimer = null;
   }
 
-  function scheduleNextPoll(delayMs = BASE_POLL_MS) {
+  function clearPostClosePoll() {
+    if (postClosePollTimer) clearTimeout(postClosePollTimer);
+    postClosePollTimer = null;
+  }
+
+  function scheduleNextPoll(delayMs = getPollMs()) {
     stopPolling();
     if (!root || !isLiveRequested() || !liveAdapter) return;
     if (globalThis.document?.hidden) return;
     pollTimer = setTimeout(() => {
       void pollLiveData();
     }, delayMs);
+  }
+
+  function getBackoffDelayMs(errCount) {
+    const baseMs = getPollMs();
+    const maxMs = Math.max(MAX_POLL_BACKOFF_MS, baseMs);
+    return Math.min(baseMs * 2 ** errCount, maxMs);
   }
 
   function buildLivePricesMap() {
@@ -115,26 +389,40 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
     return prices;
   }
 
+  function safePollRender() {
+    if (isInteractiveControlFocused()) {
+      deferredPollRender = true;
+      return;
+    }
+    deferredPollRender = false;
+    render();
+  }
+
   async function pollLiveData() {
     if (pollInFlight || !root || !liveAdapter || !isLiveRequested()) return;
     if (globalThis.document?.hidden) return;
     pollInFlight = true;
     try {
-      const acctRes = await liveAdapter.fetchActiveAccounts();
+      const [acctRes, balancesRes] = await Promise.all([
+        liveAdapter.fetchActiveAccounts(),
+        typeof liveAdapter.fetchAccountBalances === 'function'
+          ? liveAdapter.fetchAccountBalances().catch(() => null)
+          : Promise.resolve(null),
+      ]);
 
       if (acctRes?.status === 401 || acctRes?.error === 'NO_VEST_SESSION') {
         liveConnected = false;
         hasFetchedLiveData = false;
         setHasSession(false);
         consecutiveErrors = Math.min(consecutiveErrors + 1, 3);
-        render();
-        scheduleNextPoll(Math.min(BASE_POLL_MS * 2 ** consecutiveErrors, MAX_POLL_BACKOFF_MS));
+        safePollRender();
+        scheduleNextPoll(getBackoffDelayMs(consecutiveErrors));
         return;
       }
 
       if (!acctRes?.ok) {
         consecutiveErrors += 1;
-        scheduleNextPoll(Math.min(BASE_POLL_MS * 2 ** consecutiveErrors, MAX_POLL_BACKOFF_MS));
+        scheduleNextPoll(getBackoffDelayMs(consecutiveErrors));
         return;
       }
 
@@ -165,7 +453,11 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
         acctRes.data,
         mergedPositions,
         settings.copier,
-        { livePricesBySymbol, activeAccountId },
+        {
+          livePricesBySymbol,
+          activeAccountId,
+          balancesResp: balancesRes?.ok ? balancesRes.data : null,
+        },
       );
       if (normalized.length > 0) {
         liveAccounts = normalized;
@@ -189,11 +481,11 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
         }
       }
 
-      render();
-      scheduleNextPoll(BASE_POLL_MS);
+      safePollRender();
+      scheduleNextPoll(getPollMs());
     } catch {
       consecutiveErrors += 1;
-      scheduleNextPoll(Math.min(BASE_POLL_MS * 2 ** consecutiveErrors, MAX_POLL_BACKOFF_MS));
+      scheduleNextPoll(getBackoffDelayMs(consecutiveErrors));
     } finally {
       pollInFlight = false;
     }
@@ -218,12 +510,13 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
       root.style.bottom = '';
       return;
     }
+    const mode = getMode();
     const rect = root.getBoundingClientRect?.() || {
-      width: mode === 'mini' ? 280 : 520,
-      height: mode === 'mini' ? 36 : 320,
+      width: mode === 'mini' ? 280 : 560,
+      height: mode === 'mini' ? 34 : 320,
     };
-    const w = rect.width || (mode === 'mini' ? 280 : 520);
-    const hVal = rect.height || (mode === 'mini' ? 36 : 320);
+    const w = rect.width || (mode === 'mini' ? 280 : 560);
+    const hVal = rect.height || (mode === 'mini' ? 34 : 320);
     const clamped = clampHudPosition(pos, {
       viewportWidth: globalThis.window?.innerWidth || 1512,
       viewportHeight: globalThis.window?.innerHeight || 770,
@@ -233,6 +526,7 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
     });
     if (!clamped) return;
     localPosition = clamped;
+    island.setPosition(clamped);
     root.dataset.positioned = '1';
     root.style.left = `${clamped.x}px`;
     root.style.top = `${clamped.y}px`;
@@ -240,33 +534,60 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
     root.style.bottom = 'auto';
   }
 
-  function attachDrag(handleEl, { onClick } = {}) {
+  function positionPreviewPanel(previewEl) {
+    if (!root || !previewEl) return;
+    const pillEl = root.querySelector?.('.vpt-cm-pill') || root;
+    const pillRect = pillEl.getBoundingClientRect?.() || { left: 730, top: 9, width: 260, height: 34, bottom: 43 };
+    const panelRect = previewEl.getBoundingClientRect?.() || { width: 600, height: 320 };
+    const offset = computePreviewPanelOffset({
+      pillRect,
+      panelWidth: panelRect.width || 600,
+      panelHeight: panelRect.height || 320,
+      viewportWidth: globalThis.window?.innerWidth || 1440,
+      viewportHeight: globalThis.window?.innerHeight || 860,
+      gap: 8,
+      margin: 12,
+    });
+    previewEl.style.left = `${offset.left}px`;
+    if (offset.placement === 'above') {
+      previewEl.dataset.placement = 'above';
+      previewEl.style.top = 'auto';
+      previewEl.style.bottom = '100%';
+    } else {
+      previewEl.dataset.placement = 'below';
+      previewEl.style.top = '100%';
+      previewEl.style.bottom = 'auto';
+    }
+  }
+
+  function attachDrag(handleEl, { onClick, promotePreviewOnDrag = false } = {}) {
     let dragging = false;
     let moved = false;
-    let pointerId = null;
     let startX = 0;
     let startY = 0;
     let origX = 0;
     let origY = 0;
 
+    const detachWinListeners = () => {
+      globalThis.window?.removeEventListener?.('pointermove', onPointerMove);
+      globalThis.window?.removeEventListener?.('pointerup', finish);
+      globalThis.window?.removeEventListener?.('pointercancel', finish);
+    };
+
     const onPointerDown = (e) => {
       if (e.button !== undefined && e.button !== 0) return;
       if (e.target?.closest?.('button, input, select')) return;
-      const rect = root.getBoundingClientRect();
+      const anchorEl = promotePreviewOnDrag ? handleEl.closest?.('.vpt-cm-preview-card') || root : root;
+      const rect = anchorEl.getBoundingClientRect();
       dragging = true;
       moved = false;
-      pointerId = e.pointerId;
       startX = e.clientX;
       startY = e.clientY;
       origX = rect.left;
       origY = rect.top;
-      if (typeof handleEl.setPointerCapture === 'function' && pointerId !== undefined) {
-        try {
-          handleEl.setPointerCapture(pointerId);
-        } catch {
-          /* ignore */
-        }
-      }
+      globalThis.window?.addEventListener?.('pointermove', onPointerMove);
+      globalThis.window?.addEventListener?.('pointerup', finish);
+      globalThis.window?.addEventListener?.('pointercancel', finish);
     };
 
     const onPointerMove = (e) => {
@@ -275,23 +596,27 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
       const dy = e.clientY - startY;
       if (!moved && Math.hypot(dx, dy) > DRAG_THRESHOLD_PX) {
         moved = true;
-        root.classList.add('vpt-dragging');
+        island.setDragging(true);
+        if (promotePreviewOnDrag && getMode() === 'mini') {
+          const { settingsPatch } = island.pinExpanded();
+          settings = settings ? { ...settings, ...settingsPatch } : settings;
+          saveSettings(settingsPatch);
+          render();
+        }
+        root?.classList.add('vpt-dragging');
       }
       if (!moved) return;
       applyPosition({ x: origX + dx, y: origY + dy });
+      const previewEl = root?.querySelector?.('.vpt-cm-preview-panel');
+      if (previewEl) positionPreviewPanel(previewEl);
     };
 
     const finish = (e) => {
       if (!dragging) return;
       dragging = false;
-      root.classList.remove('vpt-dragging');
-      if (typeof handleEl.releasePointerCapture === 'function' && pointerId !== undefined) {
-        try {
-          handleEl.releasePointerCapture(pointerId);
-        } catch {
-          /* ignore */
-        }
-      }
+      detachWinListeners();
+      island.setDragging(false);
+      root?.classList.remove('vpt-dragging');
       if (moved) {
         if (localPosition) saveSettings({ copyMonitorPosition: localPosition });
       } else if (onClick) {
@@ -300,9 +625,6 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
     };
 
     handleEl.addEventListener('pointerdown', onPointerDown);
-    handleEl.addEventListener('pointermove', onPointerMove);
-    handleEl.addEventListener('pointerup', finish);
-    handleEl.addEventListener('pointercancel', finish);
   }
 
   function persistFollowerGuardPatch(accountId, patch) {
@@ -388,11 +710,20 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
       } else if (action.type === 'flatten_all') {
         showToast({ message: tr('cm.toast.flattenedLive', { n: okCount }), tone: 'success', timeoutMs: 4000 });
       }
-      // Optimistically reflect state then re-poll authoritative Vest positions
+      // Optimistically reflect state then re-poll authoritative Vest positions & server balances
       const res = applyAccountAction(currentAccounts, action);
       setActiveAccounts(res.accounts);
       render();
-      void pollLiveData();
+      if (action.type === 'close' || action.type === 'flatten_all') {
+        stopPolling();
+        clearPostClosePoll();
+        postClosePollTimer = setTimeout(() => {
+          postClosePollTimer = null;
+          void pollLiveData();
+        }, POST_CLOSE_POLL_DELAY_MS);
+      } else {
+        void pollLiveData();
+      }
     } else if (lastErr) {
       showToast({ message: tr('cm.toast.actionFailed', { error: lastErr }), timeoutMs: 4000 });
     }
@@ -495,13 +826,36 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
     dispatchAction({ type: 'close', accountId });
   }
 
+  function pinExpanded() {
+    const { settingsPatch } = island.pinExpanded();
+    settings = settings ? { ...settings, ...settingsPatch } : settings;
+    saveSettings(settingsPatch);
+    render();
+    if (localPosition) applyPosition(localPosition);
+  }
+
+  function dockToHeader() {
+    const { settingsPatch } = island.dockToHeader();
+    localPosition = null;
+    settings = settings ? { ...settings, ...settingsPatch } : settings;
+    saveSettings(settingsPatch);
+    applyPosition(null);
+    render();
+  }
+
   function setMode(nextMode) {
     if (nextMode === 'hidden') {
+      island.cancelLeaveTimer();
       saveSettings(buildFeatureTogglePatch(settings, 'copyMonitorEnabled', false));
       return;
     }
-    mode = nextMode;
-    saveSettings({ copyMonitorMode: nextMode });
+    if (nextMode === 'expanded') {
+      pinExpanded();
+      return;
+    }
+    const { settingsPatch } = island.collapseToMini();
+    settings = settings ? { ...settings, ...settingsPatch } : settings;
+    saveSettings(settingsPatch);
     render();
     if (localPosition) applyPosition(localPosition);
   }
@@ -573,13 +927,35 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
     );
 
     const entryDecimals = acc.entryPrice >= 100 ? 2 : 4;
-    const detailLine = h(
-      'div',
-      { class: 'vpt-cm-meta' },
-      acc.isOpen
-        ? `${tr('cm.entry')} ${fmtNum(acc.entryPrice, entryDecimals)}${acc.stopPrice ? ` · ${tr('cm.stop')} ${fmtNum(acc.stopPrice, entryDecimals)}` : ''}`
-        : `${tr('cm.dailyPnl')} ${fmtUsd(acc.guard.effectiveDailyPnl, { sign: true })}`,
+    const equityVal =
+      typeof acc.equityUsd === 'number' && Number.isFinite(acc.equityUsd)
+        ? acc.equityUsd
+        : typeof acc.balanceUsd === 'number' && Number.isFinite(acc.balanceUsd)
+          ? acc.balanceUsd
+          : 0;
+    const rawRealized =
+      typeof acc.realizedPnlUsd === 'number' && Number.isFinite(acc.realizedPnlUsd)
+        ? acc.realizedPnlUsd
+        : acc.guard.effectiveDailyPnl;
+    const displayRealized = Math.abs(rawRealized) < 0.005 ? 0 : rawRealized;
+    const realizedCls = displayRealized > 0 ? 'vpt-pos' : displayRealized < 0 ? 'vpt-neg' : 'vpt-muted';
+    const realizedText = displayRealized === 0 ? '$0.00' : fmtUsd(displayRealized, { sign: true });
+
+    const finLine = h(
+      'span',
+      { class: 'vpt-cm-acct-fin' },
+      h('span', { class: 'vpt-cm-equity' }, `${tr('cm.balance')} ${fmtUsd(equityVal)}`),
+      h('span', { class: 'vpt-cm-fin-sep' }, '·'),
+      h('span', { class: `vpt-cm-realized ${realizedCls}` }, `${tr('cm.realized')} ${realizedText}`),
     );
+
+    const openDetailLine = acc.isOpen
+      ? h(
+          'div',
+          { class: 'vpt-cm-meta' },
+          `${tr('cm.entry')} ${fmtNum(acc.entryPrice, entryDecimals)}${acc.stopPrice ? ` · ${tr('cm.stop')} ${fmtNum(acc.stopPrice, entryDecimals)}` : ''}`,
+        )
+      : null;
 
     const rowMain = h(
       'div',
@@ -588,7 +964,8 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
         'div',
         { class: 'vpt-cm-col-acct' },
         h('div', { class: 'vpt-cm-acct-top' }, h('span', { class: 'vpt-cm-acct-name' }, acc.name || acc.accountId), h('span', { class: `vpt-cm-role ${roleCls}` }, tr(acc.role === 'master' ? 'cm.role.master' : 'cm.role.follower'))),
-        h('div', { class: 'vpt-cm-acct-sub' }, stateBadge, detailLine),
+        h('div', { class: 'vpt-cm-acct-sub' }, stateBadge, finLine),
+        openDetailLine,
       ),
       h(
         'div',
@@ -642,17 +1019,7 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
     return h('div', { class: `vpt-cm-row ${acc.guard.protected ? 'vpt-cm-row-protected' : ''}` }, rowMain, guardDrawer);
   }
 
-  function render() {
-    if (!root || !settings) return;
-    root.textContent = '';
-    root.dataset.vptTheme = settings.theme || DEFAULT_THEME;
-    root.classList.toggle('vpt-cm-mini', mode === 'mini');
-
-    const summary = summarizeAccounts(getActiveAccounts());
-    const totalPnlText = fmtUsd(summary.totalUnrealizedPnlUsd, { sign: true });
-    const totalPnlCls = summary.totalUnrealizedPnlUsd > 0 ? 'vpt-pos' : summary.totalUnrealizedPnlUsd < 0 ? 'vpt-neg' : '';
-    const isLive = isLiveRequested();
-
+  function buildPanelContents({ summary, totalPnlText, totalPnlCls, totalRealizedText, totalRealizedCls, totalEquityText, isLive, pollSec, isPreview }) {
     const modeBadgeBtn = h(
       'button',
       {
@@ -664,100 +1031,143 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
       isLive ? 'LIVE' : 'DRY-RUN',
     );
 
-    if (mode === 'mini') {
-      const pill = h(
-        'div',
-        { class: 'vpt-cm-pill', title: tr('hud.capsule.dragHint') },
-        h('span', { class: `vpt-cm-sync-dot ${isLive ? 'vpt-cm-dot-live' : 'vpt-cm-dot-dry'}` }),
-        h('span', { class: 'vpt-cm-pill-label' }, `${tr('cm.totalUpnl')}: `),
-        h('span', { class: `vpt-cm-pill-pnl ${totalPnlCls}` }, totalPnlText),
-        h('span', { class: 'vpt-cm-pill-sep' }, '·'),
-        h('span', { class: 'vpt-cm-pill-cnt' }, tr('cm.accountsCount', { n: summary.accountCount })),
-        modeBadgeBtn,
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'vpt-icon-btn',
-            title: tr('cm.mode.expanded'),
-            onClick: () => setMode('expanded'),
-          },
-          '▾',
-        ),
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'vpt-icon-btn',
-            title: tr('cm.mode.hide'),
-            onClick: () => setMode('hidden'),
-          },
-          '×',
-        ),
-      );
-      attachDrag(pill, { onClick: () => setMode('expanded') });
-      root.append(pill);
-      applyPosition(localPosition);
-      return;
-    }
+    const pollOptions = COPY_MONITOR_POLL_PRESETS.includes(pollSec)
+      ? [...COPY_MONITOR_POLL_PRESETS]
+      : [...COPY_MONITOR_POLL_PRESETS, pollSec].sort((a, b) => a - b);
+    const pollSelect = h(
+      'select',
+      {
+        class: 'vpt-cm-poll-select',
+        title: tr('cm.pollInterval'),
+        'aria-label': tr('cm.pollInterval'),
+        onChange: (e) => {
+          const nextSec = sanitizeCopyMonitorPollSec(Number(e.target.value));
+          settings = { ...settings, copyMonitorPollSec: nextSec };
+          saveSettings({ copyMonitorPollSec: nextSec });
+          island.setInteracting(false);
+          render();
+          if (isLiveRequested() && liveAdapter && !pollInFlight) {
+            scheduleNextPoll(getPollMs());
+          }
+        },
+      },
+      ...pollOptions.map((sec) => h('option', { value: String(sec), selected: sec === pollSec }, `${sec}s`)),
+    );
+    pollSelect.value = String(pollSec);
 
-    // Expanded view
+    const statusBadge = isPreview
+      ? h(
+          'button',
+          {
+            type: 'button',
+            class: 'vpt-btn vpt-btn-xs vpt-cm-pin-btn',
+            title: tr('cm.hoverPreviewHint'),
+            onClick: pinExpanded,
+          },
+          `📌 ${tr('cm.mode.expanded')}`,
+        )
+      : h('span', { class: 'vpt-cm-pinned-badge' }, `📌 ${tr('cm.pinned')}`);
+
+    const dockHeaderBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'vpt-btn vpt-btn-xs vpt-btn-ghost vpt-cm-dock-btn',
+        title: tr('cm.dockHeader'),
+        onClick: dockToHeader,
+      },
+      `⌖ ${tr('cm.dockHeader')}`,
+    );
+
     const header = h(
       'div',
       { class: 'vpt-cm-header', title: tr('hud.capsule.dragHint') },
       h(
         'div',
-        { class: 'vpt-cm-head-left' },
-        h('span', { class: 'vpt-cm-title' }, tr('cm.title')),
-        modeBadgeBtn,
-        h('span', { class: `vpt-cm-total-pnl ${totalPnlCls}` }, `${tr('cm.totalUpnl')}: ${totalPnlText}`),
+        { class: 'vpt-cm-head-row' },
+        h(
+          'div',
+          { class: 'vpt-cm-head-left' },
+          h('span', { class: 'vpt-cm-title' }, tr('cm.title')),
+          modeBadgeBtn,
+          pollSelect,
+          statusBadge,
+        ),
+        h(
+          'div',
+          { class: 'vpt-cm-head-actions' },
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'vpt-btn vpt-btn-xs',
+              disabled: summary.openCount === 0,
+              onClick: () => dispatchAction({ type: 'all_be' }),
+            },
+            tr('cm.allBe'),
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              class: `vpt-btn vpt-btn-xs vpt-btn-danger ${flattenArmed ? 'vpt-cm-armed' : ''}`,
+              disabled: summary.openCount === 0,
+              onClick: onFlattenAllClick,
+            },
+            flattenArmed ? tr('cm.confirmFlatten') : tr('cm.flattenAll'),
+          ),
+          dockHeaderBtn,
+          isPreview
+            ? null
+            : h(
+                'button',
+                {
+                  type: 'button',
+                  class: 'vpt-icon-btn',
+                  title: tr('cm.mode.mini'),
+                  onClick: () => setMode('mini'),
+                },
+                '–',
+              ),
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'vpt-icon-btn',
+              title: tr('cm.mode.hide'),
+              onClick: () => setMode('hidden'),
+            },
+            '×',
+          ),
+        ),
       ),
       h(
         'div',
-        { class: 'vpt-cm-head-actions' },
+        { class: 'vpt-cm-summary' },
         h(
-          'button',
-          {
-            type: 'button',
-            class: 'vpt-btn vpt-btn-xs',
-            disabled: summary.openCount === 0,
-            onClick: () => dispatchAction({ type: 'all_be' }),
-          },
-          tr('cm.allBe'),
+          'span',
+          { class: 'vpt-cm-summary-item' },
+          h('span', { class: 'vpt-cm-summary-label' }, `${tr('cm.totalEquity')}:`),
+          h('span', { class: 'vpt-cm-summary-val' }, totalEquityText),
         ),
+        h('span', { class: 'vpt-cm-summary-sep' }, '·'),
         h(
-          'button',
-          {
-            type: 'button',
-            class: `vpt-btn vpt-btn-xs vpt-btn-danger ${flattenArmed ? 'vpt-cm-armed' : ''}`,
-            disabled: summary.openCount === 0,
-            onClick: onFlattenAllClick,
-          },
-          flattenArmed ? tr('cm.confirmFlatten') : tr('cm.flattenAll'),
+          'span',
+          { class: 'vpt-cm-summary-item' },
+          h('span', { class: 'vpt-cm-summary-label' }, `${tr('cm.totalUpnl')}:`),
+          h('span', { class: `vpt-cm-summary-val ${totalPnlCls}` }, totalPnlText),
         ),
+        h('span', { class: 'vpt-cm-summary-sep' }, '·'),
         h(
-          'button',
-          {
-            type: 'button',
-            class: 'vpt-icon-btn',
-            title: tr('cm.mode.mini'),
-            onClick: () => setMode('mini'),
-          },
-          '–',
-        ),
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'vpt-icon-btn',
-            title: tr('cm.mode.hide'),
-            onClick: () => setMode('hidden'),
-          },
-          '×',
+          'span',
+          { class: 'vpt-cm-summary-item' },
+          h('span', { class: 'vpt-cm-summary-label' }, `${tr('cm.totalRealized')}:`),
+          h('span', { class: `vpt-cm-summary-val ${totalRealizedCls}` }, totalRealizedText),
         ),
       ),
+      isPreview ? h('div', { class: 'vpt-cm-preview-hint' }, tr('cm.hoverPreviewHint')) : null,
     );
-    attachDrag(header);
+    attachDrag(header, { promotePreviewOnDrag: isPreview });
 
     const rowsEl = h('div', { class: 'vpt-cm-rows' }, ...summary.accounts.map(renderAccountRow));
 
@@ -805,35 +1215,193 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
 
     let note = null;
     if (isLiveConnected()) {
-      note = h('div', { class: 'vpt-cm-live-note' }, tr('cm.liveNote'));
+      note = h('div', { class: 'vpt-cm-live-note' }, tr('cm.liveNote', { sec: pollSec }));
     } else if (isLive) {
       note = h('div', { class: 'vpt-cm-dry-note' }, tr('cm.liveFallbackNote'));
     } else if (isSamplePreview()) {
       note = h('div', { class: 'vpt-cm-dry-note' }, tr('cm.dryRunNote'));
     }
 
-    root.append(header, note, rowsEl, footer);
+    return [header, note, rowsEl, footer].filter(Boolean);
+  }
+
+  function render() {
+    if (!root || !settings) return;
+    const state = island.getState();
+    const isMini = state.mode === 'mini';
+    const isPreview = state.visualMode === 'preview';
+
+    root.textContent = '';
+    root.dataset.vptTheme = settings.theme || DEFAULT_THEME;
+    root.dataset.vptVisualMode = state.visualMode;
+    root.classList.toggle('vpt-cm-mini', isMini);
+    root.classList.toggle('vpt-cm-preview', isPreview);
+    root.classList.toggle('vpt-cm-pinned', state.visualMode === 'pinned');
+
+    const summary = summarizeAccounts(getActiveAccounts());
+    const rawUpnl = Math.abs(summary.totalUnrealizedPnlUsd) < 0.005 ? 0 : summary.totalUnrealizedPnlUsd;
+    const totalPnlText = rawUpnl === 0 ? '+$0.00' : fmtUsd(rawUpnl, { sign: true });
+    const totalPnlCls = rawUpnl > 0 ? 'vpt-pos' : rawUpnl < 0 ? 'vpt-neg' : 'vpt-muted';
+    const displayTotalRealized = Math.abs(summary.totalRealizedPnlUsd) < 0.005 ? 0 : summary.totalRealizedPnlUsd;
+    const totalRealizedText = displayTotalRealized === 0 ? '$0.00' : fmtUsd(displayTotalRealized, { sign: true });
+    const totalRealizedCls = displayTotalRealized > 0 ? 'vpt-pos' : displayTotalRealized < 0 ? 'vpt-neg' : 'vpt-muted';
+    const totalEquityText = fmtUsd(summary.totalEquityUsd);
+    const isLive = isLiveRequested();
+    const pollSec = getPollSec();
+
+    if (isMini) {
+      const pill = h(
+        'div',
+        {
+          class: `vpt-cm-pill ${isPreview ? 'vpt-cm-pill-active' : ''}`,
+          role: 'button',
+          tabindex: '0',
+          'aria-expanded': isPreview ? 'true' : 'false',
+          title: `${tr('cm.hoverPreviewHint')} · ${tr('hud.capsule.dragHint')}`,
+          onKeyDown: (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              pinExpanded();
+            }
+          },
+        },
+        h(
+          'span',
+          {
+            class: `vpt-cm-island-status ${isLive ? 'vpt-cm-island-live' : 'vpt-cm-island-sim'}`,
+            'data-status': isLive ? 'LIVE' : 'SIM',
+          },
+          h('span', { class: `vpt-cm-sync-dot ${isLive ? 'vpt-cm-dot-live vpt-cm-dot-pulse' : 'vpt-cm-dot-dry'}` }),
+          h('span', { class: 'vpt-cm-island-mode' }, isLive ? 'LIVE' : 'SIM'),
+        ),
+        h('span', { class: 'vpt-cm-pill-sep' }, '·'),
+        h('span', { class: 'vpt-cm-pill-cnt' }, tr('cm.miniCount', { n: summary.accountCount })),
+        h('span', { class: 'vpt-cm-pill-sep' }, '·'),
+        h('span', { class: `vpt-cm-pill-pnl ${totalPnlCls}` }, `uPnL ${totalPnlText}`),
+        h('span', { class: 'vpt-cm-pill-sep' }, '·'),
+        h('span', { class: 'vpt-cm-pill-equity' }, totalEquityText),
+        h(
+          'span',
+          {
+            class: `vpt-cm-pill-chevron ${isPreview ? 'vpt-cm-pill-chevron-open' : ''}`,
+            'aria-hidden': 'true',
+          },
+          '▾',
+        ),
+      );
+      attachDrag(pill, { onClick: pinExpanded });
+      root.append(pill);
+
+      if (isPreview) {
+        const previewNodes = buildPanelContents({
+          summary,
+          totalPnlText,
+          totalPnlCls,
+          totalRealizedText,
+          totalRealizedCls,
+          totalEquityText,
+          isLive,
+          pollSec,
+          isPreview: true,
+        });
+        const previewCard = h('div', { class: 'vpt-cm-preview-card' }, ...previewNodes);
+        const previewPanel = h(
+          'div',
+          {
+            class: `vpt-cm-preview-panel ${justOpenedPreview ? 'vpt-cm-preview-enter' : ''}`,
+            'data-vpt-preview': '1',
+          },
+          previewCard,
+        );
+        root.append(previewPanel);
+        applyPosition(localPosition);
+        positionPreviewPanel(previewPanel);
+        return;
+      }
+
+      applyPosition(localPosition);
+      return;
+    }
+
+    // Expanded / Pinned floating window
+    const panelNodes = buildPanelContents({
+      summary,
+      totalPnlText,
+      totalPnlCls,
+      totalRealizedText,
+      totalRealizedCls,
+      totalEquityText,
+      isLive,
+      pollSec,
+      isPreview: false,
+    });
+    root.append(...panelNodes);
     applyPosition(localPosition);
+  }
+
+  function onRootEnter() {
+    island.enterHover();
+  }
+
+  function onRootLeave() {
+    island.leaveHover({ isInteractiveActive: isInteractiveControlFocused() });
+  }
+
+  function onRootFocusIn(e) {
+    if (isInteractiveControl(e?.target)) {
+      island.setInteracting(true);
+    }
+  }
+
+  function onRootPointerDown(e) {
+    if (isInteractiveControl(e?.target)) {
+      island.setInteracting(true);
+    }
+  }
+
+  function onRootFocusOut(e) {
+    if (isInteractiveControl(e?.relatedTarget)) return;
+    setTimeout(() => {
+      if (isInteractiveControlFocused()) return;
+      island.setInteracting(false);
+      if (deferredPollRender && root) {
+        deferredPollRender = false;
+        render();
+      }
+    }, 0);
   }
 
   const onResize = debounce(() => {
     if (localPosition) applyPosition(localPosition);
+    const previewEl = root?.querySelector?.('.vpt-cm-preview-panel');
+    if (previewEl) positionPreviewPanel(previewEl);
   }, 80);
 
   return {
     getLiveAccounts() {
       return isSamplePreview() ? sampleAccounts : liveAccounts;
     },
+    getIslandState() {
+      return island.getState();
+    },
+    dockToHeader,
+    pinExpanded,
     refreshNow() {
       if (isLiveRequested() && liveAdapter) void pollLiveData();
     },
     update(nextSettings) {
+      const prevPollSec = settings ? getPollSec() : null;
       settings = nextSettings;
+      const nextPollSec = getPollSec();
       if (!hasFetchedLiveData) {
         liveAccounts = buildAccountsFromCopierSettings(settings.copier);
       }
       if (getHasSession()) liveConnected = true;
-      mode = settings.copyMonitorMode === 'mini' ? 'mini' : 'expanded';
+      localPosition = settings.copyMonitorPosition || null;
+      island.syncFromSettings({
+        copyMonitorMode: settings.copyMonitorMode,
+        copyMonitorPosition: localPosition,
+      });
       if (!root) {
         root = h('div', {
           id: 'vpt-copy-monitor',
@@ -841,29 +1409,52 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
           'data-vpt-ui': '1',
           'data-vpt-theme': settings.theme || DEFAULT_THEME,
         });
+        root.addEventListener('pointerenter', onRootEnter);
+        root.addEventListener('mouseenter', onRootEnter);
+        root.addEventListener('pointerleave', onRootLeave);
+        root.addEventListener('mouseleave', onRootLeave);
+        root.addEventListener('focusin', onRootFocusIn);
+        root.addEventListener('focusout', onRootFocusOut);
+        root.addEventListener('pointerdown', onRootPointerDown);
         document.documentElement.append(root);
         globalThis.addEventListener?.('resize', onResize);
         globalThis.document?.addEventListener?.('visibilitychange', onVisibilityChange);
       }
-      localPosition = settings.copyMonitorPosition || null;
       render();
 
       if (isLiveRequested() && liveAdapter) {
-        if (!pollTimer && !pollInFlight) void pollLiveData();
+        if (!pollTimer && !pollInFlight) {
+          void pollLiveData();
+        } else if (prevPollSec !== null && prevPollSec !== nextPollSec && !pollInFlight) {
+          scheduleNextPoll(getPollMs());
+        }
       } else {
         stopPolling();
+        clearPostClosePoll();
         liveConnected = false;
         hasFetchedLiveData = false;
       }
     },
     destroy() {
+      island.destroy();
       stopPolling();
+      clearPostClosePoll();
       clearConfirmTimers();
       globalThis.removeEventListener?.('resize', onResize);
       globalThis.document?.removeEventListener?.('visibilitychange', onVisibilityChange);
-      root?.remove();
+      if (root) {
+        root.removeEventListener('pointerenter', onRootEnter);
+        root.removeEventListener('mouseenter', onRootEnter);
+        root.removeEventListener('pointerleave', onRootLeave);
+        root.removeEventListener('mouseleave', onRootLeave);
+        root.removeEventListener('focusin', onRootFocusIn);
+        root.removeEventListener('focusout', onRootFocusOut);
+        root.removeEventListener('pointerdown', onRootPointerDown);
+        root.remove();
+      }
       root = null;
       expandedGuards.clear();
+      deferredPollRender = false;
     },
   };
 }
