@@ -5737,7 +5737,7 @@ describe('v1.2.6-beta.1: Zero-Obstruction Layout, Persistent Capsule, Real Devic
     assert.match(css, /top:\s*10px;\s*left:\s*572px;/);
     assert.match(css, /top:\s*9px;\s*left:\s*730px;/);
     assert.match(css, /bottom:\s*44px;\s*left:\s*72px;/);
-    assert.match(css, /top:\s*10px;\s*left:\s*930px;\s*right:\s*auto;\s*max-width:\s*240px;\s*height:\s*32px;/);
+    assert.match(css, /bottom:\s*10px;\s*left:\s*16px;\s*top:\s*auto;\s*right:\s*auto;\s*max-width:\s*300px;\s*height:\s*30px;/);
   });
 
   it('vpt:open-device-window validates next.vestmarkets.com URLs strictly and computes exact 390x844 / 768x1024 popup dimensions', async () => {
