@@ -97,6 +97,7 @@ export function createHud({
   saveSettings,
   liveAdapter = null,
   getHasSession = () => false,
+  getBridgeStatus = null,
   persistWorkspaces = async () => {},
   setActiveWorkspaceId = () => {},
   getAccountLock = () => null,
@@ -878,13 +879,17 @@ export function createHud({
     );
 
     const makeDiag = async () => {
-      const recentErrors = await getErrorLog(MAX_DIAGNOSTICS_ERRORS);
+      const [recentErrors, bridgeStatus] = await Promise.all([
+        getErrorLog(MAX_DIAGNOSTICS_ERRORS),
+        typeof getBridgeStatus === 'function' ? Promise.resolve(getBridgeStatus()).catch(() => null) : Promise.resolve(null),
+      ]);
       return buildSanitizedDiagnostics({
         settings: ctx.settings,
         manifestVersion: getManifestVersion(),
         userAgent: globalThis.navigator?.userAgent || '',
         currentPath: globalThis.location?.pathname || '',
         recentErrors,
+        bridgeStatus,
       });
     };
 

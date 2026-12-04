@@ -105,6 +105,8 @@ export async function applyWorkspaceToSession(
         });
         if (res?.ok) {
           chartRestored = true;
+        } else if (res?.error === 'SNAPSHOT_TOO_LARGE') {
+          showToast({ message: tr('ws.chartTooLarge'), timeoutMs: 4000 });
         } else if (res?.status === 401 || res?.error === 'NO_VEST_SESSION') {
           showToast({ message: tr('ws.chartGuestSkip'), timeoutMs: 3500 });
         } else {
@@ -223,7 +225,10 @@ export function buildWorkspacesTab({
             saveBtn.disabled = true;
             try {
               const res = await liveAdapter.fetchChartState(currentSym);
-              if (res?.ok && res.data && typeof res.data === 'object') {
+              if (res?.error === 'SNAPSHOT_TOO_LARGE') {
+                chartSnapshot = null;
+                showToast({ message: tr('ws.chartTooLarge'), timeoutMs: 4000 });
+              } else if (res?.ok && res.data && typeof res.data === 'object') {
                 const rawLayout = res.data.layout ?? res.data.data?.layout ?? null;
                 const rawDrawings = res.data.drawings ?? res.data.data?.drawings ?? null;
                 chartSnapshot = sanitizeChartSnapshot({

@@ -79,12 +79,29 @@ function sanitizeRecentErrors(recentErrors) {
     .map((e) => sanitizeErrorEntry(e));
 }
 
+function sanitizeBridgeStatus(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  return {
+    injected: r.injected === true,
+    hasPrimarySession: r.hasPrimarySession === true,
+    chartHookAttached: r.chartHookAttached === true,
+    accountLockBlocking: r.accountLockBlocking === true,
+  };
+}
+
 /**
  * Build a strictly non-PII diagnostics object.
  * NEVER includes accountBalance, followers, entryPrice, stopPrice, positions,
  * tokens, emails, or URL query strings.
  */
-export function buildSanitizedDiagnostics({ settings = {}, manifestVersion = 'unknown', userAgent = '', currentPath = '', recentErrors = [] } = {}) {
+export function buildSanitizedDiagnostics({
+  settings = {},
+  manifestVersion = 'unknown',
+  userAgent = '',
+  currentPath = '',
+  recentErrors = [],
+  bridgeStatus = null,
+} = {}) {
   const s = settings && typeof settings === 'object' ? settings : {};
   const version = typeof manifestVersion === 'string' && /^[\w.+-]{1,32}$/.test(manifestVersion.trim()) ? manifestVersion.trim() : 'unknown';
   const locale = normalizeLocale(s.locale, DEFAULT_LOCALE);
@@ -104,6 +121,7 @@ export function buildSanitizedDiagnostics({ settings = {}, manifestVersion = 'un
     viewportMode,
     featureFlags,
     pathCategory: categorizePath(currentPath),
+    bridgeStatus: sanitizeBridgeStatus(bridgeStatus),
   };
 
   const scrubbedErrors = sanitizeRecentErrors(recentErrors);
@@ -121,6 +139,7 @@ export function formatDiagnosticsMarkdown(diagnostics, recentErrors) {
     .filter(([, v]) => v === true)
     .map(([k]) => k);
   const scrubbedErrors = sanitizeRecentErrors(recentErrors !== undefined ? recentErrors : d.recentErrors);
+  const bridgeStatus = sanitizeBridgeStatus(d.bridgeStatus);
 
   const payload = {
     extensionVersion: d.extensionVersion || 'unknown',
@@ -130,6 +149,7 @@ export function formatDiagnosticsMarkdown(diagnostics, recentErrors) {
     viewportMode: d.viewportMode || DEFAULT_VIEWPORT_MODE,
     pathCategory: d.pathCategory || 'other',
     featureFlags: flags,
+    bridgeStatus,
   };
   if (scrubbedErrors.length > 0) {
     payload.recentErrors = scrubbedErrors;
@@ -144,6 +164,7 @@ export function formatDiagnosticsMarkdown(diagnostics, recentErrors) {
     `- **Theme:** ${payload.theme}`,
     `- **Viewport Mode:** ${payload.viewportMode}`,
     `- **Page Area:** ${payload.pathCategory}`,
+    `- **Bridge Status:** injected=${bridgeStatus.injected}, session=${bridgeStatus.hasPrimarySession}, chartHook=${bridgeStatus.chartHookAttached}, lockBlocking=${bridgeStatus.accountLockBlocking}`,
     `- **Enabled Features:** ${enabledFlags.length ? enabledFlags.join(', ') : 'none'}`,
   ];
 

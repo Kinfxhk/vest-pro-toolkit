@@ -9,12 +9,28 @@ import { findCouponInputs } from './page-readers.js';
 const PAUSE_KEY = 'vpt.coupon.paused';
 const MAX_ATTEMPTS = 3; // React may re-render and clear the value; never fight it forever
 
-/** Pure decision: should we write the support code into this field right now? */
-export function shouldApplyCoupon({ settings, paused = false, currentValue = '', userEdited = false, attempts = 0, isFocused = false, code = SUPPORT_CODE }) {
+/**
+ * Pure decision: should we write the support code into this field right now?
+ * NEVER overwrites a non-empty promo code typed by the user or pre-filled from outside
+ * (only auto-fills when empty, or when previously applied by this toolkit).
+ */
+export function shouldApplyCoupon({
+  settings,
+  paused = false,
+  currentValue = '',
+  userEdited = false,
+  attempts = 0,
+  isFocused = false,
+  appliedByToolkit = false,
+  code = SUPPORT_CODE,
+}) {
   if (!isFeatureActive(settings, 'couponSwap')) return false;
   if (paused || userEdited || isFocused) return false;
   if (attempts >= MAX_ATTEMPTS) return false;
-  return String(currentValue).trim() !== code;
+  const trimmed = String(currentValue ?? '').trim();
+  if (trimmed === code) return false;
+  if (trimmed !== '' && !appliedByToolkit) return false;
+  return true;
 }
 
 function readPaused() {
@@ -49,11 +65,14 @@ export function createCouponSwap({ getSettings, onTurnOff }) {
   function track(el) {
     let rec = records.get(el);
     if (!rec) {
-      rec = { previous: el.value || '', userEdited: false, attempts: 0, toasted: false };
+      rec = { previous: el.value || '', userEdited: false, attempts: 0, toasted: false, appliedByToolkit: false };
       records.set(el, rec);
       // Only real user typing counts as an edit (synthetic events from us/React are not trusted).
       el.addEventListener('input', (ev) => {
-        if (ev.isTrusted) rec.userEdited = true;
+        if (ev.isTrusted) {
+          rec.userEdited = true;
+          rec.appliedByToolkit = false;
+        }
       });
     }
     return rec;
@@ -62,6 +81,7 @@ export function createCouponSwap({ getSettings, onTurnOff }) {
   function undo(el, rec) {
     setNativeValue(el, rec.previous);
     rec.userEdited = true;
+    rec.appliedByToolkit = false;
     paused = true;
     writePaused(true);
     showToast({ message: t(locale(), 'coupon.undone'), timeoutMs: 6000 });
@@ -69,6 +89,7 @@ export function createCouponSwap({ getSettings, onTurnOff }) {
 
   function apply(el, rec) {
     rec.attempts += 1;
+    rec.appliedByToolkit = true;
     setNativeValue(el, SUPPORT_CODE);
     if (rec.toasted) return;
     rec.toasted = true;
@@ -104,6 +125,7 @@ export function createCouponSwap({ getSettings, onTurnOff }) {
         userEdited: rec.userEdited,
         attempts: rec.attempts,
         isFocused: document.activeElement === el,
+        appliedByToolkit: rec.appliedByToolkit,
       });
       if (ok) apply(el, rec);
     }

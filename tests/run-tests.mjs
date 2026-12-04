@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import vm from 'node:vm';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const src = (p) => import(pathToFileURL(join(ROOT, 'src', p)).href);
@@ -1090,14 +1091,17 @@ describe('coupon swap (decision logic & heuristics)', () => {
     assert.equal(coupon.shouldApplyCoupon({ settings: ok({ termsAccepted: false }), currentValue: '' }), false);
     assert.equal(coupon.shouldApplyCoupon({ settings: ok({ termsVersion: '0.1' }), currentValue: '' }), false);
   });
-  it('replaces a different previous code, but not when paused / user-edited / focused / exhausted / already applied', () => {
-    const base = { settings: ok(), currentValue: 'FRIEND10' };
-    assert.equal(coupon.shouldApplyCoupon(base), true);
-    assert.equal(coupon.shouldApplyCoupon({ ...base, paused: true }), false);
-    assert.equal(coupon.shouldApplyCoupon({ ...base, userEdited: true }), false);
-    assert.equal(coupon.shouldApplyCoupon({ ...base, isFocused: true }), false);
-    assert.equal(coupon.shouldApplyCoupon({ ...base, attempts: 3 }), false);
-    assert.equal(coupon.shouldApplyCoupon({ ...base, currentValue: 'LQKINFX' }), false);
+  it('NEVER overwrites a non-empty user/external code; only fills when empty or previously applied by toolkit', () => {
+    const emptyBase = { settings: ok(), currentValue: '' };
+    assert.equal(coupon.shouldApplyCoupon(emptyBase), true);
+    assert.equal(coupon.shouldApplyCoupon({ ...emptyBase, currentValue: 'FRIEND10' }), false);
+    assert.equal(coupon.shouldApplyCoupon({ ...emptyBase, currentValue: 'FRIEND10', appliedByToolkit: true }), true);
+    assert.equal(coupon.shouldApplyCoupon({ ...emptyBase, currentValue: 'FRIEND10', appliedByToolkit: true, userEdited: true }), false);
+    assert.equal(coupon.shouldApplyCoupon({ ...emptyBase, paused: true }), false);
+    assert.equal(coupon.shouldApplyCoupon({ ...emptyBase, userEdited: true }), false);
+    assert.equal(coupon.shouldApplyCoupon({ ...emptyBase, isFocused: true }), false);
+    assert.equal(coupon.shouldApplyCoupon({ ...emptyBase, attempts: 3 }), false);
+    assert.equal(coupon.shouldApplyCoupon({ ...emptyBase, currentValue: 'LQKINFX' }), false);
   });
   it('coupon field detection: attributes, labels, placeholders (EN + Chinese + JA + KO)', () => {
     for (const h of [['Promo code'], ['Enter coupon'], ['Referral code'], ['promoCode'], ['優惠碼'], ['推薦碼'], ['折扣码'], ['合作碼'], ['Partner Code'], ['Discount'], ['voucher'], ['プロモコード'], ['クーポンコード'], ['프로모션 코드'], ['쿠폰 코드']]) assert.equal(readers.isCouponHint(h), true, h.join());
@@ -1320,7 +1324,13 @@ describe('privacy-preserving diagnostics & GitHub issue reporting', () => {
       currentPath: '/trade/BTC-PERP?token=SECRET_TOKEN_XYZ&email=trader@example.com',
     });
 
-    assert.deepEqual(Object.keys(d).sort(), ['browserFamily', 'extensionVersion', 'featureFlags', 'locale', 'pathCategory', 'theme', 'viewportMode']);
+    assert.deepEqual(Object.keys(d).sort(), ['bridgeStatus', 'browserFamily', 'extensionVersion', 'featureFlags', 'locale', 'pathCategory', 'theme', 'viewportMode']);
+    assert.deepEqual(d.bridgeStatus, {
+      injected: false,
+      hasPrimarySession: false,
+      chartHookAttached: false,
+      accountLockBlocking: false,
+    });
     assert.equal(d.extensionVersion, '1.0.0');
     assert.equal(d.browserFamily, 'Chrome 131');
     assert.equal(d.locale, 'ja');
@@ -2202,17 +2212,17 @@ describe('manifest & project hygiene', () => {
     assert.match(bg, /MSG\.checkUpdate/);
   });
 
-  it('version bump consistency across manifests, package.json, popup.html, and constants (1.2.0 / v1.2.0-beta.1)', () => {
+  it('version bump consistency across manifests, package.json, popup.html, and constants (1.2.1 / v1.2.1-beta.1)', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
     const ff = JSON.parse(readFileSync(join(ROOT, 'manifest.firefox.json'), 'utf8'));
     const popupHtml = readFileSync(join(ROOT, 'src/popup/popup.html'), 'utf8');
-    assert.equal(manifest.version, '1.2.0');
-    assert.equal(manifest.version_name, '1.2.0-beta.1 (Public Beta)');
-    assert.equal(ff.version, '1.2.0');
-    assert.equal(pkg.version, '1.2.0');
-    assert.equal(constants.EXT_VERSION, '1.2.0');
-    assert.equal(constants.RELEASE_TAG, 'v1.2.0-beta.1');
-    assert.match(popupHtml, /v1\.2\.0-beta\.1/);
+    assert.equal(manifest.version, '1.2.1');
+    assert.equal(manifest.version_name, '1.2.1-beta.1 (Public Beta)');
+    assert.equal(ff.version, '1.2.1');
+    assert.equal(pkg.version, '1.2.1');
+    assert.equal(constants.EXT_VERSION, '1.2.1');
+    assert.equal(constants.RELEASE_TAG, 'v1.2.1-beta.1');
+    assert.match(popupHtml, /v1\.2\.1-beta\.1/);
     assert.ok(manifest.web_accessible_resources[0].resources.includes('src/content/vest-page-bridge.js'));
     assert.ok(ff.web_accessible_resources[0].resources.includes('src/content/vest-page-bridge.js'));
   });
@@ -2243,20 +2253,22 @@ describe('manifest & project hygiene', () => {
 describe('v1.0.0-beta.1: 3-option consent flow (Live vs Dry-Run preview vs Decline)', () => {
   const S = settingsMod;
 
-  it('acceptConsent({ liveExecution: true }) enables Live mode and all toolkit features', () => {
+  it('acceptConsent({ liveExecution: true }) enables Live mode and Copier while keeping Auto-BE safely disabled', () => {
     const rec = S.acceptConsent({ liveExecution: true, locale: 'zh-HK', now: new Date('2026-12-04T05:00:00Z') });
     const merged = S.mergeSettings(rec);
     assert.equal(S.isConsentValid(merged), true);
     assert.equal(merged.liveExecution, true);
     assert.equal(merged.executionMode, 'live');
-    assert.equal(merged.autoBe.liveExecution, true);
+    assert.equal(merged.autoBe.liveExecution, false);
     assert.equal(merged.copier.liveExecution, true);
     assert.equal(merged.copyMonitorEnabled, true);
-    assert.equal(merged.autoBeEnabled, true);
+    assert.equal(merged.autoBeEnabled, false);
+    assert.equal(merged.features.autoBe, false);
+    assert.equal(rec.features.autoBe, false);
     assert.equal(merged.tradeCopierEnabled, true);
     assert.equal(merged.copyMonitorSamplePreview, false);
     assert.equal(S.isFeatureActive(merged, 'tradeCopier'), true);
-    assert.equal(S.isFeatureActive(merged, 'autoBe'), true);
+    assert.equal(S.isFeatureActive(merged, 'autoBe'), false);
     assert.equal(S.isFeatureActive(merged, 'copyMonitor'), true);
   });
 
@@ -2394,7 +2406,7 @@ describe('v1.0.0-beta.1: vest-live-adapter endpoints, payload mapping, account-t
       timeInForce: 'GTC',
     });
 
-    // 2. append (default leverage 20, isBuy boolean)
+    // 2. append (leverage omitted when not provided, isBuy boolean)
     await api.placeOrder({
       accountId: 'acc-f2',
       symbol: 'GC-PERP',
@@ -2413,7 +2425,6 @@ describe('v1.0.0-beta.1: vest-live-adapter endpoints, payload mapping, account-t
       isBuy: false,
       orderType: 'market',
       quantity: '2',
-      leverage: '20',
     });
 
     // 3. reduce (reduceOnly: true)
@@ -3404,6 +3415,730 @@ describe('v1.2.0-beta.1: chart-visuals.js (color alpha, mark parsing, transforms
       assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML/.test(code), `${name}: must never use innerHTML`);
       assert.ok(!/localStorage|sessionStorage|chrome\.storage|browser\.storage|indexedDB|document\.cookie/i.test(code), `${name}: must never touch storage/cookies`);
       assert.ok(!/sendBeacon|new WebSocket|EventSource|gtag|sentry|mixpanel/i.test(code), `${name}: zero telemetry`);
+    }
+  });
+});
+
+
+// ====================================================================== v1.2.1-beta.1: P0 Security & Live-Execution Hardening
+describe('v1.2.1-beta.1: P0 security & live-execution hardening', () => {
+  const bridgeSrc = readFileSync(join(ROOT, 'src/content/vest-page-bridge.js'), 'utf8');
+
+  function makeJwt(payloadObj) {
+    const b64url = (obj) =>
+      Buffer.from(JSON.stringify(obj), 'utf8')
+        .toString('base64')
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/, '');
+    return `Bearer ${b64url({ alg: 'HS256', typ: 'JWT' })}.${b64url(payloadObj)}.sig_stub`;
+  }
+
+  function bootBridgeVm({ nonce = '0123456789abcdef0123456789abcdef', fetchImpl, initialPath = '/trade/BTC-PERP' } = {}) {
+    const listeners = new Map();
+    const dispatched = [];
+    class FakeCustomEvent {
+      constructor(type, init = {}) {
+        this.type = type;
+        this.detail = init.detail;
+      }
+    }
+    const fetchCalls = [];
+    const defaultFetch = async (url, init = {}) => {
+      fetchCalls.push({ url: String(url), init });
+      if (fetchImpl) return fetchImpl(String(url), init);
+      return {
+        ok: true,
+        status: 200,
+        clone() {
+          return this;
+        },
+        async json() {
+          return { ok: true };
+        },
+        async text() {
+          return JSON.stringify({ ok: true });
+        },
+      };
+    };
+
+    const currentScript = {
+      dataset: { vptNonce: nonce },
+      removedAttrs: [],
+      removeAttribute(attr) {
+        this.removedAttrs.push(attr);
+      },
+    };
+    const rootEl = { dataset: {} };
+    const locationObj = { origin: 'https://next.vestmarkets.com', pathname: initialPath };
+    const historyObj = {
+      pushState(_state, _title, url) {
+        if (typeof url === 'string') locationObj.pathname = url;
+      },
+      replaceState(_state, _title, url) {
+        if (typeof url === 'string') locationObj.pathname = url;
+      },
+    };
+
+    const win = {
+      location: locationObj,
+      history: historyObj,
+      fetch: defaultFetch,
+      CustomEvent: FakeCustomEvent,
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        listeners.get(type)?.delete(fn);
+      },
+      dispatchEvent(ev) {
+        dispatched.push(ev);
+        for (const fn of [...(listeners.get(ev.type) || [])]) {
+          fn(ev);
+        }
+        return true;
+      },
+    };
+    win.window = win;
+
+    const doc = {
+      documentElement: rootEl,
+      currentScript,
+      querySelectorAll() {
+        return [];
+      },
+    };
+
+    const sandbox = {
+      window: win,
+      document: doc,
+      CustomEvent: FakeCustomEvent,
+      URL,
+      Headers,
+      TextEncoder,
+      atob,
+      Map,
+      Set,
+      WeakMap,
+      Symbol,
+      Promise,
+      Date,
+      Math,
+      JSON,
+      Object,
+      Array,
+      Number,
+      String,
+      Boolean,
+      RegExp,
+      Error,
+      setInterval,
+      clearInterval,
+      setTimeout,
+      clearTimeout,
+    };
+
+    vm.runInNewContext(bridgeSrc, sandbox, { filename: 'vest-page-bridge.js' });
+    return { win, doc, currentScript, rootEl, dispatched, fetchCalls, defaultFetch, FakeCustomEvent, nonce };
+  }
+
+  it('JSON-string event bus + one-time Nonce authentication & rejection + bridge teardown', async () => {
+    const nonce = vestLiveAdapter.generateBridgeNonce();
+    assert.match(nonce, /^[0-9a-f]{32}$/);
+    assert.notEqual(nonce, vestLiveAdapter.generateBridgeNonce());
+
+    // injectVestPageBridge sets script.dataset.vptNonce before append
+    const appended = [];
+    const fakeDoc = {
+      documentElement: { dataset: {} },
+      head: {
+        appendChild(el) {
+          appended.push({ src: el.src, nonceAtAppend: el.dataset.vptNonce });
+        },
+      },
+      createElement() {
+        return { dataset: {}, addEventListener() {}, remove() {} };
+      },
+    };
+    const injected = vestLiveAdapter.injectVestPageBridge({
+      doc: fakeDoc,
+      runtime: { getURL: (p) => `chrome-extension://id/${p}` },
+    });
+    assert.equal(injected, true);
+    assert.equal(appended.length, 1);
+    assert.match(appended[0].nonceAtAppend, /^[0-9a-f]{32}$/);
+    assert.equal(appended[0].nonceAtAppend, vestLiveAdapter.getBridgeNonce());
+
+    // Boot real vest-page-bridge.js in VM
+    const env = bootBridgeVm({ nonce });
+
+    // Nonce attribute is immediately stripped from DOM
+    assert.equal(env.currentScript.dataset.vptNonce, undefined);
+    assert.ok(env.currentScript.removedAttrs.includes('data-vpt-nonce'));
+
+    // vpt:bridge-ready emitted as primitive JSON string (Firefox XrayWrapper safe)
+    const readyEv = env.dispatched.find((e) => e.type === 'vpt:bridge-ready');
+    assert.ok(readyEv);
+    assert.equal(typeof readyEv.detail, 'string');
+    assert.equal(JSON.parse(readyEv.detail).ready, true);
+
+    // Non-string detail, missing nonce, and mismatched nonce MUST be silently dropped
+    const responses = [];
+    env.win.addEventListener('vpt:api-response', (ev) => responses.push(ev));
+
+    env.win.dispatchEvent(new env.FakeCustomEvent('vpt:api-request', { detail: { reqId: 'bad-obj', op: 'session-status', nonce } }));
+    env.win.dispatchEvent(new env.FakeCustomEvent('vpt:api-request', { detail: JSON.stringify({ reqId: 'no-nonce', op: 'session-status' }) }));
+    env.win.dispatchEvent(new env.FakeCustomEvent('vpt:api-request', { detail: JSON.stringify({ reqId: 'wrong-nonce', op: 'session-status', nonce: 'ffffffffffffffffffffffffffffffff' }) }));
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(responses.length, 0);
+
+    // Valid nonce + JSON string via createBridgeTransport succeeds
+    const prevCE = globalThis.CustomEvent;
+    globalThis.CustomEvent = env.FakeCustomEvent;
+    try {
+      const transport = vestLiveAdapter.createBridgeTransport({ target: env.win, timeoutMs: 1000, nonce });
+      const res = await transport({ op: 'session-status' });
+      assert.equal(res.ok, true);
+      assert.equal(res.data.hasSession, false);
+      assert.equal(res.data.hasPrimarySession, false);
+      assert.equal(typeof responses[0].detail, 'string');
+
+      // Teardown with wrong nonce is ignored
+      env.win.dispatchEvent(new env.FakeCustomEvent('vpt:bridge-teardown', { detail: JSON.stringify({ nonce: 'wrong' }) }));
+      assert.equal(env.rootEl.dataset.vptBridgeReady, '1');
+      assert.notEqual(env.win.fetch, env.defaultFetch);
+
+      // Teardown with matching nonce unhooks fetch and clears ready flag
+      vestLiveAdapter.dispatchBridgeTeardown({ target: env.win, doc: env.doc, nonce });
+      assert.equal(env.rootEl.dataset.vptBridgeReady, undefined);
+      assert.equal(env.win.fetch, env.defaultFetch);
+    } finally {
+      globalThis.CustomEvent = prevCE;
+    }
+  });
+
+  it('captureBearer isolates primary session token from sub-account JWTs and /v3/positions/* routes', async () => {
+    const primaryTok = makeJwt({ userId: 'u-1', role: 'primary' });
+    const subTok1 = makeJwt({ userId: 'u-1', accountId: 'sub-101' });
+    const subTok2 = makeJwt({ userId: 'u-1', account_id: 'sub-102' });
+    const subTok3 = makeJwt({ userId: 'u-1', sub_account_id: 'sub-103' });
+    const opaqueTok = 'Bearer opaque_non_jwt_trading_token';
+
+    // Pure classifier assertions
+    assert.deepEqual(vestLiveAdapter.classifyBearerToken(primaryTok, '/v3/capital/accounts/active'), {
+      kind: 'primary',
+      accountId: null,
+      canUpdatePrimary: true,
+    });
+    assert.deepEqual(vestLiveAdapter.classifyBearerToken(primaryTok, '/v3/auth/account-token'), {
+      kind: 'primary',
+      accountId: null,
+      canUpdatePrimary: true,
+    });
+    assert.deepEqual(vestLiveAdapter.classifyBearerToken(primaryTok, '/v3/user-state/charts/BTC-PERP'), {
+      kind: 'primary',
+      accountId: null,
+      canUpdatePrimary: true,
+    });
+    assert.deepEqual(vestLiveAdapter.classifyBearerToken(primaryTok, '/v3/positions/open'), {
+      kind: 'ignored',
+      accountId: null,
+      canUpdatePrimary: false,
+    });
+    assert.deepEqual(vestLiveAdapter.classifyBearerToken(subTok1, '/v3/capital/accounts/active'), {
+      kind: 'sub_account',
+      accountId: 'sub-101',
+      canUpdatePrimary: false,
+    });
+    assert.deepEqual(vestLiveAdapter.classifyBearerToken(subTok2, '/v3/auth/account-token'), {
+      kind: 'sub_account',
+      accountId: 'sub-102',
+      canUpdatePrimary: false,
+    });
+    assert.deepEqual(vestLiveAdapter.classifyBearerToken(subTok3, '/v3/positions/open'), {
+      kind: 'sub_account',
+      accountId: 'sub-103',
+      canUpdatePrimary: false,
+    });
+
+    // Runtime VM verification in vest-page-bridge.js
+    const env = bootBridgeVm();
+    const prevCE = globalThis.CustomEvent;
+    globalThis.CustomEvent = env.FakeCustomEvent;
+    try {
+      const transport = vestLiveAdapter.createBridgeTransport({ target: env.win, timeoutMs: 1000, nonce: env.nonce });
+
+      // 1. Trading route token BEFORE primary capture must NOT populate primaryBearerToken
+      await env.win.fetch('https://api-gateway.hz.vestmarkets.com/v3/positions/opened', {
+        method: 'GET',
+        headers: { Authorization: opaqueTok },
+      });
+      await env.win.fetch('https://api-gateway.hz.vestmarkets.com/v3/positions/open', {
+        method: 'POST',
+        headers: { Authorization: subTok1 },
+        body: JSON.stringify({ symbol: 'BTC-PERP', side: 'long', quantity: '1' }),
+      });
+      let status = await transport({ op: 'session-status' });
+      assert.equal(status.data.hasPrimarySession, false);
+
+      // 2. Capture genuine primary token from /v3/capital/accounts/active
+      await env.win.fetch('https://api-gateway.hz.vestmarkets.com/v3/capital/accounts/active', {
+        method: 'GET',
+        headers: { Authorization: primaryTok },
+      });
+      status = await transport({ op: 'session-status' });
+      assert.equal(status.data.hasPrimarySession, true);
+
+      // 3. Subsequent sub-account JWTs (even on primary routes) must NEVER overwrite primaryBearerToken
+      await env.win.fetch('https://api-gateway.hz.vestmarkets.com/v3/positions/open', {
+        method: 'POST',
+        headers: { Authorization: subTok2 },
+        body: JSON.stringify({ symbol: 'BTC-PERP', side: 'long', quantity: '1' }),
+      });
+      await env.win.fetch('https://api-gateway.hz.vestmarkets.com/v3/capital/accounts/active', {
+        method: 'GET',
+        headers: { Authorization: subTok3 },
+      });
+
+      // 4. Bridge call to get-active-accounts must still use original primaryTok
+      const beforeCount = env.fetchCalls.length;
+      const acctRes = await transport({ op: 'get-active-accounts' });
+      assert.equal(acctRes.ok, true);
+      assert.equal(env.fetchCalls[beforeCount].init.headers.Authorization, primaryTok);
+    } finally {
+      globalThis.CustomEvent = prevCE;
+    }
+  });
+
+  it('TradeCopierEngine: master-only filtering rejects follower & non-master accounts', async () => {
+    const placed = [];
+    const adapter = { async placeOrder(o) { placed.push(o); return { ok: true }; } };
+
+    // 1. With masterAccountId configured: reject follower account AND unknown non-master account
+    const engine = new copier.TradeCopierEngine({
+      config: {
+        liveExecution: true,
+        masterAccountId: 'master-A',
+        followers: [
+          { accountId: 'follower-1', enabled: true, sizingMode: 'fixed', fixedQty: 1 },
+          { accountId: 'follower-2', enabled: true, sizingMode: 'fixed', fixedQty: 2 },
+        ],
+      },
+      adapter,
+      getSymbolSpec: () => ({ sizeDecimals: 4 }),
+    });
+
+    const fromFollower = await engine.onMasterEvent({
+      id: 'ev-1',
+      action: 'open',
+      accountId: 'follower-1',
+      symbol: 'BTC-PERP',
+      side: 'long',
+      qty: 1,
+    });
+    assert.equal(fromFollower.length, 1);
+    assert.equal(fromFollower[0].status, 'non_master_account');
+    assert.equal(fromFollower[0].reason, 'non_master_account');
+    assert.equal(placed.length, 0);
+
+    const fromOther = await engine.onMasterEvent({
+      id: 'ev-2',
+      action: 'open',
+      accountId: 'stranger-X',
+      symbol: 'BTC-PERP',
+      side: 'long',
+      qty: 1,
+    });
+    assert.equal(fromOther[0].status, 'non_master_account');
+    assert.equal(fromOther[0].reason, 'non_master_account');
+    assert.equal(placed.length, 0);
+
+    // Master's own event copies cleanly to both followers
+    const fromMaster = await engine.onMasterEvent({
+      id: 'ev-3',
+      action: 'open',
+      accountId: 'master-A',
+      symbol: 'BTC-PERP',
+      side: 'long',
+      qty: 1,
+    });
+    assert.deepEqual(fromMaster.map((r) => r.status), ['copied_live', 'copied_live']);
+    assert.equal(placed.length, 2);
+
+    // 2. Even without masterAccountId set, events from an enabled follower are rejected
+    const engineNoMaster = new copier.TradeCopierEngine({
+      config: {
+        liveExecution: true,
+        followers: [{ accountId: 'follower-1', enabled: true, sizingMode: 'fixed', fixedQty: 1 }],
+      },
+      adapter,
+    });
+    const selfLoop = await engineNoMaster.onMasterEvent({
+      id: 'ev-4',
+      action: 'open',
+      accountId: 'follower-1',
+      symbol: 'BTC-PERP',
+      side: 'long',
+      qty: 1,
+    });
+    assert.equal(selfLoop[0].status, 'non_master_account');
+    assert.equal(selfLoop[0].reason, 'non_master_account');
+    assert.equal(placed.length, 2);
+  });
+
+  it('TradeCopierEngine: resolves independent follower positionId on close/reduce/append, allows close without qty, never sends Master positionId, no hardcoded 20x leverage', async () => {
+    const placed = [];
+    const liveTransportCalls = [];
+    const mockLiveAdapter = vestLiveAdapter.createVestLiveAdapter({
+      transport: async (req) => {
+        liveTransportCalls.push(req);
+        if (req.op === 'get-opened-positions') {
+          if (req.accountId === 'f-1') {
+            return {
+              ok: true,
+              status: 200,
+              data: { positions: [{ accountId: 'f-1', positionId: 'f1-pos-111', symbol: 'NDX-USD-PERP', side: 'long', quantity: '1.5' }] },
+              error: null,
+            };
+          }
+          // f-2 has NO open position
+          return { ok: true, status: 200, data: { positions: [] }, error: null };
+        }
+        placed.push(req);
+        return { ok: true, status: 200, data: { ok: true }, error: null };
+      },
+    });
+
+    const engine = new copier.TradeCopierEngine({
+      config: {
+        liveExecution: true,
+        masterAccountId: 'master-1',
+        followers: [
+          { accountId: 'f-1', enabled: true, sizingMode: 'multiplier', multiplier: 0.5 },
+          { accountId: 'f-2', enabled: true, sizingMode: 'multiplier', multiplier: 0.5 },
+        ],
+      },
+      adapter: vestLiveAdapter.createVestLiveOrderAdapter(mockLiveAdapter),
+      resolveFollowerPosition: vestLiveAdapter.createFollowerPositionResolver(mockLiveAdapter),
+      getSymbolSpec: () => ({ sizeDecimals: 2 }),
+    });
+
+    // 1. Full close WITHOUT qty (qty omitted / 0) and Master's positionId present
+    const closeRes = await engine.onMasterEvent({
+      id: 'close-1',
+      action: 'close',
+      accountId: 'master-1',
+      symbol: 'NDX-USD-PERP',
+      positionId: 'master-pos-999',
+    });
+    assert.equal(closeRes[0].status, 'copied_live');
+    assert.equal(closeRes[1].status, 'no_follower_position');
+    assert.equal(closeRes[1].reason, 'no_follower_position');
+    assert.equal(placed.length, 1);
+    assert.equal(placed[0].path, '/v3/positions/close');
+    assert.equal(placed[0].accountId, 'f-1');
+    assert.equal(placed[0].body.positionId, 'f1-pos-111');
+    assert.notEqual(placed[0].body.positionId, 'master-pos-999');
+
+    // 2. Reduce resolves follower's own positionId and skips f-2 safely; no hardcoded 20x leverage
+    const reduceRes = await engine.onMasterEvent({
+      id: 'reduce-1',
+      action: 'reduce',
+      accountId: 'master-1',
+      symbol: 'NDX-USD-PERP',
+      side: 'long',
+      qty: 2,
+      positionId: 'master-pos-999',
+    });
+    assert.equal(reduceRes[0].status, 'copied_live');
+    assert.equal(reduceRes[1].status, 'no_follower_position');
+    assert.equal(reduceRes[1].reason, 'no_follower_position');
+    assert.equal(placed.length, 2);
+    assert.equal(placed[1].path, '/v3/positions/reduce');
+    assert.equal(placed[1].body.positionId, 'f1-pos-111');
+    assert.equal('leverage' in placed[1].body, false);
+
+    // 3. Append uses f-1's own positionId and never forwards master-pos-999 to f-2
+    const appendRes = await engine.onMasterEvent({
+      id: 'append-1',
+      action: 'append',
+      accountId: 'master-1',
+      symbol: 'NDX-USD-PERP',
+      side: 'long',
+      qty: 2,
+      positionId: 'master-pos-999',
+    });
+    assert.equal(appendRes[0].status, 'copied_live');
+    assert.equal(appendRes[1].status, 'copied_live');
+    assert.equal(placed[2].path, '/v3/positions/append');
+    assert.equal(placed[2].body.positionId, 'f1-pos-111');
+    assert.equal('leverage' in placed[2].body, false);
+    assert.equal(placed[3].path, '/v3/positions/open');
+    assert.equal('positionId' in placed[3].body, false);
+    assert.equal('leverage' in placed[3].body, false);
+
+    // 4. buildPlaceOrderRequest omits leverage when omitted/<=0 and includes it only when > 0
+    const openNoLev = vestLiveAdapter.buildPlaceOrderRequest({ symbol: 'BTC-PERP', side: 'long', qty: 0.1 });
+    assert.equal('leverage' in openNoLev.body, false);
+    const openZeroLev = vestLiveAdapter.buildPlaceOrderRequest({ symbol: 'BTC-PERP', side: 'long', qty: 0.1, leverage: 0 });
+    assert.equal('leverage' in openZeroLev.body, false);
+    const openWithLev = vestLiveAdapter.buildPlaceOrderRequest({ symbol: 'BTC-PERP', side: 'long', qty: 0.1, leverage: 15 });
+    assert.equal(openWithLev.body.leverage, '15');
+
+    // 5. normalizeMasterOrderEvent extracts currentPrice + accountId for end-to-end maxSlippageBps
+    const slipEvt = vestLiveAdapter.normalizeMasterOrderEvent(
+      JSON.stringify({
+        action: 'open',
+        accountId: 'master-1',
+        requestBody: { symbol: 'BTC-PERP', side: 'long', quantity: '1', price: '100000' },
+        responseBody: { orderId: 'ord-slip', markPrice: '100500' },
+      }),
+    );
+    assert.equal(slipEvt.accountId, 'master-1');
+    assert.equal(slipEvt.currentPrice, 100500);
+    const slipEngine = new copier.TradeCopierEngine({
+      config: {
+        liveExecution: true,
+        masterAccountId: 'master-1',
+        maxSlippageBps: 15,
+        followers: [{ accountId: 'f-1', enabled: true, sizingMode: 'fixed', fixedQty: 0.1 }],
+      },
+      adapter: { async placeOrder() { throw new Error('should not place when slippage exceeded'); } },
+    });
+    const slipRes = await slipEngine.onMasterEvent(slipEvt);
+    assert.equal(slipRes[0].status, 'slippage_exceeded');
+  });
+
+  it('consent safety, coupon non-overwrite & diagnostics bridgeStatus visibility', () => {
+    // 1. acceptConsent({ liveExecution: true }) keeps features.autoBe === false
+    const liveConsent = settingsMod.acceptConsent({ liveExecution: true, locale: 'en' });
+    assert.equal(liveConsent.features.autoBe, false);
+    assert.equal(liveConsent.autoBeEnabled, false);
+    const mergedLive = settingsMod.mergeSettings(liveConsent);
+    assert.equal(mergedLive.features.autoBe, false);
+    assert.equal(mergedLive.autoBeEnabled, false);
+    assert.equal(settingsMod.isFeatureActive(mergedLive, 'autoBe'), false);
+
+    // 2. coupon-swap does not overwrite pre-existing user-typed coupon code
+    const activeSettings = settingsMod.mergeSettings({
+      ...settingsMod.buildConsentRecord({ locale: 'en', couponSwapEnabled: true }),
+    });
+    assert.equal(coupon.shouldApplyCoupon({ settings: activeSettings, currentValue: 'USERCODE99' }), false);
+    assert.equal(coupon.shouldApplyCoupon({ settings: activeSettings, currentValue: '' }), true);
+    assert.equal(coupon.shouldApplyCoupon({ settings: activeSettings, currentValue: '   ' }), true);
+    assert.equal(coupon.shouldApplyCoupon({ settings: activeSettings, currentValue: 'TEMP', appliedByToolkit: true }), true);
+    assert.equal(coupon.shouldApplyCoupon({ settings: activeSettings, currentValue: 'TEMP', appliedByToolkit: true, userEdited: true }), false);
+
+    // 3. buildSanitizedDiagnostics includes strictly non-PII bridgeStatus
+    const diag = diagnostics.buildSanitizedDiagnostics({
+      settings: mergedLive,
+      manifestVersion: '1.2.1',
+      userAgent: 'Mozilla/5.0 Firefox/134.0',
+      currentPath: '/trade/BTC-PERP',
+      bridgeStatus: {
+        injected: true,
+        hasPrimarySession: true,
+        chartHookAttached: false,
+        accountLockBlocking: true,
+        secretToken: 'Bearer SHOULD_BE_STRIPPED',
+        lockedAccountId: 'acct-999999',
+      },
+    });
+    assert.deepEqual(diag.bridgeStatus, {
+      injected: true,
+      hasPrimarySession: true,
+      chartHookAttached: false,
+      accountLockBlocking: true,
+    });
+    const md = diagnostics.formatDiagnosticsMarkdown(diag);
+    assert.match(md, /Bridge Status:/);
+    assert.ok(!md.includes('SHOULD_BE_STRIPPED'));
+    assert.ok(!md.includes('acct-999999'));
+  });
+
+  it('normalizeTvTimeSeconds (ms -> s, s -> s), SPA re-attach & Chart Snapshot SNAPSHOT_TOO_LARGE refusal without truncation', async () => {
+    // 1. Pure normalizeTvTimeSeconds helper
+    assert.equal(chartVisuals.normalizeTvTimeSeconds(1733300000123), 1733300000);
+    assert.equal(chartVisuals.normalizeTvTimeSeconds(1733300000), 1733300000);
+    assert.equal(chartVisuals.normalizeTvTimeSeconds('1733300000999'), 1733300000);
+    assert.equal(chartVisuals.normalizeTvTimeSeconds(0), 0);
+    assert.equal(chartVisuals.normalizeTvTimeSeconds(-100), 0);
+    assert.equal(chartVisuals.normalizeTvTimeSeconds(NaN), 0);
+
+    // parseVestMark normalizes ms timestamps to seconds
+    const parsedMs = chartVisuals.parseVestMark({ id: 'ms-1', time: 1733300000456, label: 'B', text: 'Bought at $95,000' });
+    assert.equal(parsedMs.time, 1733300000);
+
+    // 2. Runtime VM test: Chart Snapshot refuse-not-truncate (>32KB preserved intact; >120KB returns SNAPSHOT_TOO_LARGE)
+    const primaryTok = makeJwt({ userId: 'u-chart' });
+    const mediumPayload = JSON.stringify({ layout: { content: 'A'.repeat(60_000) }, drawings: [{ id: 'd1' }] });
+    const hugePayload = JSON.stringify({ layout: { content: 'B'.repeat(130_000) }, drawings: [] });
+
+    const env = bootBridgeVm({
+      fetchImpl: async (url) => {
+        if (url.endsWith('/v3/user-state/charts/BTC-PERP')) {
+          return {
+            ok: true,
+            status: 200,
+            clone() { return this; },
+            async text() { return mediumPayload; },
+            async json() { return JSON.parse(mediumPayload); },
+          };
+        }
+        if (url.endsWith('/v3/user-state/charts/ETH-PERP')) {
+          return {
+            ok: true,
+            status: 200,
+            clone() { return this; },
+            async text() { return hugePayload; },
+            async json() { return JSON.parse(hugePayload); },
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          clone() { return this; },
+          async text() { return JSON.stringify({ ok: true }); },
+          async json() { return { ok: true }; },
+        };
+      },
+    });
+
+    const prevCE = globalThis.CustomEvent;
+    globalThis.CustomEvent = env.FakeCustomEvent;
+    try {
+      const transport = vestLiveAdapter.createBridgeTransport({ target: env.win, timeoutMs: 1000, nonce: env.nonce });
+      await env.win.fetch('https://api-gateway.hz.vestmarkets.com/v3/capital/accounts/active', {
+        method: 'GET',
+        headers: { Authorization: primaryTok },
+      });
+
+      // 60KB single string (>32KB old truncation limit, <120KB cap) is returned INTACT with zero truncation!
+      const okSnap = await transport({ op: 'chart-state-get', symbol: 'BTC-PERP' });
+      assert.equal(okSnap.ok, true);
+      assert.equal(okSnap.data.layout.content.length, 60_000);
+
+      // >120KB chart snapshot is cleanly REFUSED with SNAPSHOT_TOO_LARGE (no corruption / no truncation)
+      const hugeSnap = await transport({ op: 'chart-state-get', symbol: 'ETH-PERP' });
+      assert.equal(hugeSnap.ok, false);
+      assert.equal(hugeSnap.error, 'SNAPSHOT_TOO_LARGE');
+      assert.equal(hugeSnap.data, null);
+
+      // 3. Chart Visuals setTime normalization + SPA pushState re-attach
+      const setTimes = [];
+      const makeMockChart = () => ({
+        createPositionLine: () => ({}),
+        createOrderLine: () => ({}),
+        createExecutionShape: () => ({
+          setDirection() {},
+          setTime(t) { setTimes.push(t); },
+          setPrice() {},
+          setArrowColor() {},
+          setTextColor() {},
+          setFont() {},
+          setText() {},
+          setArrowHeight() {},
+          setArrowSpacing() {},
+          setTooltip() {},
+          remove() {},
+        }),
+        refreshMarks() {},
+      });
+      const makeMockWidget = () => {
+        const chart = makeMockChart();
+        const df = {
+          getBars() {},
+          getMarks(_s, _f, _t, cb) {
+            cb([{ id: '1', time: 1733300000789, label: 'B', text: 'Bought at $96,000' }]);
+          },
+        };
+        return { activeChart: () => chart, _options: { datafeed: df } };
+      };
+
+      env.win.tvWidget = makeMockWidget();
+      vestLiveAdapter.dispatchBridgeCommand(
+        'vpt:chart-visuals',
+        { enabled: true, config: chartVisuals.DEFAULT_CHART_VISUALS },
+        { target: env.win, nonce: env.nonce },
+      );
+      // Invoke wrapped getMarks on first widget
+      env.win.tvWidget._options.datafeed.getMarks({}, 0, 0, () => {}, '15');
+      assert.deepEqual(setTimes, [1733300000]);
+
+      // Simulate SPA navigation to a new symbol with a fresh TradingView widget
+      const widget2 = makeMockWidget();
+      env.win.tvWidget = widget2;
+      env.win.history.pushState({}, '', '/trade/ETH-PERP');
+      widget2._options.datafeed.getMarks({}, 0, 0, () => {}, '15');
+      assert.deepEqual(setTimes, [1733300000, 1733300000]);
+
+      // Clean up any timers inside VM
+      vestLiveAdapter.dispatchBridgeTeardown({ target: env.win, doc: env.doc, nonce: env.nonce });
+    } finally {
+      globalThis.CustomEvent = prevCE;
+    }
+  });
+
+  it('Account Lock mismatch blocking predicate & real POST /v3/positions/open interception in vest-page-bridge.js', async () => {
+    // 1. Pure predicate checks
+    assert.equal(accountLock.shouldBlockOrderForAccountLock({ enabled: false, lockedAccountId: 'acc-A', blockOnMismatch: true }, 'acc-B'), false);
+    assert.equal(accountLock.shouldBlockOrderForAccountLock({ enabled: true, lockedAccountId: 'acc-A', blockOnMismatch: false }, 'acc-B'), false);
+    assert.equal(accountLock.shouldBlockOrderForAccountLock({ enabled: true, lockedAccountId: null, blockOnMismatch: true }, 'acc-B'), false);
+    assert.equal(accountLock.shouldBlockOrderForAccountLock({ enabled: true, lockedAccountId: 'acc-A', blockOnMismatch: true }, null), false);
+    assert.equal(accountLock.shouldBlockOrderForAccountLock({ enabled: true, lockedAccountId: 'acc-A', blockOnMismatch: true }, 'acc-A'), false);
+    assert.equal(accountLock.shouldBlockOrderForAccountLock({ enabled: true, lockedAccountId: 'acc-A', blockOnMismatch: true }, 'acc-B'), true);
+
+    // 2. Runtime VM test: intercept POST /v3/positions/open on mismatch and reject with VPT_ACCOUNT_LOCK_BLOCKED
+    const env = bootBridgeVm();
+    const prevCE = globalThis.CustomEvent;
+    globalThis.CustomEvent = env.FakeCustomEvent;
+    try {
+      // Unauthenticated vpt:account-lock with bad nonce is ignored
+      env.win.dispatchEvent(
+        new env.FakeCustomEvent('vpt:account-lock', {
+          detail: JSON.stringify({ enabled: true, lockedAccountId: 'acc-A', currentAccountId: 'acc-B', blockOnMismatch: true, nonce: 'bad-nonce' }),
+        }),
+      );
+      await env.win.fetch('https://api-gateway.hz.vestmarkets.com/v3/positions/open', {
+        method: 'POST',
+        headers: { Authorization: makeJwt({ accountId: 'acc-B' }) },
+        body: JSON.stringify({ symbol: 'BTC-PERP', side: 'long', quantity: '1' }),
+      });
+      assert.equal(env.fetchCalls.length, 1);
+
+      // Authenticated vpt:account-lock blocks mismatched POST /v3/positions/open
+      vestLiveAdapter.dispatchBridgeCommand(
+        'vpt:account-lock',
+        { enabled: true, lockedAccountId: 'acc-A', currentAccountId: 'acc-B', blockOnMismatch: true },
+        { target: env.win, nonce: env.nonce },
+      );
+
+      await assert.rejects(
+        () =>
+          env.win.fetch('https://api-gateway.hz.vestmarkets.com/v3/positions/open', {
+            method: 'POST',
+            headers: { Authorization: makeJwt({ accountId: 'acc-B' }) },
+            body: JSON.stringify({ symbol: 'BTC-PERP', side: 'long', quantity: '1' }),
+          }),
+        /VPT_ACCOUNT_LOCK_BLOCKED/,
+      );
+      // Underlying origFetch was NEVER called!
+      assert.equal(env.fetchCalls.length, 1);
+
+      // Matching accountId ('acc-A') is allowed through cleanly
+      const allowedRes = await env.win.fetch('https://api-gateway.hz.vestmarkets.com/v3/positions/open', {
+        method: 'POST',
+        headers: { Authorization: makeJwt({ accountId: 'acc-A' }) },
+        body: JSON.stringify({ symbol: 'BTC-PERP', side: 'long', quantity: '1' }),
+      });
+      assert.equal(allowedRes.ok, true);
+      assert.equal(env.fetchCalls.length, 2);
+
+      // Teardown cleanly
+      vestLiveAdapter.dispatchBridgeTeardown({ target: env.win, doc: env.doc, nonce: env.nonce });
+    } finally {
+      globalThis.CustomEvent = prevCE;
     }
   });
 });

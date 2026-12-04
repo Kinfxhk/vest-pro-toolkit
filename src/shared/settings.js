@@ -59,6 +59,7 @@ export const DEFAULT_FEATURES = Object.freeze({
   workspaces: true,
   accountLock: true,
   chartVisuals: true,
+  autoBe: false,
 });
 
 export const DEFAULT_UI_TWEAKS = Object.freeze({
@@ -195,6 +196,7 @@ export function sanitizeFeatures(raw) {
     workspaces: bool(r.workspaces, DEFAULT_FEATURES.workspaces),
     accountLock: bool(r.accountLock, DEFAULT_FEATURES.accountLock),
     chartVisuals: bool(r.chartVisuals, DEFAULT_FEATURES.chartVisuals),
+    autoBe: bool(r.autoBe, DEFAULT_FEATURES.autoBe),
   };
 }
 
@@ -217,7 +219,16 @@ export function mergeSettings(stored) {
   const copierEnabled = typeof s.tradeCopierEnabled === 'boolean' ? s.tradeCopierEnabled : bool(s.copierEnabled, d.tradeCopierEnabled);
   const rawAutoBe = sanitizeAutoBe(s.autoBe);
   const rawCopier = sanitizeCopier(s.copier);
-  const features = sanitizeFeatures(s.features);
+  const autoBeEnabled =
+    typeof s.autoBeEnabled === 'boolean'
+      ? s.autoBeEnabled
+      : typeof s.features?.autoBe === 'boolean'
+        ? s.features.autoBe
+        : d.autoBeEnabled;
+  const features = {
+    ...sanitizeFeatures(s.features),
+    autoBe: autoBeEnabled,
+  };
   const uiTweaks = sanitizeUiTweaks(s.uiTweaks);
   const chartVisuals = sanitizeChartVisuals(s.chartVisuals);
   const dismissedUpdateVersion =
@@ -265,7 +276,7 @@ export function mergeSettings(stored) {
     copyMonitorMode: oneOf(s.copyMonitorMode, COPY_MONITOR_MODES, d.copyMonitorMode),
     copyMonitorPosition: sanitizeHudPosition(s.copyMonitorPosition),
     copyMonitorSamplePreview: bool(s.copyMonitorSamplePreview, d.copyMonitorSamplePreview),
-    autoBeEnabled: bool(s.autoBeEnabled, d.autoBeEnabled),
+    autoBeEnabled,
     tradeCopierEnabled: copierEnabled,
 
     accountBalance: num(s.accountBalance, d.accountBalance, 0),
@@ -349,24 +360,27 @@ export function buildConsentRecord({ locale, couponSwapEnabled = true, liveExecu
 
 /**
  * First-run consent helper for the 3-option startup modal:
- * - acceptConsent({ liveExecution: true }) -> Accept & Enable Live (all toolkit features + Live mode)
+ * - acceptConsent({ liveExecution: true }) -> Accept & Enable Live (keeps Auto-BE OFF until user configures symbol-appropriate trigger)
  * - acceptConsent({ liveExecution: false }) -> Preview First (UI/tools enabled, Copier & Auto-BE in Dry-Run)
  */
 export function acceptConsent({ liveExecution = false, locale, couponSwapEnabled = true, currentSettings = null, now = new Date() } = {}) {
   const isLive = liveExecution === true;
   const record = buildConsentRecord({ locale, couponSwapEnabled, liveExecution: isLive, now });
   const modePatch = buildExecutionModePatch(currentSettings, isLive);
+  const baseFeatures = sanitizeFeatures(currentSettings?.features);
   if (isLive) {
     return {
       ...record,
       ...modePatch,
+      autoBe: { ...modePatch.autoBe, liveExecution: false },
+      features: { ...baseFeatures, autoBe: false },
       hudVisible: true,
       translationEnabled: true,
       riskPanelEnabled: true,
       watchlistEnabled: true,
       redFolderEnabled: true,
       copyMonitorEnabled: true,
-      autoBeEnabled: true,
+      autoBeEnabled: false,
       tradeCopierEnabled: true,
       copyMonitorSamplePreview: false,
     };
@@ -374,11 +388,13 @@ export function acceptConsent({ liveExecution = false, locale, couponSwapEnabled
   return {
     ...record,
     ...modePatch,
+    features: { ...baseFeatures, autoBe: false },
     hudVisible: true,
     translationEnabled: true,
     riskPanelEnabled: true,
     watchlistEnabled: true,
     redFolderEnabled: true,
+    autoBeEnabled: false,
     copyMonitorSamplePreview: true,
   };
 }

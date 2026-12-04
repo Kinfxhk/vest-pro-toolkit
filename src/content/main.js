@@ -7,6 +7,7 @@ import { DEFAULT_CHART_VISUALS, normalizeChartVisuals } from '../shared/chart-vi
 import { WORKSPACES_STORAGE_KEY, loadWorkspaces, saveWorkspaces, getWorkspaceColorHex } from '../shared/workspaces.js';
 import { findSymbolSpec } from '../shared/data-sources.js';
 import { evaluateAccountGuards } from '../shared/copy-monitor-state.js';
+import { normalizeWatchlistSymbol } from '../shared/watchlist-presets.js';
 import { t } from '../shared/i18n.js';
 import { debounce, showToast, syncDocumentTheme, clearDocumentTheme, syncUiTweaks } from './dom-utils.js';
 import { showConsentModal, showConsentPill } from './consent.js';
@@ -26,8 +27,16 @@ import {
   createVestLiveAdapter,
   createVestLiveOrderAdapter,
   createVestLiveStopAdapter,
+  createFollowerPositionResolver,
   normalizeMasterOrderEvent,
+  dispatchBridgeCommand,
+  dispatchBridgeTeardown,
+  parseBridgePayload,
+  verifyBridgeNonce,
+  getBridgeNonce,
 } from './vest-live-adapter.js';
+
+const CONTEXT_CHECK_INTERVAL_MS = 3000;
 
 export function createController() {
   let settings = null;
@@ -44,6 +53,16 @@ export function createController() {
   let hasVestSession = false;
   let liveAdapter = null;
   let bridgeListenersAttached = false;
+  let contextInvalidated = false;
+  let contextCheckTimer = null;
+  let cachedBridgeStatus = {
+    injected: false,
+    hasPrimarySession: false,
+    chartHookAttached: false,
+    accountLockBlocking: false,
+  };
+  const hadRuntimeAtStart = typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id);
+
   const f = {
     translator: null,
     newsTranslator: null,
@@ -64,8 +83,46 @@ export function createController() {
     copier: new TradeCopierEngine({ adapter: simOrderAdapter, getSymbolSpec }),
   };
 
-  const save = (patch) => saveSettings(patch);
+  function isExtensionContextValid() {
+    if (contextInvalidated) return false;
+    if (!hadRuntimeAtStart) return true;
+    return typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id);
+  }
+
+  function handleContextInvalidated() {
+    if (contextInvalidated) return;
+    contextInvalidated = true;
+    if (contextCheckTimer) {
+      clearInterval(contextCheckTimer);
+      contextCheckTimer = null;
+    }
+    dispatchBridgeTeardown({ reason: 'context_invalidated' });
+    bridgeReady = false;
+    hasVestSession = false;
+    cachedBridgeStatus = {
+      injected: false,
+      hasPrimarySession: false,
+      chartHookAttached: false,
+      accountLockBlocking: false,
+    };
+    teardownFeatures();
+  }
+
+  function ensureContextOrTeardown() {
+    if (!isExtensionContextValid()) {
+      handleContextInvalidated();
+      return false;
+    }
+    return true;
+  }
+
+  const save = (patch) => {
+    if (!ensureContextOrTeardown()) return Promise.resolve();
+    return saveSettings(patch);
+  };
+
   const persistWorkspaces = async (next) => {
+    if (!ensureContextOrTeardown()) return;
     workspaces = await saveWorkspaces(next);
     applyUiTweaksNow();
     if (settings && f.hud) f.hud.update({ settings, symbols, updateState, workspaces, activeWorkspaceId });
@@ -93,18 +150,89 @@ export function createController() {
   }
 
   function syncChartVisuals(forceDisable = false) {
-    if (typeof globalThis.window?.dispatchEvent !== 'function' || typeof globalThis.CustomEvent !== 'function') return;
+    if (!ensureContextOrTeardown() && !forceDisable) return;
     const enabled = !forceDisable && !!settings && isFeatureActive(settings, 'chartVisuals');
     const config = normalizeChartVisuals(settings?.chartVisuals || DEFAULT_CHART_VISUALS);
-    globalThis.window.dispatchEvent(
-      new globalThis.CustomEvent('vpt:chart-visuals', {
-        detail: { enabled, config },
-      }),
-    );
+    dispatchBridgeCommand('vpt:chart-visuals', { enabled, config });
   }
 
-  function onBridgeReady() {
+  async function refreshBridgeStatus() {
+    const lockState = f.accountLock?.getState?.();
+    const lockBlocking = Boolean(lockState?.locked);
+    if (!bridgeReady || !liveAdapter) {
+      cachedBridgeStatus = {
+        injected: bridgeReady,
+        hasPrimarySession: false,
+        chartHookAttached: false,
+        accountLockBlocking: lockBlocking,
+      };
+      return { ...cachedBridgeStatus };
+    }
+    try {
+      const st = await liveAdapter.getSessionStatus();
+      cachedBridgeStatus = {
+        injected: bridgeReady,
+        hasPrimarySession: st?.hasPrimarySession === true || st?.hasSession === true,
+        chartHookAttached: st?.chartHookAttached === true,
+        accountLockBlocking: st?.accountLockBlocking === true || lockBlocking,
+      };
+    } catch {
+      cachedBridgeStatus = {
+        ...cachedBridgeStatus,
+        injected: bridgeReady,
+        hasPrimarySession: hasVestSession,
+        accountLockBlocking: lockBlocking,
+      };
+    }
+    return { ...cachedBridgeStatus };
+  }
+
+  function onBridgeReady(event) {
+    if (!ensureContextOrTeardown()) return;
+    const detail = parseBridgePayload(event?.detail);
+    const expectedNonce = getBridgeNonce();
+    if (expectedNonce && detail && !verifyBridgeNonce(detail, expectedNonce)) return;
     syncChartVisuals();
+    f.accountLock?.syncBridge?.();
+  }
+
+  function lookupLiveTickerPrice(symbol) {
+    const targetSym = normalizeWatchlistSymbol(String(symbol || ''));
+    if (!targetSym) return undefined;
+    const monitorAccounts = f.copyMonitor?.getLiveAccounts?.() || [];
+    for (const acc of monitorAccounts) {
+      if (acc.symbol && normalizeWatchlistSymbol(acc.symbol) === targetSym && acc.markPrice > 0) {
+        return acc.markPrice;
+      }
+      for (const pos of acc.openPositions || []) {
+        if (pos.symbol && normalizeWatchlistSymbol(pos.symbol) === targetSym && pos.markPrice > 0) {
+          return pos.markPrice;
+        }
+      }
+    }
+    return undefined;
+  }
+
+  function buildDryRunFollowerPositionResolver() {
+    return async ({ accountId, symbol, side, action }) => {
+      const monitorAccounts = f.copyMonitor?.getLiveAccounts?.() || [];
+      const acct = monitorAccounts.find((a) => String(a.accountId) === String(accountId));
+      if (!acct) return null;
+      const targetSym = normalizeWatchlistSymbol(String(symbol || ''));
+      const positions = Array.isArray(acct.openPositions) && acct.openPositions.length
+        ? acct.openPositions
+        : acct.positionId && acct.symbol && acct.qty > 0
+          ? [{ positionId: acct.positionId, symbol: acct.symbol, side: acct.side, qty: acct.qty }]
+          : [];
+      const matching = positions.filter((p) => normalizeWatchlistSymbol(String(p.symbol || '')) === targetSym && p.qty > 0 && p.positionId);
+      if (!matching.length) return null;
+      if (side) {
+        const exact = matching.find((m) => m.side === side);
+        if (exact) return { positionId: String(exact.positionId), side: exact.side };
+        if (action !== 'close') return null;
+      }
+      return { positionId: String(matching[0].positionId), side: matching[0].side };
+    };
   }
 
   function syncEngineAdapters() {
@@ -113,6 +241,9 @@ export function createController() {
     const autoBeLive = (settings.autoBe?.liveExecution === true || settings.liveExecution === true) && hasVestSession && !!liveAdapter;
 
     engines.copier.adapter = copierLive ? createVestLiveOrderAdapter(liveAdapter) : simOrderAdapter;
+    engines.copier.resolveFollowerPosition = copierLive
+      ? createFollowerPositionResolver(liveAdapter)
+      : buildDryRunFollowerPositionResolver();
     engines.autoBe.adapter = autoBeLive ? createVestLiveStopAdapter(liveAdapter) : simStopAdapter;
 
     engines.autoBe.setConfig({
@@ -126,24 +257,40 @@ export function createController() {
   }
 
   function onSessionState(event) {
-    if (event?.detail?.hasSession === true && !hasVestSession) {
+    if (!ensureContextOrTeardown()) return;
+    const detail = parseBridgePayload(event?.detail);
+    const expectedNonce = getBridgeNonce();
+    if (!detail || (expectedNonce && !verifyBridgeNonce(detail, expectedNonce))) return;
+    if ((detail.hasSession === true || detail.hasPrimarySession === true) && !hasVestSession) {
       hasVestSession = true;
+      cachedBridgeStatus.hasPrimarySession = true;
       syncEngineAdapters();
       if (settings && f.copyMonitor) f.copyMonitor.update(settings);
     }
   }
 
   async function onMasterOrder(event) {
+    if (!ensureContextOrTeardown()) return;
     if (!settings || !isConsentValid(settings) || !isFeatureActive(settings, 'tradeCopier')) return;
-    const masterEvt = normalizeMasterOrderEvent(event?.detail);
-    if (!masterEvt || !(masterEvt.qty > 0)) return;
+
+    const detail = parseBridgePayload(event?.detail);
+    const expectedNonce = getBridgeNonce();
+    if (!detail || (expectedNonce && !verifyBridgeNonce(detail, expectedNonce))) return;
+
+    const masterEvt = normalizeMasterOrderEvent(detail);
+    if (!masterEvt) return;
+    if (masterEvt.action !== 'close' && !(masterEvt.qty > 0)) return;
+
+    // Enrich currentPrice from live ticker / Copy Monitor markPrice so maxSlippageBps works end-to-end
+    const livePrice = masterEvt.currentPrice ?? lookupLiveTickerPrice(masterEvt.symbol);
+    const enrichedEvt = livePrice !== undefined ? { ...masterEvt, currentPrice: livePrice } : masterEvt;
 
     // Respect per-account daily max-loss / profit-lock / manual pause guards from Copy Monitor
     const monitorAccounts = f.copyMonitor?.getLiveAccounts?.() || [];
     const protectedSet = new Set();
     for (const acc of monitorAccounts) {
       const guard = evaluateAccountGuards(acc);
-      if (guard.skipNewEntries && !masterEvt.reduceOnly) {
+      if (guard.skipNewEntries && !enrichedEvt.reduceOnly) {
         protectedSet.add(String(acc.accountId));
       }
     }
@@ -159,7 +306,7 @@ export function createController() {
     });
 
     try {
-      const results = await engines.copier.onMasterEvent(masterEvt);
+      const results = await engines.copier.onMasterEvent(enrichedEvt);
       const copied = results.filter((r) => r.status === 'copied_live' || r.status === 'copied_dry_run');
       if (copied.length) {
         const first = copied[0];
@@ -177,8 +324,10 @@ export function createController() {
   }
 
   function ensureLiveBridge() {
+    if (!ensureContextOrTeardown()) return;
     if (!bridgeReady) {
       bridgeReady = injectVestPageBridge();
+      cachedBridgeStatus.injected = bridgeReady;
       liveAdapter = createVestLiveAdapter();
     }
     if (!bridgeListenersAttached && typeof globalThis.window?.addEventListener === 'function') {
@@ -191,6 +340,13 @@ export function createController() {
       liveAdapter
         .getSessionStatus()
         .then((res) => {
+          if (contextInvalidated) return;
+          cachedBridgeStatus = {
+            injected: bridgeReady,
+            hasPrimarySession: res?.hasPrimarySession === true || res?.hasSession === true,
+            chartHookAttached: res?.chartHookAttached === true,
+            accountLockBlocking: res?.accountLockBlocking === true,
+          };
           if (res?.hasSession && !hasVestSession) {
             hasVestSession = true;
             syncEngineAdapters();
@@ -216,7 +372,9 @@ export function createController() {
       globalThis.window.removeEventListener('vpt:bridge-ready', onBridgeReady);
       bridgeListenersAttached = false;
     }
-    syncChartVisuals(true);
+    if (!contextInvalidated) {
+      syncChartVisuals(true);
+    }
     clearDocumentTheme();
     f.translator = f.newsTranslator = f.coupon = f.redFolder = f.hud = f.copyMonitor = f.viewport = f.accountLock = null;
     lastNewsTranslateKey = '';
@@ -251,16 +409,20 @@ export function createController() {
   }
 
   function requestDataRefreshIfNeeded() {
+    if (!ensureContextOrTeardown()) return;
     if (requestedRefresh || (symbols.length && econ)) return;
     requestedRefresh = true;
     try {
-      Promise.resolve(chrome.runtime.sendMessage({ type: MSG.refresh })).catch(() => {});
+      Promise.resolve(chrome.runtime.sendMessage({ type: MSG.refresh })).catch(() => {
+        ensureContextOrTeardown();
+      });
     } catch {
-      /* extension context may be invalidated after an update */
+      ensureContextOrTeardown();
     }
   }
 
   function apply() {
+    if (!ensureContextOrTeardown()) return;
     if (!isConsentValid(settings)) {
       teardownFeatures();
       if (!consentUi && !pill) openConsent();
@@ -378,6 +540,7 @@ export function createController() {
         saveSettings: save,
         liveAdapter,
         getHasSession: () => hasVestSession,
+        getBridgeStatus: refreshBridgeStatus,
         persistWorkspaces,
         setActiveWorkspaceId,
         getAccountLock: () => f.accountLock,
@@ -390,6 +553,7 @@ export function createController() {
   }
 
   async function reload() {
+    if (!ensureContextOrTeardown()) return;
     [settings, workspaces] = await Promise.all([loadSettings(), loadWorkspaces()]);
     const caches = await chrome.storage.local.get([CACHE_KEYS.exchangeInfo, CACHE_KEYS.econCalendar, CACHE_KEYS.updateState]);
     symbols = caches[CACHE_KEYS.exchangeInfo]?.symbols || [];
@@ -401,16 +565,24 @@ export function createController() {
   return {
     engines,
     async start() {
+      if (!ensureContextOrTeardown()) return;
+      if (hadRuntimeAtStart && !contextCheckTimer) {
+        contextCheckTimer = setInterval(() => {
+          ensureContextOrTeardown();
+        }, CONTEXT_CHECK_INTERVAL_MS);
+      }
       await reload();
       const onChange = debounce(
         () =>
           reload().catch((e) => {
+            if (!ensureContextOrTeardown()) return;
             console.warn('[Vest Pro Toolkit] reload failed', e);
             void recordError('global', e);
           }),
         60,
       );
       chrome.storage.onChanged.addListener((changes, area) => {
+        if (!ensureContextOrTeardown()) return;
         if (area !== 'local') return;
         const keys = Object.keys(changes || {});
         if (keys.length === 1 && keys[0] === ERROR_LOG_KEY) return;
@@ -418,6 +590,7 @@ export function createController() {
       });
     },
     reload,
+    teardown: handleContextInvalidated,
   };
 }
 

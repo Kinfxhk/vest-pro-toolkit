@@ -40,7 +40,7 @@ function utf8ByteLength(str) {
 
 /** Recursively strip any sensitive keys/tokens from arbitrary snapshot objects. */
 function scrubDeep(val, depth = 0) {
-  if (val === null || val === undefined || depth > 12) return null;
+  if (val === null || val === undefined || depth > 64) return null;
   if (typeof val === 'string') {
     if (/^\s*Bearer\s+\S+/i.test(val)) return '[REDACTED]';
     if (/^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(val.trim())) return '[REDACTED]';

@@ -2,7 +2,8 @@
 // Pure ES module (zero top-level DOM/chrome access; 100% unit-testable in Node via injected transport).
 //
 // SECURITY INVARIANTS:
-// - Never reads, stores, or logs Bearer tokens (tokens remain strictly inside vest-page-bridge.js RAM closure).
+// - Never reads, persists, or logs Bearer tokens (tokens remain strictly inside vest-page-bridge.js RAM closure).
+// - Uses JSON-string CustomEvent payloads (Firefox XrayWrapper safe) authenticated with a one-time 128-bit random nonce.
 // - Only targets verified Vest v3 endpoints on https://api-gateway.hz.vestmarkets.com
 import { URLS } from '../shared/constants.js';
 import { normalizeSide, toNum } from '../shared/risk-math.js';
@@ -11,35 +12,221 @@ import { SYMBOL_META, normalizeWatchlistSymbol } from '../shared/watchlist-prese
 export const VEST_GATEWAY_ORIGIN = URLS.apiGateway;
 const DEFAULT_BRIDGE_TIMEOUT_MS = 15_000;
 
+// Private closure state inside the isolated content-script world.
+let activeBridgeNonce = null;
+
+/** Generate a 128-bit random hex nonce using Web Crypto. */
+export function generateBridgeNonce(cryptoObj = globalThis.crypto) {
+  const bytes = new Uint8Array(16);
+  if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
+    cryptoObj.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let hex = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    hex += bytes[i].toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+
+/** Read the current content-script closure nonce (null if bridge not injected / torn down). */
+export function getBridgeNonce() {
+  return activeBridgeNonce;
+}
+
+/** Serialize an event payload to a primitive JSON string (Firefox MV3 XrayWrapper safe). */
+export function serializeBridgePayload(payload) {
+  return JSON.stringify(payload && typeof payload === 'object' ? payload : {});
+}
+
+/** Parse a JSON-string CustomEvent detail safely into a plain object (returns null on failure). */
+export function parseBridgePayload(detail) {
+  if (typeof detail !== 'string') return null;
+  try {
+    const parsed = JSON.parse(detail);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Constant-time nonce verification for parsed bridge event payloads. */
+export function verifyBridgeNonce(payload, expectedNonce) {
+  if (typeof expectedNonce !== 'string' || expectedNonce.length === 0) return false;
+  if (!payload || typeof payload !== 'object' || typeof payload.nonce !== 'string') return false;
+  if (payload.nonce.length !== expectedNonce.length) return false;
+  let diff = 0;
+  for (let i = 0; i < expectedNonce.length; i += 1) {
+    diff |= expectedNonce.charCodeAt(i) ^ payload.nonce.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+/** Decode a JWT middle payload segment without signature verification (pure helper). */
+export function decodeJwtPayload(bearer) {
+  if (typeof bearer !== 'string') return null;
+  const raw = bearer.replace(/^\s*Bearer\s+/i, '').trim();
+  const parts = raw.split('.');
+  if (parts.length !== 3 || !parts[1]) return null;
+  try {
+    let b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const pad = b64.length % 4;
+    if (pad === 2) b64 += '==';
+    else if (pad === 3) b64 += '=';
+    else if (pad === 1) return null;
+    if (typeof atob !== 'function') return null;
+    const parsed = JSON.parse(atob(b64));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Inject `src/content/vest-page-bridge.js` into the Vest page MAIN world.
+ * Pure classifier mirroring `vest-page-bridge.js` `captureBearer` isolation rules:
+ * - Any JWT whose payload contains accountId / account_id / sub_account_id / subAccountId is a sub-account token.
+ * - Primary session tokens are ONLY accepted from /v3/auth/account-token, /v3/capital/accounts/*, or /v3/user-state/*.
+ */
+export function classifyBearerToken(bearer, pathname) {
+  if (typeof bearer !== 'string' || !/^Bearer\s+\S+/i.test(bearer)) {
+    return { kind: 'invalid', accountId: null, canUpdatePrimary: false };
+  }
+  const payload = decodeJwtPayload(bearer);
+  const acctCandidate =
+    payload && typeof payload === 'object'
+      ? payload.accountId ?? payload.account_id ?? payload.sub_account_id ?? payload.subAccountId ?? null
+      : null;
+  const accountId =
+    typeof acctCandidate === 'number' && Number.isFinite(acctCandidate)
+      ? String(acctCandidate)
+      : typeof acctCandidate === 'string' && acctCandidate.trim()
+        ? acctCandidate.trim()
+        : null;
+  if (accountId) {
+    return { kind: 'sub_account', accountId, canUpdatePrimary: false };
+  }
+  const isPrimaryRoute =
+    typeof pathname === 'string' &&
+    (pathname === '/v3/auth/account-token' ||
+      pathname === '/v3/capital/accounts' ||
+      pathname.startsWith('/v3/capital/accounts/') ||
+      pathname.startsWith('/v3/user-state/'));
+  return {
+    kind: isPrimaryRoute ? 'primary' : 'ignored',
+    accountId: null,
+    canUpdatePrimary: isPrimaryRoute,
+  };
+}
+
+/**
+ * Inject `src/content/vest-page-bridge.js` into the Vest page MAIN world with a one-time 128-bit random nonce.
  * MUST ONLY be called after user consent is verified.
  */
-export function injectVestPageBridge({ doc = globalThis.document, runtime = globalThis.chrome?.runtime } = {}) {
+export function injectVestPageBridge({
+  doc = globalThis.document,
+  runtime = globalThis.chrome?.runtime,
+  cryptoObj = globalThis.crypto,
+} = {}) {
   if (!doc?.documentElement || !runtime?.getURL) return false;
-  if (doc.documentElement.dataset?.vptBridgeInjected === '1') return true;
+  if (doc.documentElement.dataset?.vptBridgeInjected === '1' && activeBridgeNonce) return true;
+
+  const nonce = generateBridgeNonce(cryptoObj);
+  activeBridgeNonce = nonce;
   doc.documentElement.dataset.vptBridgeInjected = '1';
+
   const script = doc.createElement('script');
   script.src = runtime.getURL('src/content/vest-page-bridge.js');
   script.async = false;
   script.dataset.vptUi = '1';
+  script.dataset.vptNonce = nonce;
   script.addEventListener('load', () => script.remove(), { once: true });
-  script.addEventListener('error', () => script.remove(), { once: true });
+  script.addEventListener(
+    'error',
+    () => {
+      if (doc.documentElement?.dataset) {
+        delete doc.documentElement.dataset.vptBridgeInjected;
+      }
+      if (activeBridgeNonce === nonce) activeBridgeNonce = null;
+      script.remove();
+    },
+    { once: true },
+  );
   (doc.head || doc.documentElement).appendChild(script);
   return true;
 }
 
 /**
- * Create a CustomEvent-based transport talking to `vest-page-bridge.js` in the page MAIN world.
+ * Dispatch a nonce-authenticated JSON-string CustomEvent command to the MAIN-world bridge.
  */
-export function createBridgeTransport({ target = globalThis.window, timeoutMs = DEFAULT_BRIDGE_TIMEOUT_MS } = {}) {
+export function dispatchBridgeCommand(
+  eventName,
+  payload = {},
+  { target = globalThis.window, nonce = activeBridgeNonce } = {},
+) {
+  if (!target?.dispatchEvent || typeof globalThis.CustomEvent !== 'function') return false;
+  if (typeof nonce !== 'string' || !nonce) return false;
+  const serialized = serializeBridgePayload({
+    ...(payload && typeof payload === 'object' ? payload : {}),
+    nonce,
+  });
+  target.dispatchEvent(new globalThis.CustomEvent(eventName, { detail: serialized }));
+  return true;
+}
+
+/**
+ * Immediately command the MAIN-world bridge to unhook itself, clear RAM tokens, and disable live execution.
+ */
+export function dispatchBridgeTeardown({
+  target = globalThis.window,
+  doc = globalThis.document,
+  nonce = activeBridgeNonce,
+  reason = 'context_invalidated',
+} = {}) {
+  const sent = dispatchBridgeCommand('vpt:bridge-teardown', { reason }, { target, nonce });
+  if (nonce === activeBridgeNonce) {
+    activeBridgeNonce = null;
+  }
+  try {
+    if (doc?.documentElement?.dataset) {
+      delete doc.documentElement.dataset.vptBridgeInjected;
+    }
+  } catch {
+    /* ignore */
+  }
+  return sent;
+}
+
+/**
+ * Create a JSON-string, nonce-authenticated CustomEvent transport talking to `vest-page-bridge.js`.
+ */
+export function createBridgeTransport({
+  target = globalThis.window,
+  timeoutMs = DEFAULT_BRIDGE_TIMEOUT_MS,
+  nonce,
+  getNonce = () => activeBridgeNonce,
+  isContextValid,
+} = {}) {
   let seq = 0;
   const pending = new Map();
   let listening = false;
+  const hadRuntimeAtCreation = typeof globalThis.chrome !== 'undefined' && Boolean(globalThis.chrome?.runtime?.id);
+
+  const resolveNonce = () => (nonce !== undefined ? nonce : getNonce());
+
+  const checkRuntime = () => {
+    if (typeof isContextValid === 'function') return isContextValid() === true;
+    if (hadRuntimeAtCreation) return Boolean(globalThis.chrome?.runtime?.id);
+    return true;
+  };
 
   const onResponse = (event) => {
-    const detail = event?.detail;
+    const detail = parseBridgePayload(event?.detail);
     if (!detail?.reqId) return;
+    const expectedNonce = resolveNonce();
+    if (expectedNonce && !verifyBridgeNonce(detail, expectedNonce)) return;
     const entry = pending.get(detail.reqId);
     if (!entry) return;
     clearTimeout(entry.timer);
@@ -59,9 +246,14 @@ export function createBridgeTransport({ target = globalThis.window, timeoutMs = 
   }
 
   return async function bridgeTransport(req) {
+    if (!checkRuntime()) {
+      dispatchBridgeTeardown({ target, nonce: resolveNonce(), reason: 'context_invalidated' });
+      return { ok: false, status: 0, data: null, error: 'EXTENSION_CONTEXT_INVALIDATED' };
+    }
     if (!target?.dispatchEvent || typeof globalThis.CustomEvent !== 'function') {
       return { ok: false, status: 0, data: null, error: 'BRIDGE_UNAVAILABLE' };
     }
+    const currentNonce = resolveNonce();
     ensureListener();
     const reqId = `vpt-${Date.now()}-${++seq}`;
     return new Promise((resolve) => {
@@ -70,17 +262,19 @@ export function createBridgeTransport({ target = globalThis.window, timeoutMs = 
         resolve({ ok: false, status: 408, data: null, error: 'BRIDGE_TIMEOUT' });
       }, timeoutMs);
       pending.set(reqId, { resolve, timer });
+      const serialized = serializeBridgePayload({
+        reqId,
+        op: req.op,
+        nonce: currentNonce || '',
+        payload: {
+          accountId: req.accountId ?? undefined,
+          symbol: req.symbol ?? undefined,
+          body: req.body ?? undefined,
+        },
+      });
       target.dispatchEvent(
         new globalThis.CustomEvent('vpt:api-request', {
-          detail: {
-            reqId,
-            op: req.op,
-            payload: {
-              accountId: req.accountId ?? undefined,
-              symbol: req.symbol ?? undefined,
-              body: req.body ?? undefined,
-            },
-          },
+          detail: serialized,
         }),
       );
     });
@@ -89,6 +283,7 @@ export function createBridgeTransport({ target = globalThis.window, timeoutMs = 
 
 /**
  * Build the exact Vest v3 request descriptor for `placeOrder`.
+ * Never hardcodes leverage when omitted — only includes `leverage` if explicitly provided and > 0.
  */
 export function buildPlaceOrderRequest({
   accountId,
@@ -115,7 +310,9 @@ export function buildPlaceOrderRequest({
         : 'open';
 
   const hasPrice = price !== undefined && price !== null && price !== '' && Number.isFinite(toNum(price)) && toNum(price) > 0;
-  const levStr = String(leverage && toNum(leverage) > 0 ? toNum(leverage) : 20);
+  const levNum = leverage !== undefined && leverage !== null && leverage !== '' ? toNum(leverage) : NaN;
+  const hasLeverage = Number.isFinite(levNum) && levNum > 0;
+  const levField = hasLeverage ? { leverage: String(levNum) } : {};
 
   if (resolvedAction === 'close') {
     if (!positionId) throw new Error('positionId is required for close');
@@ -138,7 +335,7 @@ export function buildPlaceOrderRequest({
       symbol: sym,
       orderType: normOrderType,
       quantity: String(qty),
-      leverage: levStr,
+      ...levField,
       reduceOnly: true,
       ...(hasPrice ? { price: String(price) } : {}),
     };
@@ -156,7 +353,7 @@ export function buildPlaceOrderRequest({
       isBuy: normSide === 'long',
       orderType: normOrderType,
       quantity: String(qty),
-      leverage: levStr,
+      ...levField,
       ...(hasPrice ? { price: String(price) } : {}),
     };
     return { op: 'positions-append', method: 'POST', path: '/v3/positions/append', accountId: accountId ? String(accountId) : undefined, body };
@@ -168,7 +365,7 @@ export function buildPlaceOrderRequest({
     side: normSide,
     orderType: normOrderType,
     quantity: String(qty),
-    leverage: levStr,
+    ...levField,
     ...(hasPrice ? { price: String(price) } : {}),
     ...(timeInForce ? { timeInForce: String(timeInForce) } : {}),
   };
@@ -287,7 +484,13 @@ export function createVestLiveAdapter({ transport } = {}) {
   return {
     async getSessionStatus() {
       const res = await call({ op: 'session-status', method: 'GET', path: '/session-status' });
-      return { hasSession: res.ok === true && res.data?.hasSession === true };
+      const hasSession = res.ok === true && res.data?.hasSession === true;
+      return {
+        hasSession,
+        hasPrimarySession: res.ok === true && (res.data?.hasPrimarySession === true || hasSession),
+        chartHookAttached: res.ok === true && res.data?.chartHookAttached === true,
+        accountLockBlocking: res.ok === true && res.data?.accountLockBlocking === true,
+      };
     },
 
     async fetchActiveAccounts() {
@@ -364,9 +567,55 @@ export function createVestLiveStopAdapter(liveAdapter) {
 }
 
 /**
- * Normalize a sanitized `vpt:master-order` event detail into a `TradeCopierEngine` master event.
+ * Create a follower position resolver backed by `liveAdapter.fetchOpenedPositions(accountId)`.
+ * Looks up the follower's OWN real open position so Master's positionId is never sent to a Follower.
  */
-export function normalizeMasterOrderEvent(detail) {
+export function createFollowerPositionResolver(liveAdapter) {
+  return async function resolveFollowerPosition({ accountId, symbol, side, action } = {}) {
+    if (!liveAdapter?.fetchOpenedPositions || !accountId || !symbol) return null;
+    const res = await liveAdapter.fetchOpenedPositions(String(accountId));
+    if (!res?.ok || !res.data) return null;
+    const rawPositions = unwrapArray(res.data, ['positions', 'items', 'results']);
+    const targetSym = normalizeWatchlistSymbol(String(symbol));
+    const targetSide = normalizeSide(side);
+    const acctStr = String(accountId).trim();
+
+    const matching = [];
+    for (const p of rawPositions) {
+      if (!p || typeof p !== 'object') continue;
+      const pAcc = p.accountId ?? p.account_id ?? p.capitalAccountId ?? null;
+      if (pAcc !== null && String(pAcc).trim() !== '' && String(pAcc).trim() !== acctStr) continue;
+      const pSym = normalizeWatchlistSymbol(String(p.symbol || ''));
+      if (!pSym || pSym !== targetSym) continue;
+      const pQty = Math.abs(toNum(p.quantity ?? p.qty ?? p.size)) || 0;
+      if (!(pQty > 0)) continue;
+      const pId = p.positionId ?? p.id ?? null;
+      if (!pId) continue;
+      const pSide = normalizeSide(p.side ?? (p.isLong === true ? 'long' : p.isLong === false ? 'short' : ''));
+      matching.push({
+        positionId: String(pId),
+        symbol: pSym,
+        side: pSide,
+        qty: pQty,
+        markPrice: toNum(p.markPrice ?? p.indexPrice),
+      });
+    }
+
+    if (matching.length === 0) return null;
+    if (targetSide) {
+      const exact = matching.find((m) => m.side === targetSide);
+      if (exact) return exact;
+      if (action !== 'close') return null;
+    }
+    return matching[0];
+  };
+}
+
+/**
+ * Normalize a sanitized `vpt:master-order` event detail (object or JSON string) into a `TradeCopierEngine` master event.
+ */
+export function normalizeMasterOrderEvent(rawDetail) {
+  const detail = typeof rawDetail === 'string' ? parseBridgePayload(rawDetail) : rawDetail;
   if (!detail || typeof detail !== 'object') return null;
   const action = detail.action;
   if (!['open', 'append', 'reduce', 'close'].includes(action)) return null;
@@ -378,26 +627,50 @@ export function normalizeMasterOrderEvent(detail) {
 
   let side = normalizeSide(req.side ?? resp.side);
   if (!side && typeof req.isBuy === 'boolean') side = req.isBuy ? 'long' : 'short';
-  if (!side && action === 'close') side = 'long'; // placeholder when closing by positionId
+  if (!side && action !== 'close') side = 'long';
 
   const qty = toNum(req.quantity ?? req.qty ?? resp.quantity ?? resp.qty);
-  const price = toNum(req.price ?? req.limitPrice ?? resp.price ?? resp.entryPrice);
+  const price = toNum(req.price ?? req.limitPrice ?? resp.price ?? resp.entryPrice ?? resp.fillPrice ?? resp.avgPrice);
+  const currentPrice = toNum(
+    detail.currentPrice ??
+      resp.markPrice ??
+      resp.indexPrice ??
+      resp.fillPrice ??
+      resp.avgPrice ??
+      resp.executionPrice ??
+      req.currentPrice ??
+      req.markPrice,
+  );
   const orderType = String(req.orderType || resp.orderType || 'market').toLowerCase() === 'limit' ? 'limit' : 'market';
   const leverage = toNum(req.leverage ?? resp.leverage);
-  const id = String(resp.orderId || resp.id || resp.positionId || req.clientOrderId || `${action}-${symbol}-${detail.ts || Date.now()}`);
+  const id = String(
+    resp.orderId ||
+      resp.id ||
+      req.clientOrderId ||
+      (action === 'open' && resp.positionId ? resp.positionId : `${action}-${resp.positionId || symbol}-${detail.ts || Date.now()}`),
+  );
+  const rawAcct = detail.accountId ?? req.accountId ?? resp.accountId ?? null;
+  const accountId =
+    typeof rawAcct === 'number' && Number.isFinite(rawAcct)
+      ? String(rawAcct)
+      : typeof rawAcct === 'string' && rawAcct.trim()
+        ? rawAcct.trim()
+        : null;
 
   return {
     id,
     action,
     symbol,
-    side: side || 'long',
+    side: side || undefined,
     qty: Number.isFinite(qty) && qty > 0 ? qty : 0,
     price: Number.isFinite(price) && price > 0 ? price : undefined,
+    ...(Number.isFinite(currentPrice) && currentPrice > 0 ? { currentPrice } : {}),
     orderType,
     leverage: Number.isFinite(leverage) && leverage > 0 ? leverage : undefined,
     timeInForce: req.timeInForce || undefined,
     reduceOnly: action === 'reduce' || action === 'close' || req.reduceOnly === true,
     positionId: req.positionId || resp.positionId || undefined,
+    ...(accountId ? { accountId } : {}),
   };
 }
 

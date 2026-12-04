@@ -4,6 +4,7 @@ import { DEFAULT_THEME } from '../shared/constants.js';
 import { t } from '../shared/i18n.js';
 import { WORKSPACE_COLORS, DEFAULT_WORKSPACE_COLOR, getWorkspaceColorHex } from '../shared/workspaces.js';
 import { h, showToast } from './dom-utils.js';
+import { dispatchBridgeCommand, parseBridgePayload, verifyBridgeNonce, getBridgeNonce } from './vest-live-adapter.js';
 
 export const TAB_LOCK_STORAGE_KEY = 'vpt_tab_locked_account';
 export const VEST_ACTIVE_ACCOUNT_PREFIX = 'vest-active-account:';
@@ -37,6 +38,19 @@ export function detectAccountMismatch(lockedAccountId, currentAccountId) {
     lockedAccountId: lockedId,
     currentAccountId: currentId,
   };
+}
+
+/**
+ * Pure blocking predicate mirroring `vest-page-bridge.js` POST /v3/positions/open guard.
+ * Returns true ONLY when Account Lock is enabled, blockOnMismatch is true, lockedAccountId is set,
+ * and activeAccountId is known and mismatches lockedAccountId.
+ */
+export function shouldBlockOrderForAccountLock(lockState, activeAccountId) {
+  if (!lockState || lockState.enabled !== true || lockState.blockOnMismatch !== true) return false;
+  const lockedId = normalizeAccountId(lockState.lockedAccountId);
+  const currentId = normalizeAccountId(activeAccountId ?? lockState.currentAccountId);
+  if (!lockedId || !currentId) return false;
+  return lockedId !== currentId;
 }
 
 function parseAccountIdFromRawValue(raw) {
@@ -265,7 +279,7 @@ export function createAccountLock({
         if (firstId) currentAccountId = firstId;
       }
       render();
-      onStateChange(getState());
+      notifyStateChange();
     } catch {
       /* ignore bridge fallback errors */
     }
@@ -281,6 +295,37 @@ export function createAccountLock({
       lockedAt: lockRecord?.lockedAt || null,
     };
   }
+
+  function syncBridge(forceDisable = false) {
+    const state = getState();
+    const enabled = !forceDisable && active && state.locked === true;
+    dispatchBridgeCommand('vpt:account-lock', {
+      enabled,
+      lockedAccountId: enabled ? state.lockedAccountId : null,
+      currentAccountId: enabled ? state.currentAccountId : null,
+      blockOnMismatch: enabled,
+    });
+  }
+
+  function notifyStateChange() {
+    syncBridge();
+    onStateChange(getState());
+  }
+
+  const onOrderBlocked = (event) => {
+    if (!active) return;
+    const detail = parseBridgePayload(event?.detail);
+    const expectedNonce = getBridgeNonce();
+    if (!detail || (expectedNonce && !verifyBridgeNonce(detail, expectedNonce))) return;
+    const state = getState();
+    const lockedLabel = labelFor(detail.lockedAccountId || state.lockedAccountId, state.label);
+    const activeLabel = labelFor(detail.activeAccountId || state.currentAccountId, detail.activeAccountId || '');
+    showToast({
+      message: `🔒 ${tr('lock.mismatchBanner', { locked: lockedLabel, current: activeLabel })}`,
+      tone: 'warn',
+      timeoutMs: 5000,
+    });
+  };
 
   function removeUi() {
     pillEl?.remove();
@@ -300,7 +345,7 @@ export function createAccountLock({
         timeoutMs: 2500,
       });
       render();
-      onStateChange(getState());
+      notifyStateChange();
       if (typeof globalThis.location?.reload === 'function') {
         setTimeout(() => globalThis.location.reload(), 180);
       }
@@ -311,7 +356,7 @@ export function createAccountLock({
     clearTabLock();
     lockRecord = null;
     render();
-    onStateChange(getState());
+    notifyStateChange();
     showToast({ message: tr('lock.unlockedToast'), timeoutMs: 2500 });
   }
 
@@ -327,7 +372,7 @@ export function createAccountLock({
       color,
     });
     render();
-    onStateChange(getState());
+    notifyStateChange();
     showToast({
       message: tr('lock.lockedToast', { account: lockRecord.label }),
       tone: 'success',
@@ -425,7 +470,7 @@ export function createAccountLock({
     }
     if (prevCurrent !== currentAccountId || prevLocked !== (lockRecord?.accountId || null)) {
       render();
-      onStateChange(getState());
+      notifyStateChange();
     }
   }
 
@@ -451,14 +496,16 @@ export function createAccountLock({
     getState,
     lockAccount,
     unlock,
+    syncBridge,
     refresh() {
       detectFromStorage();
       render();
-      onStateChange(getState());
+      notifyStateChange();
     },
     start() {
       if (active) {
         render();
+        syncBridge();
         return;
       }
       active = true;
@@ -466,20 +513,23 @@ export function createAccountLock({
       detectFromStorage();
       if (!currentAccountId) void detectFromBridgeIfNeeded();
       globalThis.window?.addEventListener?.('storage', onStorage);
+      globalThis.window?.addEventListener?.('vpt:account-lock-blocked', onOrderBlocked);
       globalThis.document?.addEventListener?.('visibilitychange', onVisibility);
       if (!globalThis.document?.hidden) {
         pollTimer = setInterval(tick, POLL_INTERVAL_MS);
       }
       render();
-      onStateChange(getState());
+      notifyStateChange();
     },
     destroy() {
       active = false;
       if (pollTimer) clearInterval(pollTimer);
       pollTimer = null;
       globalThis.window?.removeEventListener?.('storage', onStorage);
+      globalThis.window?.removeEventListener?.('vpt:account-lock-blocked', onOrderBlocked);
       globalThis.document?.removeEventListener?.('visibilitychange', onVisibility);
       removeUi();
+      syncBridge(true);
       onStateChange({ locked: false, mismatch: false, lockedAccountId: null, currentAccountId: null, colorHex: null });
     },
   };

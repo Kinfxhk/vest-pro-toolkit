@@ -157,6 +157,15 @@ export function applyAlphaToColor(color, alpha = 1) {
 }
 
 /**
+ * Normalize a TradingView timestamp into UNIX seconds (converts millisecond timestamps > 1e12).
+ */
+export function normalizeTvTimeSeconds(ts) {
+  const n = typeof ts === 'number' ? ts : Number(ts);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return n > 1e12 ? Math.floor(n / 1000) : Math.floor(n);
+}
+
+/**
  * Format an execution price cleanly with thousands separators and no trailing decimal zeros.
  * Example: 96420.5 -> '96,420.5', 96580 -> '96,580', 0.0045 -> '0.0045'.
  */
@@ -177,8 +186,7 @@ export function parseVestMark(mark) {
   if (!mark || typeof mark !== 'object') return null;
 
   const id = mark.id !== undefined && mark.id !== null ? String(mark.id) : '';
-  const rawTime = typeof mark.time === 'number' ? mark.time : Number(mark.time);
-  const time = Number.isFinite(rawTime) ? rawTime : 0;
+  const time = normalizeTvTimeSeconds(mark.time);
 
   const label = typeof mark.label === 'string' ? mark.label.trim() : '';
   const textStr = Array.isArray(mark.text)
@@ -303,7 +311,7 @@ export function transformVestMarks(marks, cfg) {
 
     executions.push({
       id: parsed.id,
-      time: parsed.time,
+      time: normalizeTvTimeSeconds(parsed.time),
       side: parsed.side,
       price: parsed.price,
       formattedPrice: parsed.formattedPrice,

@@ -1,13 +1,13 @@
-// Trade Copier engine (Phase 2 scaffold). Pure logic: no DOM, no chrome.*, no network.
+// Trade Copier engine. Pure logic: no DOM, no chrome.*, no network.
 //
 // SAFETY MODEL
 //  - Dry-run by default: the adapter is NEVER called unless config.liveExecution === true.
 //  - Emergency kill-switch blocks every follower order immediately.
-//  - Idempotency: key = masterEventId:followerId:symbol:side. A key is reserved synchronously before any await,
-//    so duplicate deliveries of the same master event can never produce two follower orders.
+//  - Master-only filtering: rejects events originating from enabled follower accounts or non-master accounts.
+//  - Independent follower positionId resolution: NEVER forwards Master's positionId to a Follower.
+//  - Idempotency: key = masterEventId:followerId:symbol:sideOrAction. Reserved synchronously before any await.
 //  - Max slippage guard for market orders: skips when |current - master| / master (in bps) exceeds the limit.
-//  - Adapter contract: placeOrder({ accountId, symbol, side, qty, orderType, price, reduceOnly, clientOrderId }).
-//    Wiring it to Vest's private API with each account's in-memory tab session is a Phase 2 task.
+//  - Adapter contract: placeOrder({ accountId, symbol, side, qty, orderType, price, reduceOnly, clientOrderId, action, positionId, leverage }).
 import { normalizeSide, floorToDecimals, getSizeDecimals, toNum } from '../shared/risk-math.js';
 
 export const SIZING_MODES = Object.freeze(['fixed', 'multiplier', 'equity_ratio']);
@@ -20,7 +20,11 @@ export function slippageBps(masterPrice, currentPrice) {
 }
 
 export function makeIdempotencyKey(event, followerAccountId) {
-  return `${event.id}:${followerAccountId}:${event.symbol}:${normalizeSide(event.side)}`;
+  const sideOrAction =
+    normalizeSide(event?.side) ||
+    (typeof event?.action === 'string' && event.action.trim().toLowerCase()) ||
+    'close';
+  return `${event.id}:${followerAccountId}:${event.symbol}:${sideOrAction}`;
 }
 
 /** Follower qty for a master order, floored to sizeDecimals (0 when not computable). */
@@ -71,29 +75,46 @@ export function createNotWiredOrderAdapter() {
   };
 }
 
+function normalizeAccountId(val) {
+  if (typeof val === 'number' && Number.isFinite(val)) return String(val);
+  if (typeof val !== 'string') return null;
+  const trimmed = val.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
 export class TradeCopierEngine {
   /**
    * @param {{config?:object, adapter?:{placeOrder:Function}|null, getSymbolSpec?:(s:string)=>object|null,
+   *          resolveFollowerPosition?:(q:{accountId:string,symbol:string,side?:string,action?:string})=>Promise<object|string|null>|object|string|null,
    *          logger?:Function, now?:()=>number, idempotencyTtlMs?:number}} opts
    * config: { masterAccountId, masterEquity, followers:[{accountId, enabled, sizingMode, fixedQty, multiplier, equity, maxQty?}],
    *           maxSlippageBps (null = off), killSwitch, liveExecution }
    */
-  constructor({ config = {}, adapter = null, getSymbolSpec = () => null, logger = () => {}, now = Date.now, idempotencyTtlMs = 86_400_000 } = {}) {
+  constructor({
+    config = {},
+    adapter = null,
+    getSymbolSpec = () => null,
+    resolveFollowerPosition = null,
+    logger = () => {},
+    now = Date.now,
+    idempotencyTtlMs = 86_400_000,
+  } = {}) {
     this.adapter = adapter;
     this.getSymbolSpec = getSymbolSpec;
+    this.resolveFollowerPosition = resolveFollowerPosition;
     this.logger = logger;
     this.now = now;
     this.ttl = idempotencyTtlMs;
     this.seen = new Map(); // idempotency key -> reserved-at ms
     this.history = [];
-    this.config = { followers: [], masterEquity: 0, maxSlippageBps: null, killSwitch: false, liveExecution: false };
+    this.config = { masterAccountId: '', followers: [], masterEquity: 0, maxSlippageBps: null, killSwitch: false, liveExecution: false };
     this.setConfig(config);
   }
 
   setConfig(config = {}) {
     const c = config || {};
     this.config = {
-      masterAccountId: c.masterAccountId ?? 'master',
+      masterAccountId: normalizeAccountId(c.masterAccountId) || '',
       masterEquity: toNum(c.masterEquity) || 0,
       followers: Array.isArray(c.followers) ? c.followers.map((f) => ({ ...f })) : [],
       maxSlippageBps: c.maxSlippageBps === null || c.maxSlippageBps === undefined ? null : toNum(c.maxSlippageBps),
@@ -130,19 +151,62 @@ export class TradeCopierEngine {
   }
 
   /**
-   * Handle one master order / fill event. Returns one result per follower.
-   * event: { id, symbol, side, qty, price?, orderType?:'market'|'limit', reduceOnly?, currentPrice? }
+   * Handle one master order / fill event. Returns one result per follower (or a single rejection entry).
+   * event: { id, symbol, side?, qty?, action?, accountId?, price?, orderType?:'market'|'limit', reduceOnly?, currentPrice? }
    */
   async onMasterEvent(event) {
+    const action = typeof event?.action === 'string' ? event.action.trim().toLowerCase() : '';
+    const isClose = action === 'close';
     const side = normalizeSide(event?.side);
     const qty = toNum(event?.qty);
-    if (!event || event.id === undefined || event.id === '' || typeof event.symbol !== 'string' || !side || !(qty > 0)) {
+
+    if (!event || event.id === undefined || event.id === '' || typeof event.symbol !== 'string' || !event.symbol.trim()) {
       return [{ status: 'invalid_event' }];
     }
+    if (!isClose && (!side || !(qty > 0))) {
+      return [{ status: 'invalid_event' }];
+    }
+
+    // Master-only filtering: prevent double-sizing from follower-originated or non-master events
+    const eventAccountId = normalizeAccountId(event.accountId);
+    const configuredMasterId = normalizeAccountId(this.config.masterAccountId);
+    if (eventAccountId) {
+      const matchesEnabledFollower = this.config.followers.some(
+        (fl) => fl.enabled !== false && normalizeAccountId(fl.accountId) === eventAccountId,
+      );
+      if (matchesEnabledFollower && eventAccountId !== configuredMasterId) {
+        return [
+          this.#record({
+            masterEventId: event.id,
+            accountId: eventAccountId,
+            status: 'non_master_account',
+            reason: 'non_master_account',
+          }),
+        ];
+      }
+      if (configuredMasterId && eventAccountId !== configuredMasterId) {
+        return [
+          this.#record({
+            masterEventId: event.id,
+            accountId: eventAccountId,
+            status: 'non_master_account',
+            reason: 'non_master_account',
+          }),
+        ];
+      }
+    }
+
     this.#prune();
+    const normalizedEvent = {
+      ...event,
+      action: action || undefined,
+      side: side || undefined,
+      qty: Number.isFinite(qty) && qty > 0 ? qty : 0,
+    };
+
     const results = [];
     for (const follower of this.config.followers) {
-      results.push(await this.#copyTo(follower, { ...event, side, qty }));
+      results.push(await this.#copyTo(follower, normalizedEvent));
     }
     return results;
   }
@@ -156,7 +220,10 @@ export class TradeCopierEngine {
     const key = makeIdempotencyKey(event, follower.accountId);
     if (this.seen.has(key)) return { ...base, status: 'duplicate', key };
 
+    const action = event.action || '';
+    const isClose = action === 'close';
     const orderType = event.orderType === 'limit' ? 'limit' : 'market';
+
     if (orderType === 'market' && this.config.maxSlippageBps !== null && event.currentPrice !== undefined && event.price !== undefined) {
       const bps = slippageBps(event.price, event.currentPrice);
       if (bps !== null && bps > this.config.maxSlippageBps) {
@@ -164,26 +231,77 @@ export class TradeCopierEngine {
       }
     }
 
-    const spec = this.getSymbolSpec(event.symbol);
-    const qty = computeFollowerQty({ masterQty: event.qty, follower, masterEquity: this.config.masterEquity, sizeDecimals: getSizeDecimals(spec) });
-    if (!(qty > 0)) return this.#record({ ...base, status: 'qty_zero' });
+    let qty = undefined;
+    if (!isClose) {
+      const spec = this.getSymbolSpec(event.symbol);
+      qty = computeFollowerQty({ masterQty: event.qty, follower, masterEquity: this.config.masterEquity, sizeDecimals: getSizeDecimals(spec) });
+      if (!(qty > 0)) return this.#record({ ...base, status: 'qty_zero' });
+    }
+
+    // Reserve idempotency key synchronously BEFORE any await (position lookup or adapter call)
+    this.seen.set(key, this.now());
+
+    // Independent follower positionId resolution for close / reduce / append.
+    // NEVER forward Master's event.positionId to a Follower!
+    const needsFollowerPos = action === 'close' || action === 'reduce' || action === 'append';
+    let followerPositionId = null;
+    let resolvedSide = event.side;
+    let effectiveAction = action || undefined;
+
+    if (needsFollowerPos) {
+      let resolved = null;
+      if (typeof this.resolveFollowerPosition === 'function') {
+        try {
+          resolved = await this.resolveFollowerPosition({
+            accountId: follower.accountId,
+            symbol: event.symbol,
+            side: event.side,
+            action,
+          });
+        } catch {
+          resolved = null;
+        }
+      }
+      if (typeof resolved === 'string' && resolved.trim()) {
+        followerPositionId = resolved.trim();
+      } else if (resolved && typeof resolved === 'object') {
+        const candidateId = resolved.positionId ?? resolved.id ?? null;
+        if (candidateId !== null && String(candidateId).trim()) {
+          followerPositionId = String(candidateId).trim();
+        }
+        if (!resolvedSide && resolved.side) {
+          resolvedSide = normalizeSide(resolved.side) || undefined;
+        }
+      }
+
+      if (!followerPositionId) {
+        if (action === 'close' || action === 'reduce') {
+          this.seen.delete(key);
+          return this.#record({ ...base, status: 'no_follower_position', reason: 'no_follower_position' });
+        }
+        // For 'append' when follower has no existing position yet, fall back to opening a fresh position
+        // instead of forwarding Master's positionId.
+        effectiveAction = 'open';
+      }
+    }
+
+    const levNum = event.leverage !== undefined && event.leverage !== null ? toNum(event.leverage) : NaN;
+    const hasLeverage = Number.isFinite(levNum) && levNum > 0;
 
     const order = {
       accountId: follower.accountId,
       symbol: event.symbol,
-      side: event.side,
-      qty,
+      ...(resolvedSide ? { side: resolvedSide } : {}),
+      ...(qty !== undefined ? { qty } : {}),
       orderType,
       price: orderType === 'limit' ? toNum(event.price) : undefined,
-      reduceOnly: event.reduceOnly === true,
+      reduceOnly: isClose || action === 'reduce' || event.reduceOnly === true,
       clientOrderId: key,
-      ...(event.action ? { action: event.action } : {}),
-      ...(event.leverage ? { leverage: event.leverage } : {}),
+      ...(effectiveAction ? { action: effectiveAction } : {}),
+      ...(hasLeverage ? { leverage: levNum } : {}),
       ...(event.timeInForce ? { timeInForce: event.timeInForce } : {}),
-      ...(event.positionId ? { positionId: event.positionId } : {}),
+      ...(followerPositionId ? { positionId: followerPositionId } : {}),
     };
-
-    this.seen.set(key, this.now()); // reserve BEFORE any await
 
     if (this.dryRun) return this.#record({ ...base, status: 'copied_dry_run', dryRun: true, key, order });
 
@@ -196,7 +314,7 @@ export class TradeCopierEngine {
       if (res && res.ok === false) throw new Error(res.error || 'adapter rejected the order');
       return this.#record({ ...base, status: 'copied_live', dryRun: false, key, order });
     } catch (err) {
-      this.seen.delete(key); // clientOrderId keeps exchange-side retries idempotent
+      this.seen.delete(key);
       return this.#record({ ...base, status: 'failed', error: String(err?.message || err), key });
     }
   }

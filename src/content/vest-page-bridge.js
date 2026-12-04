@@ -4,20 +4,49 @@
 // SECURITY INVARIANTS:
 // - Captures Authorization: Bearer tokens ONLY for https://api-gateway.hz.vestmarkets.com
 // - Stores primary and per-account tokens STRICTLY in private closure RAM (never on window,
-//   never in storage, never logged, never included in CustomEvent payloads).
+//   never persisted, never logged, never included in CustomEvent payloads).
+// - Isolates primary session token from sub-account JWTs (never overwrites primary from trading routes).
+// - Authenticates every inbound command event via a one-time 128-bit random nonce & JSON-string event bus
+//   (Firefox XrayWrapper safe) and supports complete unhook/teardown on extension context invalidation.
 // - Only calls allow-listed Vest v3 endpoints on https://api-gateway.hz.vestmarkets.com
 (() => {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
   const root = document.documentElement;
   if (!root || root.dataset.vptBridgeReady === '1') return;
+
+  // Read one-time random nonce from injected <script data-vpt-nonce="..."> and immediately strip it from the DOM.
+  const currentScriptEl = document.currentScript;
+  let activeNonce =
+    currentScriptEl && currentScriptEl.dataset && typeof currentScriptEl.dataset.vptNonce === 'string'
+      ? currentScriptEl.dataset.vptNonce.trim()
+      : '';
+  if (currentScriptEl) {
+    try {
+      if (currentScriptEl.dataset) delete currentScriptEl.dataset.vptNonce;
+      currentScriptEl.removeAttribute('data-vpt-nonce');
+    } catch {
+      /* ignore */
+    }
+  }
+
   root.dataset.vptBridgeReady = '1';
 
   const GATEWAY_ORIGIN = 'https://api-gateway.hz.vestmarkets.com';
   const ACCOUNT_TOKEN_TTL_MS = 4 * 60 * 1000; // 4 minutes RAM-only TTL
+  const MAX_CHART_SNAPSHOT_BYTES = 120 * 1024; // 120 KB refuse-not-truncate ceiling
 
   // Strictly private closure memory — never exposed on window or persisted.
+  let tornDown = false;
   let primaryBearerToken = null;
+  let lastObservedSubAccountId = null;
   const accountTokenCache = new Map(); // accountId -> { token: string, expiresAt: number }
+
+  let accountLockState = {
+    enabled: false,
+    lockedAccountId: null,
+    currentAccountId: null,
+    blockOnMismatch: false,
+  };
 
   const MASTER_ORDER_ROUTES = Object.freeze({
     '/v3/positions/open': 'open',
@@ -28,6 +57,48 @@
   });
 
   const SENSITIVE_KEYS = /^(?:authorization|token|access_?token|account_?token|refresh_?token|jwt|cookie|set-cookie|secret|api_?key)$/i;
+
+  function utf8ByteLength(str) {
+    if (typeof str !== 'string') return 0;
+    if (typeof TextEncoder !== 'undefined') {
+      return new TextEncoder().encode(str).length;
+    }
+    return str.length * 2;
+  }
+
+  // ---- JSON-string CustomEvent helpers (Firefox XrayWrapper safe) & Nonce authentication ----
+  function dispatchBridgeEvent(eventName, payload) {
+    if (tornDown) return;
+    try {
+      const serialized = JSON.stringify({ ...(payload && typeof payload === 'object' ? payload : {}), nonce: activeNonce });
+      window.dispatchEvent(new CustomEvent(eventName, { detail: serialized }));
+    } catch {
+      /* ignore serialization errors */
+    }
+  }
+
+  function parseInboundEvent(event) {
+    if (tornDown) return null;
+    const raw = event && event.detail;
+    if (typeof raw !== 'string') return null;
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function isValidNonce(parsed) {
+    if (tornDown || !activeNonce || typeof activeNonce !== 'string') return false;
+    if (!parsed || typeof parsed !== 'object' || typeof parsed.nonce !== 'string') return false;
+    if (parsed.nonce.length !== activeNonce.length) return false;
+    let diff = 0;
+    for (let i = 0; i < activeNonce.length; i += 1) {
+      diff |= activeNonce.charCodeAt(i) ^ parsed.nonce.charCodeAt(i);
+    }
+    return diff === 0;
+  }
 
   function parseGatewayUrl(raw) {
     try {
@@ -54,6 +125,28 @@
       for (const [k, v] of Object.entries(val)) {
         if (SENSITIVE_KEYS.test(k)) continue;
         out[k] = sanitizePayload(v, depth + 1, { maxDepth, maxArray, maxStr });
+      }
+      return out;
+    }
+    return null;
+  }
+
+  // Scrub ONLY sensitive keys/tokens without truncating strings or arrays (for chart snapshots).
+  function scrubSensitiveNoTruncate(val, depth = 0) {
+    if (val === null || val === undefined || depth > 64) return null;
+    if (typeof val === 'string') {
+      if (/^\s*Bearer\s+\S+/i.test(val)) return '[REDACTED]';
+      if (/^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(val.trim())) return '[REDACTED]';
+      return val;
+    }
+    if (typeof val === 'number') return Number.isFinite(val) ? val : null;
+    if (typeof val === 'boolean') return val;
+    if (Array.isArray(val)) return val.map((item) => scrubSensitiveNoTruncate(item, depth + 1));
+    if (typeof val === 'object') {
+      const out = {};
+      for (const [k, v] of Object.entries(val)) {
+        if (SENSITIVE_KEYS.test(k)) continue;
+        out[k] = scrubSensitiveNoTruncate(v, depth + 1);
       }
       return out;
     }
@@ -104,32 +197,105 @@
     return null;
   }
 
-  function isKnownAccountToken(bearer) {
+  // ---- Primary vs Sub-Account JWT Isolation ----
+  function decodeJwtPayload(bearer) {
+    if (typeof bearer !== 'string') return null;
+    const raw = bearer.replace(/^\s*Bearer\s+/i, '').trim();
+    const parts = raw.split('.');
+    if (parts.length !== 3 || !parts[1]) return null;
+    try {
+      let b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+      const pad = b64.length % 4;
+      if (pad === 2) b64 += '==';
+      else if (pad === 3) b64 += '=';
+      else if (pad === 1) return null;
+      if (typeof atob !== 'function') return null;
+      const bin = atob(b64);
+      const parsed = JSON.parse(bin);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function extractJwtAccountId(payload) {
+    if (!payload || typeof payload !== 'object') return null;
+    const candidate =
+      payload.accountId ??
+      payload.account_id ??
+      payload.sub_account_id ??
+      payload.subAccountId ??
+      null;
+    if (typeof candidate === 'number' && Number.isFinite(candidate)) return String(candidate);
+    if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+    return null;
+  }
+
+  function isPrimarySessionPathname(pathname) {
+    if (typeof pathname !== 'string') return false;
+    return (
+      pathname === '/v3/auth/account-token' ||
+      pathname === '/v3/capital/accounts' ||
+      pathname.startsWith('/v3/capital/accounts/') ||
+      pathname.startsWith('/v3/user-state/')
+    );
+  }
+
+  function findAccountIdByCachedToken(bearer) {
+    if (!bearer) return null;
     const now = Date.now();
     for (const [accId, entry] of accountTokenCache.entries()) {
       if (entry.expiresAt <= now) {
         accountTokenCache.delete(accId);
         continue;
       }
-      if (entry.token === bearer) return true;
+      if (entry.token === bearer) return accId;
     }
-    return false;
+    return null;
+  }
+
+  function isKnownAccountToken(bearer) {
+    return findAccountIdByCachedToken(bearer) !== null;
+  }
+
+  function resolveAccountIdFromBearer(bearer) {
+    if (!bearer) return null;
+    const fromJwt = extractJwtAccountId(decodeJwtPayload(bearer));
+    if (fromJwt) return fromJwt;
+    return findAccountIdByCachedToken(bearer);
   }
 
   function captureBearer(bearer, pathname) {
+    if (tornDown) return;
     if (!bearer || typeof bearer !== 'string' || !/^Bearer\s+\S+/i.test(bearer)) return;
-    const isPrimaryRoute =
-      pathname === '/v3/auth/account-token' ||
-      pathname.startsWith('/v3/capital/') ||
-      pathname.startsWith('/v3/user-state/') ||
-      pathname.startsWith('/v3/auth/');
 
-    if (isPrimaryRoute || !primaryBearerToken || !isKnownAccountToken(bearer)) {
-      const wasEmpty = !primaryBearerToken;
-      primaryBearerToken = bearer;
-      if (wasEmpty) {
-        window.dispatchEvent(new CustomEvent('vpt:session-state', { detail: { hasSession: true } }));
-      }
+    // 1. Decode JWT middle payload: if it carries an account-scoped claim, classify as sub-account token.
+    //    NEVER overwrite primaryBearerToken with a sub-account token!
+    const jwtAccountId = extractJwtAccountId(decodeJwtPayload(bearer));
+    if (jwtAccountId) {
+      lastObservedSubAccountId = jwtAccountId;
+      accountTokenCache.set(jwtAccountId, {
+        token: bearer,
+        expiresAt: Date.now() + ACCOUNT_TOKEN_TTL_MS,
+      });
+      return;
+    }
+
+    // 2. Never overwrite primaryBearerToken with an already-cached sub-account token.
+    if (isKnownAccountToken(bearer)) return;
+
+    // 3. Only accept primaryBearerToken from allow-listed primary session endpoints
+    //    (/v3/auth/account-token, /v3/capital/accounts/*, /v3/user-state/*).
+    //    NEVER overwrite primaryBearerToken from /v3/positions/* or per-account trading endpoints!
+    if (!isPrimarySessionPathname(pathname)) return;
+
+    const wasEmpty = !primaryBearerToken;
+    primaryBearerToken = bearer;
+    if (wasEmpty) {
+      dispatchBridgeEvent('vpt:session-state', {
+        hasSession: true,
+        hasPrimarySession: true,
+      });
     }
   }
 
@@ -157,18 +323,36 @@
     return null;
   }
 
-  function emitMasterOrder({ action, pathname, requestBody, responseBody }) {
-    window.dispatchEvent(
-      new CustomEvent('vpt:master-order', {
-        detail: {
-          action,
-          url: pathname,
-          requestBody: sanitizePayload(requestBody),
-          responseBody: sanitizePayload(responseBody),
-          ts: Date.now(),
-        },
-      }),
-    );
+  function normalizeLockId(val) {
+    if (typeof val === 'number' && Number.isFinite(val)) return String(val);
+    if (typeof val !== 'string') return null;
+    const trimmed = val.trim();
+    return trimmed.length > 0 ? trimmed.slice(0, 64) : null;
+  }
+
+  function shouldBlockOpenOrderForLock(activeAccountId) {
+    if (!accountLockState.enabled || !accountLockState.blockOnMismatch || !accountLockState.lockedAccountId) {
+      return false;
+    }
+    const currentId = normalizeLockId(activeAccountId) || accountLockState.currentAccountId || lastObservedSubAccountId;
+    if (!currentId) return false;
+    return currentId !== accountLockState.lockedAccountId;
+  }
+
+  function emitMasterOrder({ action, pathname, requestBody, responseBody, accountId }) {
+    const payload = {
+      action,
+      url: pathname,
+      requestBody: sanitizePayload(requestBody),
+      responseBody: sanitizePayload(responseBody),
+      ts: Date.now(),
+    };
+    const resolvedAcct =
+      normalizeLockId(accountId) ||
+      normalizeLockId(requestBody && requestBody.accountId) ||
+      normalizeLockId(responseBody && responseBody.accountId);
+    if (resolvedAcct) payload.accountId = resolvedAcct;
+    dispatchBridgeEvent('vpt:master-order', payload);
   }
 
   function scrubErrorMessage(msg) {
@@ -179,9 +363,11 @@
   }
 
   // ---- 1. Passive fetch wrapper (strictly scoped to api-gateway.hz.vestmarkets.com) ----
-  const origFetch = typeof window.fetch === 'function' ? window.fetch.bind(window) : null;
+  const rawOrigFetch = typeof window.fetch === 'function' ? window.fetch : null;
+  const origFetch = rawOrigFetch ? rawOrigFetch.bind(window) : null;
   if (origFetch) {
     window.fetch = function vptPatchedFetch(input, init) {
+      if (tornDown) return origFetch(input, init);
       const parsed = parseGatewayUrl(input);
       if (!parsed) return origFetch(input, init);
 
@@ -192,17 +378,59 @@
       if (bearer) captureBearer(bearer, parsed.pathname);
 
       const action = method === 'POST' ? MASTER_ORDER_ROUTES[parsed.pathname] || null : null;
-      const reqBody = action || parsed.pathname === '/v3/auth/account-token' ? parseJsonSafe(init && init.body) : null;
+      const syncReqBody = action || parsed.pathname === '/v3/auth/account-token' ? parseJsonSafe(init && init.body) : null;
+      const reqAccountId =
+        resolveAccountIdFromBearer(bearer) ||
+        (syncReqBody && syncReqBody.accountId ? String(syncReqBody.accountId) : null);
+
+      // Account-Lock real order blocking on POST /v3/positions/open
+      if (method === 'POST' && parsed.pathname === '/v3/positions/open' && shouldBlockOpenOrderForLock(reqAccountId)) {
+        const activeId = normalizeLockId(reqAccountId) || accountLockState.currentAccountId || lastObservedSubAccountId || '';
+        dispatchBridgeEvent('vpt:account-lock-blocked', {
+          lockedAccountId: accountLockState.lockedAccountId,
+          activeAccountId: activeId,
+        });
+        return Promise.reject(
+          new Error(
+            `VPT_ACCOUNT_LOCK_BLOCKED: Order blocked because active account (${activeId}) mismatches locked tab account (${accountLockState.lockedAccountId})`,
+          ),
+        );
+      }
+
+      // Support fetch(new Request(...)) where body lives on the Request object rather than init.body
+      let reqBodyPromise = Promise.resolve(syncReqBody);
+      if (
+        syncReqBody === null &&
+        (action || parsed.pathname === '/v3/auth/account-token') &&
+        input &&
+        typeof input === 'object' &&
+        typeof input.clone === 'function'
+      ) {
+        try {
+          reqBodyPromise = input
+            .clone()
+            .text()
+            .then((txt) => parseJsonSafe(txt))
+            .catch(() => null);
+        } catch {
+          reqBodyPromise = Promise.resolve(null);
+        }
+      }
 
       const promise = origFetch(input, init);
       if (action || parsed.pathname === '/v3/auth/account-token') {
         promise
           .then((res) => {
-            if (!res || typeof res.clone !== 'function') return;
-            res
-              .clone()
-              .json()
-              .then((respJson) => {
+            if (tornDown || !res || typeof res.clone !== 'function') return;
+            Promise.all([
+              reqBodyPromise,
+              res
+                .clone()
+                .json()
+                .catch(() => null),
+            ])
+              .then(([reqBody, respJson]) => {
+                if (tornDown) return;
                 if (parsed.pathname === '/v3/auth/account-token' && reqBody && reqBody.accountId) {
                   const acctTok = extractTokenFromAuthResponse(respJson);
                   if (acctTok) {
@@ -214,14 +442,16 @@
                   return;
                 }
                 if (action && res.ok) {
-                  emitMasterOrder({ action, pathname: parsed.pathname, requestBody: reqBody, responseBody: respJson });
+                  emitMasterOrder({
+                    action,
+                    pathname: parsed.pathname,
+                    requestBody: reqBody,
+                    responseBody: respJson,
+                    accountId: reqAccountId,
+                  });
                 }
               })
-              .catch(() => {
-                if (action && res.ok) {
-                  emitMasterOrder({ action, pathname: parsed.pathname, requestBody: reqBody, responseBody: null });
-                }
-              });
+              .catch(() => {});
           })
           .catch(() => {});
       }
@@ -230,66 +460,102 @@
   }
 
   // ---- 2. Passive XHR wrapper (strictly scoped to api-gateway.hz.vestmarkets.com) ----
+  let origXhrOpen = null;
+  let origXhrSetHeader = null;
+  let origXhrSend = null;
   if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype) {
     const xhrMeta = new WeakMap();
-    const origOpen = XMLHttpRequest.prototype.open;
-    const origSetHeader = XMLHttpRequest.prototype.setRequestHeader;
-    const origSend = XMLHttpRequest.prototype.send;
+    origXhrOpen = XMLHttpRequest.prototype.open;
+    origXhrSetHeader = XMLHttpRequest.prototype.setRequestHeader;
+    origXhrSend = XMLHttpRequest.prototype.send;
 
     XMLHttpRequest.prototype.open = function vptPatchedXhrOpen(method, url) {
-      const parsed = parseGatewayUrl(url);
-      if (parsed) {
-        xhrMeta.set(this, { method: String(method || 'GET').toUpperCase(), pathname: parsed.pathname });
-      } else {
-        xhrMeta.delete(this);
+      if (!tornDown) {
+        const parsed = parseGatewayUrl(url);
+        if (parsed) {
+          xhrMeta.set(this, { method: String(method || 'GET').toUpperCase(), pathname: parsed.pathname, bearer: null });
+        } else {
+          xhrMeta.delete(this);
+        }
       }
-      return origOpen.apply(this, arguments);
+      return origXhrOpen.apply(this, arguments);
     };
 
     XMLHttpRequest.prototype.setRequestHeader = function vptPatchedXhrSetHeader(name, value) {
-      const meta = xhrMeta.get(this);
-      if (meta && typeof name === 'string' && name.toLowerCase() === 'authorization' && typeof value === 'string') {
-        const bearer = /^\s*Bearer\s+\S+/i.test(value) ? value.trim() : null;
-        if (bearer) captureBearer(bearer, meta.pathname);
+      if (!tornDown) {
+        const meta = xhrMeta.get(this);
+        if (meta && typeof name === 'string' && name.toLowerCase() === 'authorization' && typeof value === 'string') {
+          const bearer = /^\s*Bearer\s+\S+/i.test(value) ? value.trim() : null;
+          if (bearer) {
+            meta.bearer = bearer;
+            captureBearer(bearer, meta.pathname);
+          }
+        }
       }
-      return origSetHeader.apply(this, arguments);
+      return origXhrSetHeader.apply(this, arguments);
     };
 
     XMLHttpRequest.prototype.send = function vptPatchedXhrSend(body) {
-      const meta = xhrMeta.get(this);
-      if (meta && meta.method === 'POST') {
-        const action = MASTER_ORDER_ROUTES[meta.pathname] || null;
-        if (action || meta.pathname === '/v3/auth/account-token') {
-          const reqBody = parseJsonSafe(body);
-          this.addEventListener(
-            'load',
-            () => {
-              if (this.status < 200 || this.status >= 300) return;
-              const respJson = parseJsonSafe(this.responseType === '' || this.responseType === 'text' ? this.responseText : this.response);
-              if (meta.pathname === '/v3/auth/account-token' && reqBody && reqBody.accountId) {
-                const acctTok = extractTokenFromAuthResponse(respJson);
-                if (acctTok) {
-                  accountTokenCache.set(String(reqBody.accountId), {
-                    token: acctTok,
-                    expiresAt: Date.now() + ACCOUNT_TOKEN_TTL_MS,
+      if (!tornDown) {
+        const meta = xhrMeta.get(this);
+        if (meta && meta.method === 'POST') {
+          const action = MASTER_ORDER_ROUTES[meta.pathname] || null;
+          const reqBody = action || meta.pathname === '/v3/auth/account-token' ? parseJsonSafe(body) : null;
+          const reqAccountId =
+            resolveAccountIdFromBearer(meta.bearer) ||
+            (reqBody && reqBody.accountId ? String(reqBody.accountId) : null);
+
+          // Account-Lock real order blocking on POST /v3/positions/open
+          if (meta.pathname === '/v3/positions/open' && shouldBlockOpenOrderForLock(reqAccountId)) {
+            const activeId = normalizeLockId(reqAccountId) || accountLockState.currentAccountId || lastObservedSubAccountId || '';
+            dispatchBridgeEvent('vpt:account-lock-blocked', {
+              lockedAccountId: accountLockState.lockedAccountId,
+              activeAccountId: activeId,
+            });
+            throw new Error(
+              `VPT_ACCOUNT_LOCK_BLOCKED: Order blocked because active account (${activeId}) mismatches locked tab account (${accountLockState.lockedAccountId})`,
+            );
+          }
+
+          if (action || meta.pathname === '/v3/auth/account-token') {
+            this.addEventListener(
+              'load',
+              () => {
+                if (tornDown) return;
+                if (this.status < 200 || this.status >= 300) return;
+                const respJson = parseJsonSafe(this.responseType === '' || this.responseType === 'text' ? this.responseText : this.response);
+                if (meta.pathname === '/v3/auth/account-token' && reqBody && reqBody.accountId) {
+                  const acctTok = extractTokenFromAuthResponse(respJson);
+                  if (acctTok) {
+                    accountTokenCache.set(String(reqBody.accountId), {
+                      token: acctTok,
+                      expiresAt: Date.now() + ACCOUNT_TOKEN_TTL_MS,
+                    });
+                  }
+                  return;
+                }
+                if (action) {
+                  emitMasterOrder({
+                    action,
+                    pathname: meta.pathname,
+                    requestBody: reqBody,
+                    responseBody: respJson,
+                    accountId: reqAccountId,
                   });
                 }
-                return;
-              }
-              if (action) {
-                emitMasterOrder({ action, pathname: meta.pathname, requestBody: reqBody, responseBody: respJson });
-              }
-            },
-            { once: true },
-          );
+              },
+              { once: true },
+            );
+          }
         }
       }
-      return origSend.apply(this, arguments);
+      return origXhrSend.apply(this, arguments);
     };
   }
 
   // ---- 3. Authenticated Vest v3 request executor (RAM-only token + 4-min per-account JWT cache) ----
   async function getAccountToken(accountId, { forceRefresh = false } = {}) {
+    if (tornDown) throw new Error('BRIDGE_TORN_DOWN');
     if (!primaryBearerToken) throw new Error('NO_VEST_SESSION');
     if (!accountId) return primaryBearerToken;
     const key = String(accountId);
@@ -375,16 +641,22 @@
   }
 
   function reply(reqId, result) {
-    window.dispatchEvent(
-      new CustomEvent('vpt:api-response', {
-        detail: { reqId, ...result },
-      }),
-    );
+    dispatchBridgeEvent('vpt:api-response', { reqId, ...result });
+  }
+
+  function getBridgeStatusSnapshot() {
+    return {
+      hasSession: !!primaryBearerToken,
+      hasPrimarySession: !!primaryBearerToken,
+      chartHookAttached: !!(attachedChart || attachedDatafeed),
+      accountLockBlocking: Boolean(accountLockState.enabled && accountLockState.blockOnMismatch && accountLockState.lockedAccountId),
+    };
   }
 
   async function executeApiRequest(reqId, op, payload) {
-    if (op === 'session-status') {
-      reply(reqId, { ok: true, status: 200, data: { hasSession: !!primaryBearerToken }, error: null });
+    if (tornDown) return;
+    if (op === 'session-status' || op === 'bridge-status') {
+      reply(reqId, { ok: true, status: 200, data: getBridgeStatusSnapshot(), error: null });
       return;
     }
     const spec = resolveEndpoint(op, payload);
@@ -404,13 +676,28 @@
     const accountId = payload && payload.accountId ? String(payload.accountId) : null;
     const bodyObj = payload && payload.body !== undefined ? payload.body : null;
 
+    let serializedBody = null;
+    if (bodyObj !== null && spec.method !== 'GET') {
+      try {
+        serializedBody = JSON.stringify(bodyObj);
+      } catch {
+        reply(reqId, { ok: false, status: 400, data: null, error: 'INVALID_BODY' });
+        return;
+      }
+      // Chart Snapshot refuse-not-truncate guard on PUT as well
+      if (spec.isChartState && utf8ByteLength(serializedBody) > MAX_CHART_SNAPSHOT_BYTES) {
+        reply(reqId, { ok: false, status: 413, data: null, error: 'SNAPSHOT_TOO_LARGE' });
+        return;
+      }
+    }
+
     const doRequest = async (forceRefresh) => {
       const authHeader = spec.useAccountToken && accountId ? await getAccountToken(accountId, { forceRefresh }) : primaryBearerToken;
       const headers = { Authorization: authHeader };
       const init = { method: spec.method, headers };
-      if (bodyObj !== null && spec.method !== 'GET') {
+      if (serializedBody !== null && spec.method !== 'GET') {
         headers['Content-Type'] = 'application/json';
-        init.body = JSON.stringify(bodyObj);
+        init.body = serializedBody;
       }
       return origFetch(`${GATEWAY_ORIGIN}${spec.path}`, init);
     };
@@ -424,8 +711,31 @@
       }
       const rawText = await res.text();
       const parsed = parseJsonSafe(rawText);
-      const sanitizeOpts = spec.isChartState ? { maxDepth: 12, maxArray: 500, maxStr: 32000 } : undefined;
-      const data = parsed !== null ? sanitizePayload(parsed, 0, sanitizeOpts) : rawText ? { raw: scrubErrorMessage(rawText) } : null;
+
+      // Chart Snapshot refuse-not-truncate: NEVER run 32KB string truncation on /v3/user-state/charts/*!
+      if (spec.isChartState) {
+        if (!res.ok) {
+          const errMsg = (parsed && (parsed.message || parsed.error)) || `HTTP_${res.status}`;
+          reply(reqId, { ok: false, status: res.status, data: null, error: scrubErrorMessage(errMsg) });
+          return;
+        }
+        if (utf8ByteLength(rawText) > MAX_CHART_SNAPSHOT_BYTES) {
+          reply(reqId, { ok: false, status: 413, data: null, error: 'SNAPSHOT_TOO_LARGE' });
+          return;
+        }
+        const cleanChartData = parsed !== null ? scrubSensitiveNoTruncate(parsed) : null;
+        if (cleanChartData !== null) {
+          const cleanJson = JSON.stringify(cleanChartData);
+          if (utf8ByteLength(cleanJson) > MAX_CHART_SNAPSHOT_BYTES) {
+            reply(reqId, { ok: false, status: 413, data: null, error: 'SNAPSHOT_TOO_LARGE' });
+            return;
+          }
+        }
+        reply(reqId, { ok: true, status: res.status, data: cleanChartData, error: null });
+        return;
+      }
+
+      const data = parsed !== null ? sanitizePayload(parsed) : rawText ? { raw: scrubErrorMessage(rawText) } : null;
       if (!res.ok) {
         const errMsg = (parsed && (parsed.message || parsed.error)) || `HTTP_${res.status}`;
         reply(reqId, { ok: false, status: res.status, data, error: scrubErrorMessage(errMsg) });
@@ -437,11 +747,23 @@
     }
   }
 
-  window.addEventListener('vpt:api-request', (event) => {
-    const detail = event && event.detail;
-    if (!detail || !detail.reqId || !detail.op) return;
+  function onApiRequest(event) {
+    const detail = parseInboundEvent(event);
+    if (!isValidNonce(detail)) return;
+    if (!detail.reqId || !detail.op) return;
     void executeApiRequest(String(detail.reqId), String(detail.op), detail.payload || {});
-  });
+  }
+
+  function onAccountLock(event) {
+    const detail = parseInboundEvent(event);
+    if (!isValidNonce(detail)) return;
+    accountLockState = {
+      enabled: detail.enabled === true,
+      lockedAccountId: normalizeLockId(detail.lockedAccountId),
+      currentAccountId: normalizeLockId(detail.currentAccountId),
+      blockOnMismatch: detail.blockOnMismatch === true,
+    };
+  }
 
   // ---- 4. Non-Destructive MAIN-World TradingView Chart Visuals Hook (RAM-only, reversible) ----
   const CV_WRAPPED_SYMBOL = Symbol.for('vpt.chartVisuals.wrapped');
@@ -499,6 +821,12 @@
     const n = typeof val === 'number' ? val : Number(val);
     if (!Number.isFinite(n)) return fallback;
     return Math.min(max, Math.max(min, n));
+  }
+
+  function cvNormalizeTvTimeSeconds(ts) {
+    const n = typeof ts === 'number' ? ts : Number(ts);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return n > 1e12 ? Math.floor(n / 1000) : Math.floor(n);
   }
 
   function cvNormalizeHex(val, fallback) {
@@ -577,8 +905,7 @@
   function cvParseVestMark(mark) {
     if (!mark || typeof mark !== 'object') return null;
     const id = mark.id !== undefined && mark.id !== null ? String(mark.id) : '';
-    const rawTime = typeof mark.time === 'number' ? mark.time : Number(mark.time);
-    const time = Number.isFinite(rawTime) ? rawTime : 0;
+    const time = cvNormalizeTvTimeSeconds(mark.time);
     const label = typeof mark.label === 'string' ? mark.label.trim() : '';
     const textStr = Array.isArray(mark.text)
       ? mark.text.filter((x) => typeof x === 'string').join(' ')
@@ -672,7 +999,7 @@
   function applyVisualsToLineRecord(rec) {
     if (!rec || !rec.line) return;
     const cfg = cvState.config;
-    const on = cvState.enabled === true;
+    const on = cvState.enabled === true && !tornDown;
 
     try {
       for (const [method, origColor] of rec.origColors.entries()) {
@@ -737,7 +1064,7 @@
       line[method] = function vptWrappedLineColor(color) {
         if (typeof color === 'string') {
           rec.origColors.set(method, color);
-          if (cvState.enabled) {
+          if (cvState.enabled && !tornDown) {
             const opacity = method === 'setLineColor' ? cvState.config.lineOpacity : cvState.config.positionOpacity;
             return origFn.call(this, cvApplyAlpha(color, opacity));
           }
@@ -750,7 +1077,7 @@
       const origLenFn = rec.origSetLineLength;
       line.setLineLength = function vptWrappedSetLineLength(val, unit) {
         rec.origLineLength = { val, unit };
-        if (cvState.enabled && cvState.config.positionPlacement === 'left') {
+        if (cvState.enabled && !tornDown && cvState.config.positionPlacement === 'left') {
           return origLenFn.call(this, 82, 'percentage');
         }
         return origLenFn.apply(this, arguments);
@@ -773,7 +1100,7 @@
 
     // Apply placement on next microtask so Vest's chained builder calls finish first
     Promise.resolve().then(() => {
-      if (!trackedLines.has(rec)) return;
+      if (tornDown || !trackedLines.has(rec)) return;
       if (cvState.enabled && cvState.config.positionPlacement === 'left' && typeof rec.origSetLineLength === 'function') {
         try {
           rec.origSetLineLength.call(line, 82, 'percentage');
@@ -820,7 +1147,7 @@
         const shape = chart.createExecutionShape();
         if (!shape || typeof shape !== 'object') continue;
         if (typeof shape.setDirection === 'function') shape.setDirection(parsed.side);
-        if (typeof shape.setTime === 'function') shape.setTime(parsed.time);
+        if (typeof shape.setTime === 'function') shape.setTime(cvNormalizeTvTimeSeconds(parsed.time));
         if (parsed.price !== null && typeof shape.setPrice === 'function') shape.setPrice(parsed.price);
         if (typeof shape.setArrowColor === 'function') shape.setArrowColor(arrowColor);
         if (typeof shape.setTextColor === 'function') shape.setTextColor(textColor);
@@ -881,7 +1208,7 @@
     lastRawMarks = list;
     const cfg = cvState.config;
 
-    if (!cvState.enabled || cfg.markerStyle === 'default_bs') {
+    if (tornDown || !cvState.enabled || cfg.markerStyle === 'default_bs') {
       clearCustomExecutionShapes();
       onDataCallback(list);
       return;
@@ -953,6 +1280,7 @@
         } else if (typeof obj.onChartReady === 'function') {
           try {
             obj.onChartReady(() => {
+              if (tornDown) return;
               const readyChart = getLiveChart();
               if (readyChart) {
                 wrapChartInstance(readyChart);
@@ -1003,6 +1331,7 @@
   }
 
   function tryAttachTradingView() {
+    if (tornDown) return false;
     if (attachedWidget && !attachedChart) {
       getLiveChart();
     }
@@ -1054,6 +1383,7 @@
   }
 
   function startTvDiscovery() {
+    if (tornDown) return;
     if (attachedChart && attachedDatafeed) return;
     if (tryAttachTradingView()) return;
 
@@ -1068,7 +1398,7 @@
       discoveryChecks = 0;
       discoveryTimer = setInterval(() => {
         discoveryChecks += 1;
-        if (tryAttachTradingView() || discoveryChecks >= CV_MAX_DISCOVERY_CHECKS) {
+        if (tornDown || tryAttachTradingView() || discoveryChecks >= CV_MAX_DISCOVERY_CHECKS) {
           stopTvDiscovery();
         }
       }, CV_DISCOVERY_INTERVAL_MS);
@@ -1079,7 +1409,7 @@
     const chart = getLiveChart();
     const cfg = cvState.config;
 
-    if (!cvState.enabled || cfg.markerStyle === 'default_bs') {
+    if (tornDown || !cvState.enabled || cfg.markerStyle === 'default_bs') {
       clearCustomExecutionShapes();
       try {
         if (chart && typeof chart.refreshMarks === 'function') chart.refreshMarks();
@@ -1107,9 +1437,9 @@
     }
   }
 
-  window.addEventListener('vpt:chart-visuals', (event) => {
-    const detail = event && event.detail;
-    if (!detail || typeof detail !== 'object') return;
+  function onChartVisuals(event) {
+    const detail = parseInboundEvent(event);
+    if (!isValidNonce(detail)) return;
     cvState = {
       enabled: detail.enabled === true,
       config: cvNormalizeConfig(detail.config),
@@ -1119,7 +1449,104 @@
     }
     reapplyAllTrackedLines();
     refreshChartMarkersNow();
-  });
+  }
 
-  window.dispatchEvent(new CustomEvent('vpt:bridge-ready'));
+  // ---- SPA navigation re-attach (popstate + history.pushState / replaceState) ----
+  let lastObservedPath = window.location ? window.location.pathname : '';
+  const origPushState = window.history && typeof window.history.pushState === 'function' ? window.history.pushState : null;
+  const origReplaceState = window.history && typeof window.history.replaceState === 'function' ? window.history.replaceState : null;
+
+  function onSpaNavigate() {
+    if (tornDown) return;
+    const nextPath = window.location ? window.location.pathname : '';
+    if (nextPath === lastObservedPath) return;
+    lastObservedPath = nextPath;
+    stopTvDiscovery();
+    attachedWidget = null;
+    attachedChart = null;
+    attachedDatafeed = null;
+    clearCustomExecutionShapes();
+    if (cvState.enabled) {
+      startTvDiscovery();
+    }
+  }
+
+  if (origPushState) {
+    window.history.pushState = function vptPatchedPushState() {
+      const res = origPushState.apply(this, arguments);
+      onSpaNavigate();
+      return res;
+    };
+  }
+  if (origReplaceState) {
+    window.history.replaceState = function vptPatchedReplaceState() {
+      const res = origReplaceState.apply(this, arguments);
+      onSpaNavigate();
+      return res;
+    };
+  }
+
+  // ---- 5. Clean Bridge Teardown (extension disabled/reloaded / context invalidated) ----
+  function teardownBridge() {
+    if (tornDown) return;
+    tornDown = true;
+
+    // Clear all RAM-only tokens and state immediately
+    primaryBearerToken = null;
+    lastObservedSubAccountId = null;
+    accountTokenCache.clear();
+    accountLockState = { enabled: false, lockedAccountId: null, currentAccountId: null, blockOnMismatch: false };
+
+    // Revert Chart Visuals cleanly
+    stopTvDiscovery();
+    cvState = { enabled: false, config: { ...CV_DEFAULTS } };
+    reapplyAllTrackedLines();
+    clearCustomExecutionShapes();
+    trackedLines.clear();
+    attachedWidget = null;
+    attachedChart = null;
+    attachedDatafeed = null;
+
+    // Unhook fetch, XHR, and history wrappers
+    if (rawOrigFetch) {
+      window.fetch = rawOrigFetch;
+    }
+    if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype) {
+      if (origXhrOpen) XMLHttpRequest.prototype.open = origXhrOpen;
+      if (origXhrSetHeader) XMLHttpRequest.prototype.setRequestHeader = origXhrSetHeader;
+      if (origXhrSend) XMLHttpRequest.prototype.send = origXhrSend;
+    }
+    if (window.history) {
+      if (origPushState) window.history.pushState = origPushState;
+      if (origReplaceState) window.history.replaceState = origReplaceState;
+    }
+
+    // Remove all listeners
+    window.removeEventListener('vpt:api-request', onApiRequest);
+    window.removeEventListener('vpt:chart-visuals', onChartVisuals);
+    window.removeEventListener('vpt:account-lock', onAccountLock);
+    window.removeEventListener('vpt:bridge-teardown', onBridgeTeardown);
+    window.removeEventListener('popstate', onSpaNavigate);
+
+    activeNonce = '';
+    try {
+      delete root.dataset.vptBridgeReady;
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function onBridgeTeardown(event) {
+    const detail = parseInboundEvent(event);
+    if (!isValidNonce(detail)) return;
+    teardownBridge();
+  }
+
+  window.addEventListener('vpt:api-request', onApiRequest);
+  window.addEventListener('vpt:chart-visuals', onChartVisuals);
+  window.addEventListener('vpt:account-lock', onAccountLock);
+  window.addEventListener('vpt:bridge-teardown', onBridgeTeardown);
+  window.addEventListener('popstate', onSpaNavigate);
+
+  dispatchBridgeEvent('vpt:bridge-ready', { ready: true });
 })();
