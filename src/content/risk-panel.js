@@ -15,7 +15,7 @@ import { t, SUPPORTED_LOCALES, LOCALE_LABELS, normalizeLocale } from '../shared/
 import { calcRiskMetrics, calcQtyFromRisk, getSizeDecimals, getPriceDecimals } from '../shared/risk-math.js';
 import { fmtUsd, fmtNum, fmtPct, fmtQty, parseNumber } from '../shared/format.js';
 import { findSymbolSpec } from '../shared/data-sources.js';
-import { isFeatureActive, DOCK_POSITIONS } from '../shared/settings.js';
+import { isFeatureActive, DOCK_POSITIONS, buildExecutionModePatch } from '../shared/settings.js';
 import { buildSanitizedDiagnostics, formatDiagnosticsMarkdown, buildGitHubIssueUrl, MAX_DIAGNOSTICS_ERRORS } from '../shared/diagnostics.js';
 import { getErrorLog, clearErrorLog } from '../shared/error-log.js';
 import {
@@ -27,10 +27,12 @@ import {
   formatWatchlistLabel,
   buildTradeUrl,
   normalizeWatchlistSymbol,
+  buildOfficialFavoritesPatch,
 } from '../shared/watchlist-presets.js';
 import { h, setNativeValue, debounce, showToast } from './dom-utils.js';
 import { findOrderInputs, detectSymbolFromPage } from './page-readers.js';
-import { buildAutoBeTab, buildCopierTab } from './phase2-panels.js';
+import { buildAutoBeTab, buildCopierTab, buildUpdateBanner } from './phase2-panels.js';
+import { shouldShowUpdateBanner } from '../shared/update-checker.js';
 
 const FIELDS = [
   ['entry', 'price', 'risk.entry'],
@@ -83,10 +85,10 @@ async function copyTextToClipboard(text) {
 }
 
 /**
- * @param {{ saveSettings:(patch:object)=>Promise<void> }} deps
+ * @param {{ saveSettings:(patch:object)=>Promise<void>, liveAdapter?:object|null, getHasSession?:()=>boolean }} deps
  */
-export function createHud({ saveSettings }) {
-  let ctx = { settings: null, symbols: [] };
+export function createHud({ saveSettings, liveAdapter = null, getHasSession = () => false }) {
+  let ctx = { settings: null, symbols: [], updateState: null };
   let root = null;
   let uiKey = '';
   let activeTab = 'risk';
@@ -95,7 +97,9 @@ export function createHud({ saveSettings }) {
   let riskApi = null;
   let watchlistApi = null;
   let settingsApi = null;
+  let updateBannerApi = null;
   let capsuleRiskEl = null;
+  let capsuleUpdateEl = null;
   let localPosition = null; // { x, y } | null
 
   const state = {
@@ -115,9 +119,14 @@ export function createHud({ saveSettings }) {
   const tr = (k, v) => t(loc(), k, v);
 
   function updateCapsuleBadge() {
-    if (!capsuleRiskEl) return;
-    capsuleRiskEl.textContent = state.lastRiskBadge;
-    capsuleRiskEl.classList.toggle('vpt-neg', state.lastRiskNeg);
+    if (capsuleRiskEl) {
+      capsuleRiskEl.textContent = state.lastRiskBadge;
+      capsuleRiskEl.classList.toggle('vpt-neg', state.lastRiskNeg);
+    }
+    if (capsuleUpdateEl) {
+      const showUpdate = shouldShowUpdateBanner(ctx.settings, ctx.updateState);
+      capsuleUpdateEl.textContent = showUpdate ? tr('update.badge', { version: ctx.updateState.latestTag }) : '';
+    }
   }
 
   function applyPosition(pos = localPosition) {
@@ -521,6 +530,58 @@ export function createHud({ saveSettings }) {
       tr('wl.clear'),
     );
 
+    const syncOfficialBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'vpt-btn vpt-btn-primary vpt-btn-xs vpt-wl-sync-btn',
+        onClick: async () => {
+          const count = localSymbols.length;
+          if (!liveAdapter) {
+            showToast({ message: tr('wl.syncLocalFallback', { n: count }), timeoutMs: 3500 });
+            return;
+          }
+          syncOfficialBtn.disabled = true;
+          syncOfficialBtn.textContent = tr('wl.syncing');
+          try {
+            const acctRes = await liveAdapter.fetchActiveAccounts();
+            if (!acctRes?.ok || acctRes.status === 401 || acctRes.error === 'NO_VEST_SESSION') {
+              showToast({ message: tr('wl.syncLocalFallback', { n: count }), timeoutMs: 3500 });
+              return;
+            }
+            const rawAccounts = Array.isArray(acctRes.data)
+              ? acctRes.data
+              : acctRes.data?.accounts || acctRes.data?.items || acctRes.data?.data || [];
+            const primaryAcct = rawAccounts[0];
+            const accountId = primaryAcct?.accountId || primaryAcct?.id || primaryAcct?.account_id || ctx.settings.copier?.masterAccountId;
+            if (!accountId) {
+              showToast({ message: tr('wl.syncLocalFallback', { n: count }), timeoutMs: 3500 });
+              return;
+            }
+            const patch = buildOfficialFavoritesPatch(localSymbols, []);
+            const res = await liveAdapter.syncOfficialFavorites({
+              accountId: String(accountId),
+              add: patch.add,
+              remove: patch.remove,
+            });
+            if (res?.ok) {
+              showToast({ message: tr('wl.syncedOfficial', { n: patch.add.length }), tone: 'success', timeoutMs: 3500 });
+            } else if (res?.status === 401 || res?.error === 'NO_VEST_SESSION') {
+              showToast({ message: tr('wl.syncLocalFallback', { n: count }), timeoutMs: 3500 });
+            } else {
+              showToast({ message: tr('wl.syncFailed', { error: res?.error || `HTTP ${res?.status || 0}` }), timeoutMs: 4000 });
+            }
+          } catch (err) {
+            showToast({ message: tr('wl.syncFailed', { error: String(err?.message || err) }), timeoutMs: 4000 });
+          } finally {
+            syncOfficialBtn.disabled = false;
+            syncOfficialBtn.textContent = tr('wl.syncOfficial');
+          }
+        },
+      },
+      tr('wl.syncOfficial'),
+    );
+
     function renderList() {
       const currentSym = normalizeWatchlistSymbol(detectSymbolFromPage(ctx.symbols) || state.symbol || '');
       const filtered = filterWatchlistSymbols(localSymbols, query);
@@ -592,6 +653,7 @@ export function createHud({ saveSettings }) {
         noteEl,
       ),
       h('div', { class: 'vpt-row vpt-row-between' }, searchInput, countEl),
+      h('div', { class: 'vpt-row' }, syncOfficialBtn),
       listEl,
     );
 
@@ -601,6 +663,27 @@ export function createHud({ saveSettings }) {
 
   // ------------------------------------------------------------------ quick settings tab
   function buildSettingsTab() {
+    const execModeBadge = h('span', { class: 'vpt-mode-badge vpt-mode-dry' }, tr('mode.dryRun'));
+    const execSessionTag = h('span', { class: 'vpt-exec-session' }, '');
+    const execDesc = h('p', { class: 'vpt-note' }, '');
+    const execSwitchBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'vpt-btn vpt-btn-xs',
+        onClick: () => {
+          const nextLive = !(ctx.settings.liveExecution === true);
+          saveSettings(buildExecutionModePatch(ctx.settings, nextLive));
+          showToast({
+            message: tr(nextLive ? 'mode.switchedLive' : 'mode.switchedDryRun'),
+            tone: nextLive ? 'success' : 'info',
+            timeoutMs: 3500,
+          });
+        },
+      },
+      tr('mode.switchToLive'),
+    );
+
     const langSel = h(
       'select',
       {
@@ -667,6 +750,11 @@ export function createHud({ saveSettings }) {
       toggleBoxes[flag] = box;
       return h('label', { class: 'vpt-check' }, box, h('span', {}, label));
     });
+    const updateNotifierBox = h('input', { type: 'checkbox' });
+    updateNotifierBox.addEventListener('change', () =>
+      saveSettings({ features: { ...(ctx.settings?.features || {}), updateNotifier: updateNotifierBox.checked } }),
+    );
+    toggleEls.push(h('label', { class: 'vpt-check' }, updateNotifierBox, h('span', {}, tr('popup.feat.updateNotifier'))));
 
     // News translator engine & optional DeepL key
     const ntEngineSel = h(
@@ -818,6 +906,14 @@ export function createHud({ saveSettings }) {
 
     function sync() {
       const s = ctx.settings;
+      const isLive = s.liveExecution === true || s.copier?.liveExecution === true;
+      execModeBadge.textContent = isLive ? tr('mode.live') : tr('mode.dryRun');
+      execModeBadge.className = `vpt-mode-badge ${isLive ? 'vpt-mode-live' : 'vpt-mode-dry'}`;
+      execSwitchBtn.textContent = isLive ? tr('mode.switchToDryRun') : tr('mode.switchToLive');
+      execSwitchBtn.className = `vpt-btn vpt-btn-xs ${isLive ? '' : 'vpt-btn-primary'}`;
+      execDesc.textContent = isLive ? tr('mode.descLive') : tr('mode.descDryRun');
+      execSessionTag.textContent = isLive ? (getHasSession() ? tr('mode.liveConnected') : tr('mode.liveLoggedOut')) : '';
+      execSessionTag.style.display = isLive ? 'inline' : 'none';
       langSel.value = s.locale;
       for (const [id, btn] of Object.entries(themeBtns)) {
         btn.classList.toggle('vpt-theme-pill-on', (s.theme || DEFAULT_THEME) === id);
@@ -829,6 +925,7 @@ export function createHud({ saveSettings }) {
       for (const [flag, box] of Object.entries(toggleBoxes)) {
         box.checked = s[flag] === true;
       }
+      updateNotifierBox.checked = s.features?.updateNotifier === true;
       const eng = s.newsTranslateEngine || DEFAULT_NEWS_TRANSLATE_ENGINE;
       ntEngineSel.value = eng;
       deeplField.style.display = eng === 'deepl_free' ? 'flex' : 'none';
@@ -842,6 +939,13 @@ export function createHud({ saveSettings }) {
     const el = h(
       'div',
       { class: 'vpt-tab-body' },
+      h(
+        'div',
+        { class: 'vpt-section-card vpt-exec-card' },
+        h('div', { class: 'vpt-row vpt-row-between' }, h('h4', { class: 'vpt-section-title' }, tr('mode.label')), execSwitchBtn),
+        h('div', { class: 'vpt-row vpt-row-wrap' }, execModeBadge, execSessionTag),
+        execDesc,
+      ),
       h(
         'div',
         { class: 'vpt-section-card' },
@@ -935,6 +1039,8 @@ export function createHud({ saveSettings }) {
     watchlistApi = null;
     settingsApi?.destroy();
     settingsApi = null;
+    updateBannerApi?.destroy();
+    updateBannerApi = null;
     root.textContent = '';
 
     collapsed = s.hudCollapsed;
@@ -971,6 +1077,7 @@ export function createHud({ saveSettings }) {
 
     // Collapsed draggable floating capsule
     capsuleRiskEl = h('span', { class: 'vpt-capsule-badge' }, state.lastRiskBadge);
+    capsuleUpdateEl = h('span', { class: 'vpt-capsule-update' }, '');
     updateCapsuleBadge();
     const capsule = h(
       'button',
@@ -982,6 +1089,7 @@ export function createHud({ saveSettings }) {
       },
       h('span', { class: 'vpt-capsule-dot', 'aria-hidden': 'true' }),
       h('span', { class: 'vpt-capsule-label' }, tr('hud.capsule.label')),
+      capsuleUpdateEl,
       capsuleRiskEl,
       h('span', { class: 'vpt-capsule-chevron', 'aria-hidden': 'true' }, '▴'),
     );
@@ -1040,20 +1148,29 @@ export function createHud({ saveSettings }) {
 
     const tabBar = h('div', { class: 'vpt-tabs' });
     for (const [id, label] of tabs) {
+      const isLiveTab = (id === 'autoBe' && s.autoBe?.liveExecution === true) || (id === 'copier' && s.copier?.liveExecution === true);
       tabBtns[id] = h(
         'button',
         { type: 'button', class: 'vpt-tab', onClick: () => show(id) },
         label,
-        id === 'autoBe' || id === 'copier' ? h('span', { class: 'vpt-tab-beta' }, 'DRY') : null,
+        id === 'autoBe' || id === 'copier'
+          ? h('span', { class: `vpt-tab-beta ${isLiveTab ? 'vpt-tab-live' : 'vpt-tab-dry'}` }, isLiveTab ? 'LIVE' : 'DRY')
+          : null,
       );
       tabBar.append(tabBtns[id]);
     }
+    updateBannerApi = buildUpdateBanner({
+      getSettings: () => ctx.settings,
+      getUpdateState: () => ctx.updateState,
+      saveSettings,
+    });
+
     const body = h('div', { class: 'vpt-hud-body' });
     for (const [id] of tabs) {
       bodies[id] = h('div', { class: 'vpt-tab-pane' }, panels[id].el);
       body.append(bodies[id]);
     }
-    root.append(capsule, header, tabBar, body);
+    root.append(capsule, header, updateBannerApi.el, tabBar, body);
     show(activeTab);
     applyPosition(localPosition);
   }
@@ -1077,6 +1194,8 @@ export function createHud({ saveSettings }) {
         isFeatureActive(s, 'watchlist'),
         isFeatureActive(s, 'autoBe'),
         isFeatureActive(s, 'tradeCopier'),
+        s.autoBe?.liveExecution === true,
+        s.copier?.liveExecution === true,
       ].join('|');
       if (key !== uiKey) {
         uiKey = key;
@@ -1099,6 +1218,8 @@ export function createHud({ saveSettings }) {
         riskApi?.sync();
         watchlistApi?.sync();
         settingsApi?.sync();
+        updateBannerApi?.sync();
+        updateCapsuleBadge();
       }
     },
     destroy() {
@@ -1109,9 +1230,11 @@ export function createHud({ saveSettings }) {
       riskApi?.destroy();
       watchlistApi?.destroy();
       settingsApi?.destroy();
+      updateBannerApi?.destroy();
       root?.remove();
       root = null;
       capsuleRiskEl = null;
+      capsuleUpdateEl = null;
       uiKey = '';
     },
   };

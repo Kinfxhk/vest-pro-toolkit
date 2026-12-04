@@ -15,16 +15,18 @@ import {
   NEWS_TRANSLATE_ENGINES,
   DEFAULT_NEWS_TRANSLATE_ENGINE,
 } from '../shared/constants.js';
-import { loadSettings, saveSettings, isConsentValid, buildWithdrawPatch } from '../shared/settings.js';
+import { loadSettings, saveSettings, isConsentValid, buildWithdrawPatch, buildExecutionModePatch } from '../shared/settings.js';
 import { parseNumber } from '../shared/format.js';
 import { buildSanitizedDiagnostics, formatDiagnosticsMarkdown, buildGitHubIssueUrl, MAX_DIAGNOSTICS_ERRORS } from '../shared/diagnostics.js';
 import { ERROR_LOG_KEY, getErrorLog, clearErrorLog, installGlobalErrorCapture } from '../shared/error-log.js';
 import { getRequiredOriginForEngine } from '../shared/news-translate.js';
+import { shouldShowUpdateBanner, sanitizeReleaseUrl, getCachedUpdateState } from '../shared/update-checker.js';
 
 installGlobalErrorCapture('popup');
 
 const $ = (sel) => document.querySelector(sel);
 let settings = null;
+let updateState = null;
 let errorLogOpen = false;
 
 const THEME_SWATCHES = Object.freeze({
@@ -92,9 +94,53 @@ function renderThemeAndViewport() {
   }
 }
 
+function renderUpdateBanner() {
+  const banner = $('#update-banner');
+  if (!banner) return;
+  banner.textContent = '';
+  const show = isConsentValid(settings) && shouldShowUpdateBanner(settings, updateState);
+  banner.hidden = !show;
+  if (!show) return;
+
+  const latestTag = updateState.latestTag;
+  const releaseUrl = sanitizeReleaseUrl(updateState.releaseUrl);
+
+  const text = document.createElement('div');
+  text.className = 'update-text';
+  text.textContent = t(loc(), 'update.available', { version: latestTag });
+
+  const actions = document.createElement('div');
+  actions.className = 'update-actions';
+
+  const openLink = document.createElement('a');
+  openLink.className = 'btn primary update-link';
+  openLink.href = releaseUrl;
+  openLink.target = '_blank';
+  openLink.rel = 'noopener noreferrer';
+  openLink.textContent = t(loc(), 'update.openReleases');
+
+  const skipBtn = document.createElement('button');
+  skipBtn.type = 'button';
+  skipBtn.className = 'btn update-btn';
+  skipBtn.textContent = t(loc(), 'update.skip');
+  skipBtn.addEventListener('click', () => saveSettings({ dismissedUpdateVersion: latestTag }));
+
+  const disableBtn = document.createElement('button');
+  disableBtn.type = 'button';
+  disableBtn.className = 'btn update-btn';
+  disableBtn.textContent = t(loc(), 'update.disable');
+  disableBtn.addEventListener('click', () =>
+    saveSettings({ features: { ...(settings.features || {}), updateNotifier: false } }),
+  );
+
+  actions.append(openLink, skipBtn, disableBtn);
+  banner.append(text, actions);
+}
+
 function render() {
   applyStaticText();
   renderThemeAndViewport();
+  renderUpdateBanner();
   const consent = isConsentValid(settings);
 
   const localeSel = $('#locale');
@@ -106,6 +152,29 @@ function render() {
   for (const box of document.querySelectorAll('input[data-flag]')) {
     box.checked = settings[box.dataset.flag] === true;
     box.disabled = !consent;
+  }
+  for (const box of document.querySelectorAll('input[data-feature]')) {
+    box.checked = settings.features?.[box.dataset.feature] === true;
+    box.disabled = !consent;
+  }
+
+  // Execution mode badge & 1-click switcher (LIVE emerald/amber vs DRY-RUN blue)
+  const isLive = settings.liveExecution === true || settings.copier?.liveExecution === true;
+  const execBadge = $('#exec-mode-badge');
+  const execSwitchBtn = $('#toggle-exec-mode');
+  if (execBadge) {
+    execBadge.textContent = t(loc(), isLive ? 'mode.live' : 'mode.dryRun');
+    execBadge.className = `badge ${isLive ? 'live' : 'dry'}`;
+  }
+  if (execSwitchBtn) {
+    execSwitchBtn.textContent = t(loc(), isLive ? 'mode.switchToDryRun' : 'mode.switchToLive');
+    execSwitchBtn.disabled = !consent;
+  }
+  for (const el of document.querySelectorAll('[data-mode-badge]')) {
+    const scope = el.dataset.modeBadge;
+    const scopeLive = scope === 'autoBe' ? settings.autoBe?.liveExecution === true : settings.copier?.liveExecution === true;
+    el.textContent = scopeLive ? 'LIVE' : 'DRY-RUN';
+    el.className = `badge ${scopeLive ? 'live' : 'dry'}`;
   }
 
   // Restore HUD button shown prominently if user hid the floating HUD
@@ -209,7 +278,7 @@ async function makeDiagnostics() {
 }
 
 async function reload() {
-  settings = await loadSettings();
+  [settings, updateState] = await Promise.all([loadSettings(), getCachedUpdateState()]);
   render();
   await Promise.all([renderDataStatus(), renderErrorLog()]);
 }
@@ -219,8 +288,21 @@ function wire() {
   for (const box of document.querySelectorAll('input[data-flag]')) {
     box.addEventListener('change', () => saveSettings({ [box.dataset.flag]: box.checked }));
   }
+  for (const box of document.querySelectorAll('input[data-feature]')) {
+    box.addEventListener('change', () => {
+      if (!settings) return;
+      saveSettings({ features: { ...(settings.features || {}), [box.dataset.feature]: box.checked } });
+    });
+  }
   $('#restore-hud').addEventListener('click', () => {
     saveSettings({ hudVisible: true, hudCollapsed: false, hudPosition: null });
+  });
+  $('#toggle-exec-mode')?.addEventListener('click', () => {
+    if (!settings) return;
+    const nextLive = !(settings.liveExecution === true || settings.copier?.liveExecution === true);
+    saveSettings(buildExecutionModePatch(settings, nextLive)).then(() => {
+      flashMessage(t(loc(), nextLive ? 'mode.switchedLive' : 'mode.switchedDryRun'));
+    });
   });
   $('#newsTranslateEngine').addEventListener('change', (e) => {
     saveSettings({ newsTranslateEngine: e.target.value });

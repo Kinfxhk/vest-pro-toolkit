@@ -1,10 +1,12 @@
 // Independent Floating "Trade Copy Monitor" Window.
 // Supports 3 modes (Expanded / Mini Pill / Hidden), draggable saved position, combined Total uPnL,
+// Live Vest v3 polling (5s, paused when tab hidden, backoff on errors) + 1-click Live/Dry-Run switch,
 // All BE, 2-click 4s-confirm Flatten All, per-account BE / 2-click Close / Pause / Daily Max Loss & Profit Lock Guards,
-// and realistic Dry-Run sample preview data. Pure DOM construction, zero top-level DOM/chrome access.
+// and seamless Dry-Run sample fallback when Dry-Run or logged out. Pure DOM construction, zero top-level DOM/chrome access.
 import { DEFAULT_THEME, DEFAULT_COPY_MONITOR_MODE } from '../shared/constants.js';
 import { t } from '../shared/i18n.js';
 import { fmtUsd, fmtNum, fmtQty, parseNumber } from '../shared/format.js';
+import { buildExecutionModePatch, isFeatureActive } from '../shared/settings.js';
 import {
   summarizeAccounts,
   applyAccountAction,
@@ -13,21 +15,30 @@ import {
 } from '../shared/copy-monitor-state.js';
 import { h, debounce, showToast } from './dom-utils.js';
 import { clampHudPosition } from './risk-panel.js';
+import { normalizeVestAccountsAndPositions } from './vest-live-adapter.js';
 
 const DRAG_THRESHOLD_PX = 4;
 const CONFIRM_TIMEOUT_MS = 4000;
+const BASE_POLL_MS = 5000;
+const MAX_POLL_BACKOFF_MS = 30000;
 
 /**
  * Create the floating Trade Copy Monitor controller.
- * @param {{ saveSettings:(patch:object)=>Promise<void> }} deps
+ * @param {{ saveSettings:(patch:object)=>Promise<void>, liveAdapter?:object|null, engines?:object|null,
+ *           getHasSession?:()=>boolean, setHasSession?:(v:boolean)=>void }} deps
  */
-export function createCopyMonitor({ saveSettings }) {
+export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = null, getHasSession = () => false, setHasSession = () => {} }) {
   let settings = null;
   let root = null;
   let localPosition = null;
   let mode = DEFAULT_COPY_MONITOR_MODE; // 'expanded' | 'mini' | 'hidden'
   let sampleAccounts = createSampleMonitorAccounts();
   let liveAccounts = [];
+  let hasFetchedLiveData = false;
+  let liveConnected = false;
+  let pollTimer = null;
+  let pollInFlight = false;
+  let consecutiveErrors = 0;
   let expandedGuards = new Set(); // accountIds with guard config drawer open
 
   // 2-click safety confirm state (4s auto-reset)
@@ -38,10 +49,20 @@ export function createCopyMonitor({ saveSettings }) {
   const loc = () => settings?.locale || 'zh-HK';
   const tr = (k, v) => t(loc(), k, v);
 
+  function isLiveRequested() {
+    if (!settings) return false;
+    return settings.liveExecution === true || settings.copier?.liveExecution === true;
+  }
+
+  function isLiveConnected() {
+    return isLiveRequested() && liveConnected && !!liveAdapter;
+  }
+
   function isSamplePreview() {
     if (!settings) return true;
-    const isLive = settings.copier?.liveExecution === true;
-    return !isLive && settings.copyMonitorSamplePreview !== false;
+    if (isLiveConnected() && hasFetchedLiveData) return false;
+    if (isLiveRequested() && !liveConnected) return settings.copyMonitorSamplePreview !== false;
+    return !isLiveRequested() && settings.copyMonitorSamplePreview !== false;
   }
 
   function getActiveAccounts() {
@@ -59,6 +80,92 @@ export function createCopyMonitor({ saveSettings }) {
     flattenArmed = false;
     for (const tid of closeArmed.values()) clearTimeout(tid);
     closeArmed.clear();
+  }
+
+  function stopPolling() {
+    if (pollTimer) clearTimeout(pollTimer);
+    pollTimer = null;
+  }
+
+  function scheduleNextPoll(delayMs = BASE_POLL_MS) {
+    stopPolling();
+    if (!root || !isLiveRequested() || !liveAdapter) return;
+    if (globalThis.document?.hidden) return;
+    pollTimer = setTimeout(() => {
+      void pollLiveData();
+    }, delayMs);
+  }
+
+  async function pollLiveData() {
+    if (pollInFlight || !root || !liveAdapter || !isLiveRequested()) return;
+    if (globalThis.document?.hidden) return;
+    pollInFlight = true;
+    try {
+      const [acctRes, posRes] = await Promise.all([
+        liveAdapter.fetchActiveAccounts(),
+        liveAdapter.fetchOpenedPositions(),
+      ]);
+
+      if (acctRes?.status === 401 || acctRes?.error === 'NO_VEST_SESSION') {
+        liveConnected = false;
+        hasFetchedLiveData = false;
+        setHasSession(false);
+        consecutiveErrors = Math.min(consecutiveErrors + 1, 3);
+        render();
+        scheduleNextPoll(Math.min(BASE_POLL_MS * 2 ** consecutiveErrors, MAX_POLL_BACKOFF_MS));
+        return;
+      }
+
+      if (!acctRes?.ok) {
+        consecutiveErrors += 1;
+        scheduleNextPoll(Math.min(BASE_POLL_MS * 2 ** consecutiveErrors, MAX_POLL_BACKOFF_MS));
+        return;
+      }
+
+      consecutiveErrors = 0;
+      liveConnected = true;
+      setHasSession(true);
+
+      const normalized = normalizeVestAccountsAndPositions(acctRes.data, posRes?.ok ? posRes.data : [], settings.copier);
+      if (normalized.length > 0) {
+        liveAccounts = normalized;
+        hasFetchedLiveData = true;
+      }
+
+      // Feed live open positions into Auto-BE engine when Auto-BE is active
+      if (engines?.autoBe && isFeatureActive(settings, 'autoBe')) {
+        const allPositions = [];
+        const priceBySymbol = {};
+        for (const acc of liveAccounts) {
+          for (const pos of acc.openPositions || []) {
+            if (pos.symbol && pos.entryPrice > 0 && pos.qty > 0) {
+              allPositions.push(pos);
+              if (pos.markPrice > 0) priceBySymbol[pos.symbol] = pos.markPrice;
+            }
+          }
+        }
+        if (allPositions.length > 0 && Object.keys(priceBySymbol).length > 0) {
+          await engines.autoBe.processTicks(allPositions, priceBySymbol);
+        }
+      }
+
+      render();
+      scheduleNextPoll(BASE_POLL_MS);
+    } catch {
+      consecutiveErrors += 1;
+      scheduleNextPoll(Math.min(BASE_POLL_MS * 2 ** consecutiveErrors, MAX_POLL_BACKOFF_MS));
+    } finally {
+      pollInFlight = false;
+    }
+  }
+
+  function onVisibilityChange() {
+    if (!root) return;
+    if (globalThis.document?.hidden) {
+      stopPolling();
+    } else if (isLiveRequested() && liveAdapter) {
+      void pollLiveData();
+    }
   }
 
   function applyPosition(pos = localPosition) {
@@ -166,8 +273,100 @@ export function createCopyMonitor({ saveSettings }) {
     saveSettings({ copier: { ...settings.copier, followers: nextFollowers } });
   }
 
+  async function executeLiveAction(action, currentAccounts) {
+    const targets =
+      action.type === 'be' || action.type === 'close'
+        ? currentAccounts.filter((a) => a.accountId === action.accountId && (a.side === 'long' || a.side === 'short') && a.qty > 0)
+        : currentAccounts.filter((a) => (a.side === 'long' || a.side === 'short') && a.qty > 0);
+
+    if (!targets.length) {
+      showToast({ message: tr('cm.noOpenPositions'), timeoutMs: 3000 });
+      return;
+    }
+
+    let okCount = 0;
+    let lastErr = '';
+    for (const acc of targets) {
+      const positions =
+        Array.isArray(acc.openPositions) && acc.openPositions.length > 0
+          ? acc.openPositions
+          : [
+              {
+                positionId: acc.positionId || acc.accountId,
+                accountId: acc.accountId,
+                symbol: acc.symbol,
+                side: acc.side,
+                qty: acc.qty,
+                entryPrice: acc.entryPrice,
+                stopLossId: acc.stopLossId,
+              },
+            ];
+
+      for (const pos of positions) {
+        try {
+          if (action.type === 'be' || action.type === 'all_be') {
+            if (!pos.positionId || !(pos.entryPrice > 0)) continue;
+            const res = await liveAdapter.modifyStopLoss({
+              accountId: acc.accountId,
+              positionId: pos.positionId,
+              stopLossId: pos.stopLossId,
+              newStopPrice: pos.entryPrice,
+              executionType: 'market',
+              quantity: pos.qty,
+            });
+            if (res?.ok) okCount += 1;
+            else lastErr = res?.error || 'REJECTED';
+          } else if (action.type === 'close' || action.type === 'flatten_all') {
+            if (!pos.positionId || !pos.symbol) continue;
+            const res = await liveAdapter.placeOrder({
+              accountId: acc.accountId,
+              positionId: pos.positionId,
+              symbol: pos.symbol,
+              side: pos.side,
+              qty: pos.qty,
+              orderType: 'market',
+              action: 'close',
+            });
+            if (res?.ok) okCount += 1;
+            else lastErr = res?.error || 'REJECTED';
+          }
+        } catch (err) {
+          lastErr = String(err?.message || err);
+        }
+      }
+    }
+
+    if (okCount > 0) {
+      if (action.type === 'be') {
+        const acc = targets[0];
+        showToast({ message: tr('cm.toast.beLive', { account: acc?.name || action.accountId }), tone: 'success', timeoutMs: 3500 });
+      } else if (action.type === 'all_be') {
+        showToast({ message: tr('cm.toast.allBeLive', { n: okCount }), tone: 'success', timeoutMs: 3500 });
+      } else if (action.type === 'close') {
+        const acc = targets[0];
+        showToast({ message: tr('cm.toast.closedLive', { account: acc?.name || action.accountId }), tone: 'success', timeoutMs: 3500 });
+      } else if (action.type === 'flatten_all') {
+        showToast({ message: tr('cm.toast.flattenedLive', { n: okCount }), tone: 'success', timeoutMs: 4000 });
+      }
+      // Optimistically reflect state then re-poll authoritative Vest positions
+      const res = applyAccountAction(currentAccounts, action);
+      setActiveAccounts(res.accounts);
+      render();
+      void pollLiveData();
+    } else if (lastErr) {
+      showToast({ message: tr('cm.toast.actionFailed', { error: lastErr }), timeoutMs: 4000 });
+    }
+  }
+
   function dispatchAction(action) {
-    const res = applyAccountAction(getActiveAccounts(), action);
+    const active = getActiveAccounts();
+    const isTradeAction = action.type === 'be' || action.type === 'all_be' || action.type === 'close' || action.type === 'flatten_all';
+    if (isTradeAction && isLiveConnected() && !isSamplePreview()) {
+      void executeLiveAction(action, active);
+      return;
+    }
+
+    const res = applyAccountAction(active, action);
     setActiveAccounts(res.accounts);
 
     if (action.type === 'be') {
@@ -210,6 +409,17 @@ export function createCopyMonitor({ saveSettings }) {
     }
 
     render();
+  }
+
+  function onToggleExecutionMode() {
+    if (!settings) return;
+    const nextLive = !isLiveRequested();
+    saveSettings(buildExecutionModePatch(settings, nextLive));
+    showToast({
+      message: tr(nextLive ? 'mode.switchedLive' : 'mode.switchedDryRun'),
+      tone: nextLive ? 'success' : 'info',
+      timeoutMs: 3500,
+    });
   }
 
   function onFlattenAllClick() {
@@ -257,7 +467,7 @@ export function createCopyMonitor({ saveSettings }) {
   }
 
   function renderAccountRow(acc) {
-    const isLive = settings?.copier?.liveExecution === true;
+    const isLive = isLiveConnected();
     const pnlClass = acc.unrealizedPnlUsd > 0 ? 'vpt-pos' : acc.unrealizedPnlUsd < 0 ? 'vpt-neg' : 'vpt-muted';
     const sideKey = acc.isOpen ? (acc.side === 'long' ? 'long' : 'short') : 'flat';
     const sideCls = sideKey === 'long' ? 'vpt-cm-side-long' : sideKey === 'short' ? 'vpt-cm-side-short' : 'vpt-cm-side-flat';
@@ -400,7 +610,18 @@ export function createCopyMonitor({ saveSettings }) {
     const summary = summarizeAccounts(getActiveAccounts());
     const totalPnlText = fmtUsd(summary.totalUnrealizedPnlUsd, { sign: true });
     const totalPnlCls = summary.totalUnrealizedPnlUsd > 0 ? 'vpt-pos' : summary.totalUnrealizedPnlUsd < 0 ? 'vpt-neg' : '';
-    const isLive = settings.copier?.liveExecution === true;
+    const isLive = isLiveRequested();
+
+    const modeBadgeBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: `vpt-cm-mode-tag vpt-mode-switch-btn ${isLive ? 'vpt-mode-live' : 'vpt-mode-dry'}`,
+        title: tr(isLive ? 'mode.switchToDryRun' : 'mode.switchToLive'),
+        onClick: onToggleExecutionMode,
+      },
+      isLive ? 'LIVE' : 'DRY-RUN',
+    );
 
     if (mode === 'mini') {
       const pill = h(
@@ -411,7 +632,7 @@ export function createCopyMonitor({ saveSettings }) {
         h('span', { class: `vpt-cm-pill-pnl ${totalPnlCls}` }, totalPnlText),
         h('span', { class: 'vpt-cm-pill-sep' }, '·'),
         h('span', { class: 'vpt-cm-pill-cnt' }, tr('cm.accountsCount', { n: summary.accountCount })),
-        h('span', { class: `vpt-cm-mode-tag ${isLive ? 'vpt-mode-live' : 'vpt-mode-dry'}` }, isLive ? 'LIVE' : 'DRY-RUN'),
+        modeBadgeBtn,
         h(
           'button',
           {
@@ -447,7 +668,7 @@ export function createCopyMonitor({ saveSettings }) {
         'div',
         { class: 'vpt-cm-head-left' },
         h('span', { class: 'vpt-cm-title' }, tr('cm.title')),
-        h('span', { class: `vpt-cm-mode-tag ${isLive ? 'vpt-mode-live' : 'vpt-mode-dry'}` }, isLive ? 'LIVE' : 'DRY-RUN'),
+        modeBadgeBtn,
         h('span', { class: `vpt-cm-total-pnl ${totalPnlCls}` }, `${tr('cm.totalUpnl')}: ${totalPnlText}`),
       ),
       h(
@@ -501,7 +722,7 @@ export function createCopyMonitor({ saveSettings }) {
 
     const sampleBox = h('input', { type: 'checkbox' });
     sampleBox.checked = isSamplePreview();
-    sampleBox.disabled = isLive;
+    sampleBox.disabled = isLiveConnected() && hasFetchedLiveData;
     sampleBox.addEventListener('change', () => {
       saveSettings({ copyMonitorSamplePreview: sampleBox.checked });
     });
@@ -529,7 +750,15 @@ export function createCopyMonitor({ saveSettings }) {
       h('span', { class: 'vpt-cm-foot-cnt' }, tr('cm.accountsCount', { n: summary.accountCount })),
     );
 
-    const note = isSamplePreview() ? h('div', { class: 'vpt-cm-dry-note' }, tr('cm.dryRunNote')) : null;
+    let note = null;
+    if (isLiveConnected()) {
+      note = h('div', { class: 'vpt-cm-live-note' }, tr('cm.liveNote'));
+    } else if (isLive) {
+      note = h('div', { class: 'vpt-cm-dry-note' }, tr('cm.liveFallbackNote'));
+    } else if (isSamplePreview()) {
+      note = h('div', { class: 'vpt-cm-dry-note' }, tr('cm.dryRunNote'));
+    }
+
     root.append(header, note, rowsEl, footer);
     applyPosition(localPosition);
   }
@@ -539,9 +768,18 @@ export function createCopyMonitor({ saveSettings }) {
   }, 80);
 
   return {
+    getLiveAccounts() {
+      return isSamplePreview() ? sampleAccounts : liveAccounts;
+    },
+    refreshNow() {
+      if (isLiveRequested() && liveAdapter) void pollLiveData();
+    },
     update(nextSettings) {
       settings = nextSettings;
-      liveAccounts = buildAccountsFromCopierSettings(settings.copier);
+      if (!hasFetchedLiveData) {
+        liveAccounts = buildAccountsFromCopierSettings(settings.copier);
+      }
+      if (getHasSession()) liveConnected = true;
       mode = settings.copyMonitorMode === 'mini' ? 'mini' : 'expanded';
       if (!root) {
         root = h('div', {
@@ -552,13 +790,24 @@ export function createCopyMonitor({ saveSettings }) {
         });
         document.documentElement.append(root);
         globalThis.addEventListener?.('resize', onResize);
+        globalThis.document?.addEventListener?.('visibilitychange', onVisibilityChange);
       }
       localPosition = settings.copyMonitorPosition || null;
       render();
+
+      if (isLiveRequested() && liveAdapter) {
+        if (!pollTimer && !pollInFlight) void pollLiveData();
+      } else {
+        stopPolling();
+        liveConnected = false;
+        hasFetchedLiveData = false;
+      }
     },
     destroy() {
+      stopPolling();
       clearConfirmTimers();
       globalThis.removeEventListener?.('resize', onResize);
+      globalThis.document?.removeEventListener?.('visibilitychange', onVisibilityChange);
       root?.remove();
       root = null;
       expandedGuards.clear();

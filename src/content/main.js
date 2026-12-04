@@ -4,6 +4,7 @@ import { CACHE_KEYS, MSG } from '../shared/constants.js';
 import { ERROR_LOG_KEY, installGlobalErrorCapture, recordError } from '../shared/error-log.js';
 import { loadSettings, saveSettings, isConsentValid, isFeatureActive } from '../shared/settings.js';
 import { findSymbolSpec } from '../shared/data-sources.js';
+import { evaluateAccountGuards } from '../shared/copy-monitor-state.js';
 import { t } from '../shared/i18n.js';
 import { debounce, showToast, syncDocumentTheme, clearDocumentTheme } from './dom-utils.js';
 import { showConsentModal, showConsentPill } from './consent.js';
@@ -14,17 +15,29 @@ import { createRedFolder } from './red-folder.js';
 import { createHud } from './risk-panel.js';
 import { createCopyMonitor } from './copy-monitor.js';
 import { createViewportMode } from './viewport-mode.js';
-import { AutoBeEngine, createNotWiredStopAdapter } from './auto-be.js';
-import { TradeCopierEngine, createNotWiredOrderAdapter } from './trade-copier.js';
+import { AutoBeEngine, createSimulatedStopAdapter } from './auto-be.js';
+import { TradeCopierEngine, createSimulatedOrderAdapter } from './trade-copier.js';
+import {
+  injectVestPageBridge,
+  createVestLiveAdapter,
+  createVestLiveOrderAdapter,
+  createVestLiveStopAdapter,
+  normalizeMasterOrderEvent,
+} from './vest-live-adapter.js';
 
 export function createController() {
   let settings = null;
   let symbols = [];
   let econ = null;
+  let updateState = null;
   let consentUi = null;
   let pill = null;
   let requestedRefresh = false;
   let lastNewsTranslateKey = '';
+  let bridgeReady = false;
+  let hasVestSession = false;
+  let liveAdapter = null;
+  let bridgeListenersAttached = false;
   const f = {
     translator: null,
     newsTranslator: null,
@@ -36,14 +49,108 @@ export function createController() {
   };
 
   const getSymbolSpec = (s) => findSymbolSpec(symbols, s);
-  // Live engines are created here for Phase 2 wiring. Adapters are "not wired": live mode refuses to act,
-  // and dry-run (the default) never calls an adapter at all.
+  const simStopAdapter = createSimulatedStopAdapter();
+  const simOrderAdapter = createSimulatedOrderAdapter();
+
   const engines = {
-    autoBe: new AutoBeEngine({ modifyStopLossAdapter: createNotWiredStopAdapter(), getSymbolSpec }),
-    copier: new TradeCopierEngine({ adapter: createNotWiredOrderAdapter(), getSymbolSpec }),
+    autoBe: new AutoBeEngine({ modifyStopLossAdapter: simStopAdapter, getSymbolSpec }),
+    copier: new TradeCopierEngine({ adapter: simOrderAdapter, getSymbolSpec }),
   };
 
   const save = (patch) => saveSettings(patch);
+
+  function syncEngineAdapters() {
+    if (!settings) return;
+    const copierLive = (settings.copier?.liveExecution === true || settings.liveExecution === true) && hasVestSession && !!liveAdapter;
+    const autoBeLive = (settings.autoBe?.liveExecution === true || settings.liveExecution === true) && hasVestSession && !!liveAdapter;
+
+    engines.copier.adapter = copierLive ? createVestLiveOrderAdapter(liveAdapter) : simOrderAdapter;
+    engines.autoBe.adapter = autoBeLive ? createVestLiveStopAdapter(liveAdapter) : simStopAdapter;
+
+    engines.autoBe.setConfig({
+      ...settings.autoBe,
+      liveExecution: autoBeLive,
+    });
+    engines.copier.setConfig({
+      ...settings.copier,
+      liveExecution: copierLive,
+    });
+  }
+
+  function onSessionState(event) {
+    if (event?.detail?.hasSession === true && !hasVestSession) {
+      hasVestSession = true;
+      syncEngineAdapters();
+      if (settings && f.copyMonitor) f.copyMonitor.update(settings);
+    }
+  }
+
+  async function onMasterOrder(event) {
+    if (!settings || !isConsentValid(settings) || !isFeatureActive(settings, 'tradeCopier')) return;
+    const masterEvt = normalizeMasterOrderEvent(event?.detail);
+    if (!masterEvt || !(masterEvt.qty > 0)) return;
+
+    // Respect per-account daily max-loss / profit-lock / manual pause guards from Copy Monitor
+    const monitorAccounts = f.copyMonitor?.getLiveAccounts?.() || [];
+    const protectedSet = new Set();
+    for (const acc of monitorAccounts) {
+      const guard = evaluateAccountGuards(acc);
+      if (guard.skipNewEntries && !masterEvt.reduceOnly) {
+        protectedSet.add(String(acc.accountId));
+      }
+    }
+    const baseFollowers = Array.isArray(settings.copier?.followers) ? settings.copier.followers : [];
+    const guardedFollowers = baseFollowers.map((fl) =>
+      protectedSet.has(String(fl.accountId)) ? { ...fl, paused: true } : fl,
+    );
+
+    syncEngineAdapters();
+    engines.copier.setConfig({
+      ...engines.copier.config,
+      followers: guardedFollowers,
+    });
+
+    try {
+      const results = await engines.copier.onMasterEvent(masterEvt);
+      const copied = results.filter((r) => r.status === 'copied_live' || r.status === 'copied_dry_run');
+      if (copied.length) {
+        const first = copied[0];
+        const msgKey = first.status === 'copied_live' ? 'cp.result.live' : 'cp.result.copied';
+        showToast({
+          message: t(settings.locale, msgKey, { follower: first.followerId, qty: first.order?.qty ?? '' }),
+          tone: 'success',
+          timeoutMs: 3500,
+        });
+      }
+      f.copyMonitor?.refreshNow?.();
+    } catch (err) {
+      void recordError('copier', err);
+    }
+  }
+
+  function ensureLiveBridge() {
+    if (!bridgeReady) {
+      bridgeReady = injectVestPageBridge();
+      liveAdapter = createVestLiveAdapter();
+    }
+    if (!bridgeListenersAttached && typeof globalThis.window?.addEventListener === 'function') {
+      globalThis.window.addEventListener('vpt:session-state', onSessionState);
+      globalThis.window.addEventListener('vpt:master-order', onMasterOrder);
+      bridgeListenersAttached = true;
+    }
+    if (liveAdapter && !hasVestSession) {
+      liveAdapter
+        .getSessionStatus()
+        .then((res) => {
+          if (res?.hasSession && !hasVestSession) {
+            hasVestSession = true;
+            syncEngineAdapters();
+            if (settings && f.copyMonitor) f.copyMonitor.update(settings);
+          }
+        })
+        .catch(() => {});
+    }
+  }
 
   function teardownFeatures() {
     f.translator?.stop();
@@ -53,6 +160,11 @@ export function createController() {
     f.hud?.destroy();
     f.copyMonitor?.destroy();
     f.viewport?.destroy();
+    if (bridgeListenersAttached && typeof globalThis.window?.removeEventListener === 'function') {
+      globalThis.window.removeEventListener('vpt:session-state', onSessionState);
+      globalThis.window.removeEventListener('vpt:master-order', onMasterOrder);
+      bridgeListenersAttached = false;
+    }
     clearDocumentTheme();
     f.translator = f.newsTranslator = f.coupon = f.redFolder = f.hud = f.copyMonitor = f.viewport = null;
     lastNewsTranslateKey = '';
@@ -73,6 +185,7 @@ export function createController() {
       locale: settings.locale,
       theme: settings.theme,
       couponSwapEnabled: settings.couponSwapEnabled,
+      currentSettings: settings,
       onAccept: async (record) => {
         consentUi = null;
         await save(record);
@@ -102,10 +215,10 @@ export function createController() {
       return;
     }
     hideConsent();
+    ensureLiveBridge();
     syncDocumentTheme(settings.theme);
     requestDataRefreshIfNeeded();
-    engines.autoBe.setConfig(settings.autoBe);
-    engines.copier.setConfig(settings.copier);
+    syncEngineAdapters();
 
     // Viewport switcher (Desktop / Tablet / Mobile + Alt+V)
     f.viewport ||= createViewportMode({ getSettings: () => settings, saveSettings: save });
@@ -169,7 +282,18 @@ export function createController() {
 
     // Independent Floating Trade Copy Monitor Window
     if (isFeatureActive(settings, 'copyMonitor') && settings.copyMonitorMode !== 'hidden') {
-      f.copyMonitor ||= createCopyMonitor({ saveSettings: save });
+      f.copyMonitor ||= createCopyMonitor({
+        saveSettings: save,
+        liveAdapter,
+        engines,
+        getHasSession: () => hasVestSession,
+        setHasSession: (v) => {
+          if (hasVestSession !== !!v) {
+            hasVestSession = !!v;
+            syncEngineAdapters();
+          }
+        },
+      });
       f.copyMonitor.update(settings);
     } else if (f.copyMonitor) {
       f.copyMonitor.destroy();
@@ -178,8 +302,12 @@ export function createController() {
 
     // Floating HUD (independently toggleable via hudVisible; contains Risk, Watchlist, Auto-BE, Copier, Settings)
     if (isFeatureActive(settings, 'hudVisible')) {
-      f.hud ||= createHud({ saveSettings: save });
-      f.hud.update({ settings, symbols });
+      f.hud ||= createHud({
+        saveSettings: save,
+        liveAdapter,
+        getHasSession: () => hasVestSession,
+      });
+      f.hud.update({ settings, symbols, updateState });
     } else if (f.hud) {
       f.hud.destroy();
       f.hud = null;
@@ -188,9 +316,10 @@ export function createController() {
 
   async function reload() {
     settings = await loadSettings();
-    const caches = await chrome.storage.local.get([CACHE_KEYS.exchangeInfo, CACHE_KEYS.econCalendar]);
+    const caches = await chrome.storage.local.get([CACHE_KEYS.exchangeInfo, CACHE_KEYS.econCalendar, CACHE_KEYS.updateState]);
     symbols = caches[CACHE_KEYS.exchangeInfo]?.symbols || [];
     econ = caches[CACHE_KEYS.econCalendar] || null;
+    updateState = caches[CACHE_KEYS.updateState] || null;
     apply();
   }
 

@@ -9,6 +9,8 @@ import {
   DEFAULT_NEWS_TRANSLATE_ENGINE,
   COPY_MONITOR_MODES,
   DEFAULT_COPY_MONITOR_MODE,
+  EXECUTION_MODES,
+  DEFAULT_EXECUTION_MODE,
 } from './constants.js';
 import { normalizeLocale, DEFAULT_LOCALE } from './i18n.js';
 
@@ -51,10 +53,16 @@ export const DEFAULT_COPIER = Object.freeze({
   liveExecution: false,
 });
 
+export const DEFAULT_FEATURES = Object.freeze({
+  updateNotifier: true,
+});
+
 export const DEFAULT_SETTINGS = Object.freeze({
   termsAccepted: false,
   termsVersion: null,
   acceptedAt: null,
+  executionMode: DEFAULT_EXECUTION_MODE,
+  liveExecution: false,
   couponSwapEnabled: true, // only effective once termsAccepted === true
   locale: DEFAULT_LOCALE,
   theme: DEFAULT_THEME,
@@ -86,6 +94,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
   hudCollapsed: false,
   hudDock: 'bottom-right',
   hudPosition: null,
+
+  features: DEFAULT_FEATURES,
+  dismissedUpdateVersion: '',
 
   autoBe: DEFAULT_AUTO_BE,
   copier: DEFAULT_COPIER,
@@ -166,15 +177,48 @@ export function sanitizeCopier(raw) {
   };
 }
 
+export function sanitizeFeatures(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  return {
+    updateNotifier: bool(r.updateNotifier, DEFAULT_FEATURES.updateNotifier),
+  };
+}
+
 /** Merge raw stored values with defaults, coercing invalid values back to defaults. */
 export function mergeSettings(stored) {
   const s = stored && typeof stored === 'object' ? stored : {};
   const d = DEFAULT_SETTINGS;
   const copierEnabled = typeof s.tradeCopierEnabled === 'boolean' ? s.tradeCopierEnabled : bool(s.copierEnabled, d.tradeCopierEnabled);
+  const rawAutoBe = sanitizeAutoBe(s.autoBe);
+  const rawCopier = sanitizeCopier(s.copier);
+  const features = sanitizeFeatures(s.features);
+  const dismissedUpdateVersion =
+    typeof s.dismissedUpdateVersion === 'string' ? s.dismissedUpdateVersion.trim().slice(0, 64) : d.dismissedUpdateVersion;
+  let liveExecution;
+  if (typeof s.liveExecution === 'boolean') {
+    liveExecution = s.liveExecution;
+  } else if (s.executionMode === 'live') {
+    liveExecution = true;
+  } else if (s.executionMode === 'dry_run') {
+    liveExecution = false;
+  } else {
+    liveExecution = rawCopier.liveExecution === true || rawAutoBe.liveExecution === true;
+  }
+  const executionMode = liveExecution ? 'live' : oneOf(s.executionMode, EXECUTION_MODES, DEFAULT_EXECUTION_MODE);
+  const autoBe =
+    s.autoBe && typeof s.autoBe === 'object' && typeof s.autoBe.liveExecution === 'boolean'
+      ? rawAutoBe
+      : { ...rawAutoBe, liveExecution };
+  const copier =
+    s.copier && typeof s.copier === 'object' && typeof s.copier.liveExecution === 'boolean'
+      ? rawCopier
+      : { ...rawCopier, liveExecution };
   return {
     termsAccepted: s.termsAccepted === true,
     termsVersion: typeof s.termsVersion === 'string' ? s.termsVersion : null,
     acceptedAt: typeof s.acceptedAt === 'string' ? s.acceptedAt : null,
+    executionMode: liveExecution ? 'live' : executionMode === 'live' ? 'live' : 'dry_run',
+    liveExecution,
     couponSwapEnabled: bool(s.couponSwapEnabled, d.couponSwapEnabled),
     locale: normalizeLocale(s.locale, d.locale),
     theme: oneOf(s.theme, THEMES, d.theme),
@@ -207,8 +251,11 @@ export function mergeSettings(stored) {
     hudDock: oneOf(s.hudDock, DOCK_POSITIONS, d.hudDock),
     hudPosition: sanitizeHudPosition(s.hudPosition),
 
-    autoBe: sanitizeAutoBe(s.autoBe),
-    copier: sanitizeCopier(s.copier),
+    features,
+    dismissedUpdateVersion,
+
+    autoBe,
+    copier,
   };
 }
 
@@ -232,25 +279,83 @@ const FEATURE_FLAGS = {
 
 /** Every feature (including coupon swap) is blocked until consent is valid. */
 export function isFeatureActive(settings, feature) {
+  if (feature === 'updateNotifier') {
+    return isConsentValid(settings) && settings?.features?.updateNotifier === true;
+  }
   const flag = FEATURE_FLAGS[feature];
   if (!flag) return false;
   return isConsentValid(settings) && settings[flag] === true;
 }
 
-/** Record persisted when the user clicks "Accept & Enable". */
-export function buildConsentRecord({ locale, couponSwapEnabled = true, now = new Date() } = {}) {
+/** Build a synchronized patch to flip between Live and Dry-Run execution modes. */
+export function buildExecutionModePatch(currentSettings, liveExecution) {
+  const isLive = liveExecution === true;
+  const autoBe = sanitizeAutoBe(currentSettings?.autoBe);
+  const copier = sanitizeCopier(currentSettings?.copier);
   return {
+    liveExecution: isLive,
+    executionMode: isLive ? 'live' : 'dry_run',
+    autoBe: { ...autoBe, liveExecution: isLive },
+    copier: { ...copier, liveExecution: isLive },
+    ...(isLive ? { copyMonitorSamplePreview: false } : {}),
+  };
+}
+
+/** Record persisted when the user accepts consent (base shape). */
+export function buildConsentRecord({ locale, couponSwapEnabled = true, liveExecution, now = new Date() } = {}) {
+  const base = {
     termsAccepted: true,
     termsVersion: TERMS_VERSION,
     acceptedAt: now.toISOString(),
     couponSwapEnabled: couponSwapEnabled !== false,
     locale: normalizeLocale(locale),
   };
+  if (typeof liveExecution === 'boolean') {
+    base.liveExecution = liveExecution;
+    base.executionMode = liveExecution ? 'live' : 'dry_run';
+  }
+  return base;
 }
 
-/** Patch that revokes consent (all features go inactive). */
+/**
+ * First-run consent helper for the 3-option startup modal:
+ * - acceptConsent({ liveExecution: true }) -> Accept & Enable Live (all toolkit features + Live mode)
+ * - acceptConsent({ liveExecution: false }) -> Preview First (UI/tools enabled, Copier & Auto-BE in Dry-Run)
+ */
+export function acceptConsent({ liveExecution = false, locale, couponSwapEnabled = true, currentSettings = null, now = new Date() } = {}) {
+  const isLive = liveExecution === true;
+  const record = buildConsentRecord({ locale, couponSwapEnabled, liveExecution: isLive, now });
+  const modePatch = buildExecutionModePatch(currentSettings, isLive);
+  if (isLive) {
+    return {
+      ...record,
+      ...modePatch,
+      hudVisible: true,
+      translationEnabled: true,
+      riskPanelEnabled: true,
+      watchlistEnabled: true,
+      redFolderEnabled: true,
+      copyMonitorEnabled: true,
+      autoBeEnabled: true,
+      tradeCopierEnabled: true,
+      copyMonitorSamplePreview: false,
+    };
+  }
+  return {
+    ...record,
+    ...modePatch,
+    hudVisible: true,
+    translationEnabled: true,
+    riskPanelEnabled: true,
+    watchlistEnabled: true,
+    redFolderEnabled: true,
+    copyMonitorSamplePreview: true,
+  };
+}
+
+/** Patch that revokes consent (all features go inactive and revert to Dry-Run). */
 export function buildWithdrawPatch() {
-  return { termsAccepted: false, termsVersion: null, acceptedAt: null };
+  return { termsAccepted: false, termsVersion: null, acceptedAt: null, liveExecution: false, executionMode: 'dry_run' };
 }
 
 function defaultArea() {

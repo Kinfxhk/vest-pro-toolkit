@@ -1,11 +1,14 @@
 // Shared constants. No DOM / chrome.* access at module top level (unit-testable in Node).
 
 export const EXT_NAME = 'Vest Pro Toolkit';
-export const EXT_VERSION = '0.9.1';
-export const RELEASE_TAG = 'v0.9.1-beta.1';
+export const EXT_VERSION = '1.0.0';
+export const RELEASE_TAG = 'v1.0.0-beta.1';
 export const TERMS_VERSION = '1.0.0';
 export const SUPPORT_CODE = 'LQKINFX';
 export const GITHUB_REPO = 'Kinfxhk/vest-pro-toolkit';
+
+export const EXECUTION_MODES = Object.freeze(['dry_run', 'live']);
+export const DEFAULT_EXECUTION_MODE = 'dry_run';
 
 export const THEMES = Object.freeze(['midnight', 'oled', 'institutional', 'emerald', 'light']);
 export const DEFAULT_THEME = 'midnight';
@@ -22,6 +25,7 @@ export const URLS = Object.freeze({
   vestTradeBase: 'https://next.vestmarkets.com/trade/',
   exchangeInfo: 'https://server-prod.hz.vestmarkets.com/v2/exchangeInfo',
   econCalendar: 'https://propfirmsdrama.com/wp-content/pfd-data/tools/econ-calendar.json',
+  githubReleases: 'https://api.github.com/repos/Kinfxhk/vest-pro-toolkit/releases',
   // Opt-in translation endpoints (only used when user explicitly selects engine & grants optional host permission):
   googleTranslateFree: 'https://translate.googleapis.com/translate_a/single',
   deeplFreeApi: 'https://api-free.deepl.com/v2/translate',
@@ -44,21 +48,25 @@ export const DEFAULT_COPY_MONITOR_MODE = 'expanded';
 export const REFRESH_MINUTES = Object.freeze({
   exchangeInfo: 60,
   econCalendar: 360,
+  updateCheck: 720,
 });
 
 export const CACHE_KEYS = Object.freeze({
   exchangeInfo: 'cache_exchangeInfo',
   econCalendar: 'cache_econCalendar',
   notifiedEvents: 'cache_notifiedEvents',
+  updateState: 'vpt_update_state',
 });
 
 export const ALARMS = Object.freeze({
   exchangeInfo: 'vpt-refresh-exchange-info',
   econCalendar: 'vpt-refresh-econ-calendar',
   notifyTick: 'vpt-econ-notify-tick',
+  updateCheck: 'vpt-check-update',
 });
 
 export const MSG = Object.freeze({
   refresh: 'vpt:refresh',
   translateNews: 'vpt:translate-news',
+  checkUpdate: 'vpt:check-update',
 });

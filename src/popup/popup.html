@@ -21,6 +21,8 @@
       <button id="open-vest" class="btn primary" type="button" data-i18n="popup.openVest">Open Vest</button>
     </section>
 
+    <section id="update-banner" class="update-banner" role="status" hidden></section>
+
     <section class="card">
       <h2 data-i18n="hud.settings.appearance">Appearance &amp; Viewport</h2>
       <div class="sub-label" data-i18n="theme.label">Theme</div>
@@ -52,22 +54,31 @@
       </div>
       <label class="toggle"><input type="checkbox" data-flag="redFolderEnabled" /><span data-i18n="popup.feat.redFolder">Red Folder Banner</span></label>
       <label class="toggle"><input type="checkbox" data-flag="watchlistEnabled" /><span data-i18n="popup.feat.watchlist">Watchlist Presets</span></label>
+      <div class="exec-mode-row">
+        <span data-i18n="mode.label">Execution Mode</span>
+        <span id="exec-mode-badge" class="badge dry">DRY-RUN</span>
+        <button id="toggle-exec-mode" class="btn exec-switch-btn" type="button">Switch to LIVE</button>
+      </div>
       <label class="toggle">
         <input type="checkbox" data-flag="copyMonitorEnabled" />
         <span data-i18n="popup.feat.copyMonitor">Trade Copy Monitor Window</span>
-        <em class="badge dry">Dry-Run / 模擬</em>
+        <em class="badge dry" data-mode-badge="copier">DRY-RUN</em>
       </label>
       <label class="toggle">
         <input type="checkbox" data-flag="autoBeEnabled" />
         <span data-i18n="popup.feat.autoBe">Auto-BE</span>
-        <em class="badge" data-i18n="app.beta">Beta</em><em class="badge dry">Dry-Run / 模擬</em>
+        <em class="badge" data-i18n="app.beta">Beta</em><em class="badge dry" data-mode-badge="autoBe">DRY-RUN</em>
       </label>
       <label class="toggle">
         <input type="checkbox" data-flag="tradeCopierEnabled" />
         <span data-i18n="popup.feat.copier">Trade Copier</span>
-        <em class="badge" data-i18n="app.beta">Beta</em><em class="badge dry">Dry-Run / 模擬</em>
+        <em class="badge" data-i18n="app.beta">Beta</em><em class="badge dry" data-mode-badge="copier">DRY-RUN</em>
       </label>
       <p class="hint"><span data-i18n="popup.dryRunNote"></span> <span data-i18n="popup.configureInHud"></span></p>
+      <label class="toggle">
+        <input type="checkbox" data-feature="updateNotifier" />
+        <span data-i18n="popup.feat.updateNotifier">New version alerts (notify only, no auto-update)</span>
+      </label>
       <label class="toggle support">
         <input type="checkbox" data-flag="couponSwapEnabled" />
         <span id="coupon-label"></span>
@@ -123,7 +134,7 @@
       <div data-i18n="popup.privacyNote"></div>
       <div data-i18n="legal.hkCompliance"></div>
       <div data-i18n="legal.mtCompact"></div>
-      <div class="ver">v0.9.1-beta.1 · MIT</div>
+      <div class="ver">v1.0.0-beta.1 · MIT</div>
     </footer>
     <script type="module" src="popup.js"></script>
   </body>

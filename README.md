@@ -7,33 +7,37 @@
 **免費、開源、零遙測的 Vest Markets 多功能交易助手與中文跟單監控套件**
 *Free, Open-Source, Zero-Telemetry Multi-Language Toolkit & Copy Monitor for [Vest Markets](https://next.vestmarkets.com/)*
 
-`Public Beta v0.9.1-beta.1` · `Chrome & Firefox Manifest V3` · `MIT License` · `Zero Telemetry` · `154/154 Tests Passing` · `6 Locales`
+`Public Beta v1.0.0-beta.1` · `Chrome & Firefox Manifest V3` · `MIT License` · `Zero Telemetry` · `171/171 Tests Passing` · `Vest v3 Live + Dry-Run` · `6 Locales`
 
 </div>
 
 ---
 
-> **公測版本聲明｜Public Beta Notice（非正式版）**
-> 本版本為 **v0.9.1-beta.1 公測版（非正式發行版）**。核心計算、繁中／多語系翻譯（含自觸發防循環與每批節點上限保護）、Red Folder 橫幅、主題與視窗切換、自選組合、跟單監控 UI 及本機去敏錯誤日誌已開放測試；Auto-BE 與 Trade Copier 預設為 **Dry-Run 模擬測試模式**，實盤串接仍在測試階段。歡迎試用並透過 GitHub Issues 回報建議，任何實盤交易操作均須由使用者自行核對並承擔風險。
+> **公測版本聲明｜Public Beta Notice（v1.0.0-beta.1）**
+> 本版本為 **v1.0.0-beta.1 公測版**，正式加入 **三按鈕首次同意引導（實盤立即啟用 / 先看安全模擬模式 / 暫時退出）**、**Vest v3 實盤執行橋接與轉接器（RAM-only Token，絕不落盤或上報）**、**實盤多賬戶跟單監控與自動保本（Auto-BE）** 及 **一鍵同步至 Vest 官方收藏清單**。所有實盤模式仍受冪等去重鍵、緊急停止開關（Kill-Switch）、最大滑價保護、兩次點擊平倉確認及每日虧損／止盈鎖保護，並可隨時一鍵於 LIVE 與 DRY-RUN 之間切換。任何實盤交易操作均須由使用者自行核對並承擔風險。
 >
-> *This is **v0.9.1-beta.1 Public Beta (non-final release)** by **KINFX / Propfirms Drama** (codename Project Usurper). Includes local PII-scrubbed error logging and translator anti-loop/debounce hardening. Auto-BE and Trade Copier default to Dry-Run simulation mode.*
+> *This is **v1.0.0-beta.1 Public Beta** by **KINFX / Propfirms Drama** (codename Project Usurper). Features the 3-option first-run consent modal (Accept & Enable Live / Preview First Dry-Run / Decline & Exit), passive RAM-only Vest v3 live execution bridge & adapter (`api-gateway.hz.vestmarkets.com`), Live Multi-Account Copy Monitor, Live Auto-BE, and one-click Vest Official Favorites sync.*
 
 ---
 
 ## 快速下載與安裝 / Quick Download & Install（1 分鐘完成）
 
-### ⬇️ 第一步：直接下載插件壓縮檔（新手專用，免搵資料夾）
-👉 **[一鍵下載 Chrome 公測版 ZIP（vest-pro-toolkit-v0.9.1-beta.1-chrome.zip）](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v0.9.1-beta.1/vest-pro-toolkit-v0.9.1-beta.1-chrome.zip)**
-*(或點擊右側 [Releases 頁面](https://github.com/Kinfxhk/vest-pro-toolkit/releases/tag/v0.9.1-beta.1) 下載；右鍵點擊連結選「另存連結為…」即可直接保存。)*
+### ⬇️ 第一步：直接下載插件套件（Chrome ZIP / Firefox XPI）
+- 👉 **[一鍵下載 Chrome 公測版 ZIP（vest-pro-toolkit-v1.0.0-beta.1-chrome.zip）](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.0.0-beta.1/vest-pro-toolkit-v1.0.0-beta.1-chrome.zip)**
+- 👉 **[一鍵下載 Firefox 公測版 XPI（vest-pro-toolkit-v1.0.0-beta.1-firefox.xpi）](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.0.0-beta.1/vest-pro-toolkit-v1.0.0-beta.1-firefox.xpi)**
+*(或前往 [Releases 頁面](https://github.com/Kinfxhk/vest-pro-toolkit/releases/tag/v1.0.0-beta.1) 下載；右鍵點擊連結選「另存連結為…」即可直接保存。)*
 
 ### 🧩 第二步：載入到 Chrome / Brave / Edge
-1. **解壓縮**剛下載的 `vest-pro-toolkit-v0.9.1-beta.1-chrome.zip`（Mac 雙擊 / Windows 右鍵「全部解壓縮」），會出現一個叫 **`vest-pro-toolkit-chrome`** 的資料夾（裡面只有插件檔案，已幫你整理好）。
+1. **解壓縮**剛下載的 `vest-pro-toolkit-v1.0.0-beta.1-chrome.zip`（Mac 雙擊 / Windows 右鍵「全部解壓縮」），會出現一個叫 **`vest-pro-toolkit-chrome`** 的資料夾（裡面只有插件檔案，已幫你整理好）。
 2. 在瀏覽器網址列輸入 **`chrome://extensions`** 並按 Enter。
 3. 打開頁面右上角的 **「開發人員模式（Developer mode）」** 開關。
 4. 點擊左上角的 **「載入未封裝項目（Load unpacked）」**，直接選取剛才解壓出來的整個 **`vest-pro-toolkit-chrome`** 資料夾（不用再點進子資料夾）→ 按「選取」。
-5. 前往 **[next.vestmarkets.com](https://next.vestmarkets.com/)**，閱讀首次彈出的條款視窗並點擊 **「同意條款並啟用」** 即完成。
+5. 前往 **[next.vestmarkets.com](https://next.vestmarkets.com/)**，閱讀首次彈出的條款視窗並選擇三種啟動模式之一：
+   - **「同意並立即啟用 / Accept & Enable Live」**：立即啟用全部功能與 Vest v3 實盤跟單／自動保本模式（仍具完整風控保護）。
+   - **「先看一下（安全模擬模式）/ Preview First (Dry-Run Mode)」**：啟用所有介面、計算器、翻譯、自選與紅色新聞功能，跟單與自動保本維持安全模擬模式，隨時可一鍵切換為實盤。
+   - **「暫時退出 / Decline & Exit」**：關閉彈窗，本次不啟用任何功能（隨時可由彈窗或右下角膠囊重新開啟）。
 
-> *Quick English Install (Chrome/Brave/Edge): Download [`vest-pro-toolkit-v0.9.1-beta.1-chrome.zip`](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v0.9.1-beta.1/vest-pro-toolkit-v0.9.1-beta.1-chrome.zip) → unzip to get `vest-pro-toolkit-chrome/` → open `chrome://extensions` → toggle **Developer mode** ON → click **Load unpacked** and select `vest-pro-toolkit-chrome/` → visit `next.vestmarkets.com` and accept the terms modal. For **Firefox 121+**, see the Firefox installation section below.*
+> *Quick English Install (Chrome/Brave/Edge): Download [`vest-pro-toolkit-v1.0.0-beta.1-chrome.zip`](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.0.0-beta.1/vest-pro-toolkit-v1.0.0-beta.1-chrome.zip) → unzip to get `vest-pro-toolkit-chrome/` → open `chrome://extensions` → toggle **Developer mode** ON → click **Load unpacked** and select `vest-pro-toolkit-chrome/` → visit `next.vestmarkets.com` and choose **Accept & Enable Live**, **Preview First (Dry-Run Mode)**, or **Decline & Exit**. For **Firefox 121+**, download [`vest-pro-toolkit-v1.0.0-beta.1-firefox.xpi`](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.0.0-beta.1/vest-pro-toolkit-v1.0.0-beta.1-firefox.xpi) or see the Firefox installation section below.*
 
 ---
 
@@ -81,13 +85,14 @@ An open-source Chrome & Firefox WebExtension (Manifest V3) for [Vest Markets](ht
 | **6 語言專業交易介面翻譯（含防循環保護）**<br>6-Language Trading i18n & Anti-Loop Guard | `src/shared/i18n.js`, `src/shared/glossary.js`, `src/content/translator.js` | 支援 **繁體中文（香港 `zh-HK`，預設）、繁體中文（台灣 `zh-TW`）、简体中文（`zh-CN`）、English（`en`）、日本語（`ja`）、한국어（`ko`）**。內建 190+ 永續合約專業術語對照表。只修改純文字節點，自動跳過數字、價格、合約代碼、輸入框及 `.vpt-*` 擴充 UI，並內建**自觸發抑制（`isApplying`）、150ms 防抖及單批 200 節點上限**，避免高頻盤口跳動卡頓。 |
 | **止蝕風險計算器與反向倉位計算**<br>Risk Calculator & Position Sizer | `src/shared/risk-math.js`, `src/content/risk-panel.js` | 線性永續合約演算法：1 點變動 = `qty × $1`；槓桿僅改變所需保證金與強平價。支援 `$50 / $100 / $200 / 自訂` 反向計算倉位（向下無條件捨去至 `sizeDecimals`），並透過 React 原生 Setter 一鍵填入落單表單。 |
 | **紅色新聞財經日曆橫幅**<br>Red Folder Economic Calendar | `src/shared/econ-calendar.js`, `src/content/red-folder.js` | 將 HKT（UTC+08:00）數據轉換為使用者本地時間並提供即時倒數。可自訂 ± 警示窗口（預設 ±15 分鐘）紅燈脈動提醒與落單區軟警示，絕不強行鎖倉；中文介面顯示中英雙語，`en`/`ja`/`ko` 顯示英文事件名稱。可選桌面通知。 |
-| **Auto-BE & Trade Copier（模擬測試版）**<br>Auto Break-Even & Trade Copier (Dry-Run) | `src/content/auto-be.js`, `src/content/trade-copier.js`, `src/content/phase2-panels.js` | `AutoBeEngine`（點數／R 倍數／美元觸發、手續費補償、單次鎖定）與 `TradeCopierEngine`（固定／倍數／淨值比例、冪等去重鍵、最大滑價保護、緊急停止開關）。**預設 Dry-Run 模擬模式，本版本不接駁實盤下單 API，絕不向 Vest 發送實盤指令。** |
-| **獨立浮動「跟單實時監控台」**<br>Floating Trade Copy Monitor | `src/shared/copy-monitor-state.js`, `src/content/copy-monitor.js` | 獨立開關（`copyMonitorEnabled`），可拖曳並記住座標，支援 **展開表格 / 迷你摘要條（Mini Pill）/ 隱藏** 三模式。頂部顯示跨賬戶總 uPnL、`All BE` 及 2 次點擊 4 秒確認 `Flatten All`；每賬戶獨立 `BE`、2 次點擊 `平倉 / Close`、`暫停` 及 **日最大虧損保護 (`maxDailyLossUsd`) + 日止盈鎖定 (`dailyProfitLockUsd`)**（觸發即顯示 `PROTECTED` 並自動跳過新跟單入場）。內建 Dry-Run 模擬範例預覽。 |
-| **一鍵自選合約預設組合**<br>One-Click Watchlist Presets | `src/shared/watchlist-presets.js`, `src/content/risk-panel.js` | 獨立開關（`watchlistEnabled`），內建 5 套已核實 Vest 合約組合：**期指核心**（NQ/ES/RTY/Gold/Silver/WTI/NatGas）、**貴金屬與能源**、**外匯主流**、**加密貨幣**（註明 `XRP-PERP` 僅限主賬戶）、**美股科技晶片**。支援一鍵合併／覆蓋、關鍵字篩選、友好期指別名顯示（如 `NQ · NDX-USD-PERP`）及一鍵跳轉交易頁。 |
+| **Vest v3 實盤橋接、Auto-BE & Trade Copier**<br>Live Vest v3 Execution, Auto-BE & Trade Copier | `src/content/vest-page-bridge.js`, `src/content/vest-live-adapter.js`, `src/content/auto-be.js`, `src/content/trade-copier.js` | 被動式分頁 RAM-only 橋接器（僅在使用者同意後注入，擷取 `api-gateway.hz.vestmarkets.com` 登入 Token 並以 4 分鐘快取管理子賬戶 JWT，絕不寫入 Storage 或外洩）。支援主賬戶落單偵測（`open`/`append`/`reduce`/`close`）、`AutoBeEngine` 實盤移動止蝕（`POST`/`PUT /v3/positions/stop-loss`）及 `TradeCopierEngine` 實盤跟單，內建冪等去重、滑價保護與緊急停止，並可隨時一鍵於 **LIVE** 與 **DRY-RUN** 間切換（未登入時自動安全回退模擬模式）。 |
+| **獨立浮動「跟單實時監控台」**<br>Floating Trade Copy Monitor (Live & Dry-Run) | `src/shared/copy-monitor-state.js`, `src/content/copy-monitor.js` | 獨立開關（`copyMonitorEnabled`），可拖曳並記住座標，支援 **展開表格 / 迷你摘要條（Mini Pill）/ 隱藏** 三模式。頂部顯示 **LIVE（翡翠金）／DRY-RUN（藍）** 狀態徽章（可一鍵切換）、跨賬戶總 uPnL、`All BE` 及 2 次點擊 4 秒確認 `Flatten All`；實盤模式每 5 秒輪詢真實賬戶與持倉（分頁隱藏自動暫停、出錯自動退避），每賬戶支援獨立 `BE`、2 次點擊 `平倉 / Close`、`暫停` 及 **日最大虧損保護 (`maxDailyLossUsd`) + 日止盈鎖定 (`dailyProfitLockUsd`)**。 |
+| **一鍵自選合約組合 ＋ Vest 官方收藏同步**<br>Watchlist Presets & Official Favorites Sync | `src/shared/watchlist-presets.js`, `src/content/risk-panel.js` | 獨立開關（`watchlistEnabled`），內建 5 套已核實 Vest 合約組合（期指核心、貴金屬與能源、外匯主流、加密貨幣、美股科技晶片）。支援一鍵合併／覆蓋、篩選、友好別名顯示、快速跳轉交易頁，以及 **「同步至 Vest 官方收藏」**（呼叫 `PATCH /v3/user-state/accounts/{accountId}/favorites`，未登入時優雅保留本機清單）。 |
 | **3 層免費公告／新聞機器翻譯**<br>3-Tier Announcement Translator | `src/shared/news-translate.js`, `src/content/news-translator.js` | 預設關閉（`newsTranslateEnabled` 手動啟用）。提供 3 種免費引擎：`chrome_builtin`（預設，100% 本機零網絡）、`google_free`（手動啟用，採用 `optional_host_permissions`，僅傳送公開公告文字）、`deepl_free`（自備免費 API Key，僅存於本機）。僅掃描公開公告與長英文段落（≥24字），絕不改動表單、價位、表格與圖表，每段附 `[原文 / 譯文]` 一鍵切換與免責提示。 |
 | **全模組獨立開關與非遮擋佈局**<br>Universal Toggles & Layout Safety | `src/popup/*`, `src/content/styles.css`, `src/shared/data-sources.js` | 每個視窗與功能（HUD、介面翻譯、公告翻譯、紅色新聞、自選組合、跟單監控、Auto-BE、Copier、支持碼 `LQKINFX`）皆可於 Popup 與 HUD 獨立開關。內建雙向合約別名映射（`NQ-PERP` ↔ `NDX-USD-PERP`、`ES-PERP` ↔ `SPX-USD-PERP`、`RTY-PERP` ↔ `RTY-USD-PERP`），預設停靠避開 Vest 圖表與右側下單區。 |
 | **透明支持碼機制 (`LQKINFX`)**<br>Transparent Support Code Toggle | `src/content/consent.js`, `src/content/coupon-swap.js` | 首次使用須閱讀並捲動同意條款後才啟用所有功能。結帳／註冊頁套用 `LQKINFX`（同享官方最高折扣）前皆清楚披露，隨時可一鍵關閉；每次套用必彈出含即時 **還原 / Undo** 按鈕的提示，絕不代點「套用」或付款。 |
 | **私隱優先 GitHub 問題回報與本機去敏錯誤日誌**<br>Privacy-First Issue Reporting & Local Error Log | `src/shared/diagnostics.js`, `src/shared/error-log.js`, `.github/ISSUE_TEMPLATE/*` | 內建「前往 GitHub 回報」、「複製匿名診斷資料」及「檢視／清除本機錯誤日誌」控制項。僅於本機 `chrome.storage.local` 保留最多 50 筆（診斷附帶最近 8 筆）擴充功能專屬的去敏錯誤紀錄，**自動遮蔽 Token、JWT、電郵、URL 查詢字串、`0x` 地址及 6 位以上長數字，嚴格排除任何賬戶結餘、跟隨賬戶、價位或持倉**。 |
+| **唯讀新版本通知（不自動更新）**<br>Read-Only Update Notifier | `src/shared/update-checker.js`, `src/content/phase2-panels.js`, `src/popup/popup.js` | 僅在同意條款且啟用「新版本提示」時，每 12 小時以不帶 Cookie 的公開唯讀 GET 檢查 GitHub Releases 是否有新版本，**絕不自動下載、絕不自動更新、絕不自動開頁**。通知列提供「前往 GitHub 查看」、「略過此版本」與「不再提示」，亦可於設定／彈窗完全關閉。 |
 
 ---
 
@@ -96,7 +101,7 @@ An open-source Chrome & Firefox WebExtension (Manifest V3) for [Vest Markets](ht
 1. 開啟 Chrome 並前往 `chrome://extensions`
 2. 開啟右上角 **開發人員模式（Developer mode）**
 3. 點擊 **載入未封裝項目（Load unpacked）**，選擇包含 `manifest.json` 的專案資料夾
-4. 開啟 <https://next.vestmarkets.com/>，先閱讀 **條款、私隱及支持方式披露**，捲動至底部並點擊 **同意條款並啟用 / Accept & Enable**
+4. 開啟 <https://next.vestmarkets.com/>，先閱讀 **條款、私隱及支持方式披露**，捲動至底部並依需要選擇 **同意並立即啟用（Live）**、**先看一下（安全模擬模式）** 或 **暫時退出**
 5. 固定擴充功能圖示於工具列，或直接使用頁面上的可拖曳浮動膠囊（`KINFX · Vest`）及 **`Alt+V`** 快捷鍵
 
 Requires Chrome 110+. After modifying source files, click the reload button on `chrome://extensions` and refresh the Vest tab.
@@ -113,7 +118,7 @@ node tools/build-packages.mjs
 
 這會於 `dist/` 建立：
 - `dist/vest-pro-toolkit-firefox/`（已將 `manifest.firefox.json` 複製為 `manifest.json` 的乾淨插件資料夾）
-- `dist/vest-pro-toolkit-v0.9.1-beta.1-firefox.xpi`（Firefox 封裝檔）
+- `dist/vest-pro-toolkit-v1.0.0-beta.1-firefox.xpi`（Firefox 封裝檔）
 
 ### 方式一：標準版 Firefox 121+（載入暫用附加元件 / Load Temporary Add-on）
 1. 在 Firefox 網址列輸入 **`about:debugging#/runtime/this-firefox`** 並按 Enter。
@@ -123,7 +128,7 @@ node tools/build-packages.mjs
 
 ### 方式二：Firefox Developer Edition / Nightly（安裝 `.xpi` 檔）
 1. 於 `about:config` 將 `xpinstall.signatures.required` 設為 `false`（未簽署公測包所需）。
-2. 開啟 **`about:addons`** → 點擊右上角齒輪圖示 → **「從檔案安裝附加元件…（Install Add-on From File…）」** → 選取 **`dist/vest-pro-toolkit-v0.9.1-beta.1-firefox.xpi`**（或直接拖曳 `.xpi` 至視窗）。
+2. 開啟 **`about:addons`** → 點擊右上角齒輪圖示 → **「從檔案安裝附加元件…（Install Add-on From File…）」** → 選取 **`dist/vest-pro-toolkit-v1.0.0-beta.1-firefox.xpi`**（或直接拖曳 `.xpi` 至視窗）。
 
 > **Firefox 公告翻譯提示 / Note on Announcement Translation in Firefox:**
 > Firefox 並未內建 Chrome 的本機 `Translator` API；於 Firefox 開啟公告／新聞翻譯時，插件會自動提示並引導你於設定中切換為可選的 **Google Free** 或 **DeepL Free**（並於擴充功能彈出視窗點按授權可選網域權限）。
@@ -133,14 +138,16 @@ node tools/build-packages.mjs
 ## 私隱與安全保證 / Privacy & Security Guarantees
 
 - **零遙測（Zero Telemetry）**：無分析 SDK、無追蹤像素、無後端接收伺服器、無 `sendBeacon` / `XMLHttpRequest` / `WebSocket` 遙測。自動化測試會靜態掃描所有 `src/` 檔案以確保持續合規。
-- **唯讀公開資料請求**：預設僅透過 `src/shared/data-sources.js` 以 `credentials: "omit"`（不帶 Cookie）進行兩個公開 GET 請求：
-  - `https://server-prod.hz.vestmarkets.com/v2/exchangeInfo`（每 60 分鐘快取一次）
-  - `https://propfirmsdrama.com/wp-content/pfd-data/tools/econ-calendar.json`（每 6 小時快取一次）
+- **唯讀公開資料請求**：預設僅以 `credentials: "omit"`（不帶 Cookie、不帶憑證）進行以下公開唯讀 GET 請求：
+  - `https://server-prod.hz.vestmarkets.com/v2/exchangeInfo`（每 60 分鐘快取一次，經 `src/shared/data-sources.js`）
+  - `https://propfirmsdrama.com/wp-content/pfd-data/tools/econ-calendar.json`（每 6 小時快取一次，經 `src/shared/data-sources.js`）
+  - **可選唯讀 GitHub 新版本檢查**：`https://api.github.com/repos/Kinfxhk/vest-pro-toolkit/releases`（每 12 小時一次不帶 Cookie 的公開 GET，經 `src/shared/update-checker.js`）。**零自動下載、零自動更新、零自動開頁**，且可隨時在設定或彈窗中關閉「新版本提示（`features.updateNotifier`）」以完全停止請求。
+  *(Optional read-only GitHub release check: cookie-less GET every 12h to check for newer releases; zero auto-download, zero auto-update; can be disabled completely in Settings / Popup.)*
 - **可選網域權限（Optional Host Permissions）**：`https://translate.googleapis.com/*` 與 `https://api-free.deepl.com/*` 僅列於 `optional_host_permissions`，安裝時**不會**要求額外權限，僅在使用者明確開啟公告翻譯、選擇對應引擎並手動授權後才會用於翻譯公開公告文字。
 - **零 HTML 注入**：所有 UI 皆使用 `document.createElement` 與 `textContent` 建構，全專案零 `innerHTML` / `insertAdjacentHTML`。
 - **使用者點擊才開啟 GitHub**：問題回報功能不會自動連網，僅於使用者主動點擊「前往 GitHub 回報」時於新分頁開啟預填匿名診斷資料的 `github.com` 連結。
 - **本機去敏錯誤日誌（Local Scrubbed Error Log）**：僅記錄源自擴充功能自身（`chrome-extension://`、`moz-extension://` 或內部模組）的錯誤至本機 `chrome.storage.local`（50 筆環形緩衝區、速率上限及防重入保護），寫入前強制遮蔽 Token、電郵、查詢字串、`0x` 地址與長數字，絕不自動上傳，使用者可隨時於設定或彈窗檢視與一鍵清除。
-- **Token 永不外洩**：Vest 登入階段或賬戶 Token 絕不被讀取、儲存、記錄或傳送。所有設定僅存放於本機 `chrome.storage.local`。
+- **Token 嚴格僅留於分頁記憶體（RAM-only）**：Vest 登入階段與每賬戶短期 Token（4 分鐘 TTL）僅存在於 `vest-page-bridge.js` 的私有閉包記憶體內，**絕不掛載於 `window`、絕不寫入 `localStorage` / `sessionStorage` / `chrome.storage`、絕不寫入錯誤日誌、亦絕不傳送至任何非 Vest 官方網域**。所有擴充設定僅存放於本機 `chrome.storage.local`。
 
 ---
 
@@ -159,14 +166,17 @@ src/shared/                           Pure ES modules (Node unit-testable, zero 
   econ-calendar.js                    HKT parsing, countdown, ± danger window, locale-aware titles
   i18n.js / glossary.js               6-locale UI strings + 190+ trading glossary (zh-HK/TW/CN/en/ja/ko)
   data-sources.js                     Public read-only fetch + sanitize + cache
+  update-checker.js                   Read-only GitHub release checker (semver + 12h cache, notify only)
 src/content/
   loader.js                           Classic content script -> dynamic import() of main.js
-  main.js                             Consent-gated orchestrator + theme/viewport/HUD lifecycle
+  main.js                             Consent-gated orchestrator + live bridge + theme/viewport/HUD lifecycle
+  vest-page-bridge.js                 Passive MAIN-world RAM-only Vest v3 session bridge (injected after consent)
+  vest-live-adapter.js                Vest v3 API adapter (accounts, positions, orders, stop-loss, favorites)
   viewport-mode.js                    Non-destructive Desktop/Tablet/Mobile switcher + Alt+V shortcut
-  risk-panel.js                       Draggable floating capsule, Risk tab, and Quick Settings tab
-  phase2-panels.js                    Auto-BE & Trade Copier dry-run sandbox UI tabs
-  auto-be.js / trade-copier.js        Pure Phase 2 engines (dry-run by default)
-  consent.js / coupon-swap.js         First-run consent modal & transparent LQKINFX support toggle
+  risk-panel.js                       Draggable floating capsule, Risk, Watchlist (+ Official Sync), Settings tabs
+  phase2-panels.js                    Auto-BE & Trade Copier config & dry-run sandbox UI tabs
+  auto-be.js / trade-copier.js        Pure Auto-BE & Trade Copier engines (Live + Dry-Run)
+  consent.js / coupon-swap.js         3-option first-run consent modal & transparent LQKINFX support toggle
   red-folder.js / translator.js       Red Folder banner & React-safe text-node translator
   page-readers.js / dom-utils.js      Passive DOM heuristics, React-safe setter, themed toast helpers
   styles.css                          5 visual themes, capsule/HUD, viewport frame & mobile bottom sheet

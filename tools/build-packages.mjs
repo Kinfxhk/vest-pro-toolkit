@@ -76,6 +76,11 @@ function main() {
   if (!firefoxManifest.browser_specific_settings?.gecko?.id) {
     throw new Error('manifest.firefox.json is missing browser_specific_settings.gecko.id');
   }
+  const hasBridge = (m) =>
+    (m.web_accessible_resources || []).some((entry) => Array.isArray(entry.resources) && entry.resources.includes('src/content/vest-page-bridge.js'));
+  if (!hasBridge(chromeManifest) || !hasBridge(firefoxManifest)) {
+    throw new Error('Both manifests must expose src/content/vest-page-bridge.js in web_accessible_resources.');
+  }
 
   const versionTag = getReleaseTag(chromeManifest);
   const chromeDirName = 'vest-pro-toolkit-chrome';

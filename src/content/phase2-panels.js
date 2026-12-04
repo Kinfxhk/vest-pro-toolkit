@@ -6,6 +6,7 @@ import { h } from './dom-utils.js';
 import { AutoBeEngine } from './auto-be.js';
 import { TradeCopierEngine } from './trade-copier.js';
 import { sanitizeFollower } from '../shared/settings.js';
+import { shouldShowUpdateBanner, sanitizeReleaseUrl } from '../shared/update-checker.js';
 
 const SIM_POSITION_ID = 'sim-1';
 
@@ -34,7 +35,7 @@ function checkbox(label, checked, onChange) {
 }
 
 function dryBadge(locale, live) {
-  return h('div', { class: `vpt-mode-badge ${live ? 'vpt-mode-live' : 'vpt-mode-dry'}` }, live ? 'LIVE' : t(locale, 'hud.dryRun'));
+  return h('div', { class: `vpt-mode-badge ${live ? 'vpt-mode-live' : 'vpt-mode-dry'}` }, live ? t(locale, 'mode.live') : t(locale, 'hud.dryRun'));
 }
 
 function logBox() {
@@ -73,7 +74,13 @@ export function buildAutoBeTab({ getSettings, saveSettings, getSymbol, getSymbol
       el.checked = false;
       return;
     }
-    patch({ liveExecution: on }).then(() => setTimeout(refreshBadge, 150));
+    const nextCopierLive = getSettings().copier?.liveExecution === true;
+    const anyLive = on || nextCopierLive;
+    saveSettings({
+      liveExecution: anyLive,
+      executionMode: anyLive ? 'live' : 'dry_run',
+      autoBe: { ...cfg(), liveExecution: on },
+    }).then(() => setTimeout(refreshBadge, 150));
   });
 
   const runTick = async () => {
@@ -215,7 +222,13 @@ export function buildCopierTab({ getSettings, saveSettings, getSymbol, getSymbol
       el.checked = false;
       return;
     }
-    patch({ liveExecution: on }).then(() => {
+    const nextAutoBeLive = getSettings().autoBe?.liveExecution === true;
+    const anyLive = on || nextAutoBeLive;
+    saveSettings({
+      liveExecution: anyLive,
+      executionMode: anyLive ? 'live' : 'dry_run',
+      copier: { ...cfg(), liveExecution: on },
+    }).then(() => {
       badgeHolder.textContent = '';
       badgeHolder.append(dryBadge(loc, on));
     });
@@ -305,4 +318,64 @@ export function buildCopierTab({ getSettings, saveSettings, getSymbol, getSymbol
   paintKill();
   renderFollowers();
   return { el, destroy() {} };
+}
+
+/**
+ * Compact, non-intrusive new-version notification banner (safe DOM via h()/textContent only).
+ * Strictly read-only / notify-only: never auto-downloads or auto-opens tabs.
+ * @param {{ getSettings:()=>object, getUpdateState:()=>object|null, saveSettings:(patch:object)=>Promise<void> }} deps
+ */
+export function buildUpdateBanner({ getSettings, getUpdateState, saveSettings }) {
+  const el = h('div', { class: 'vpt-update-banner', role: 'status', style: { display: 'none' } });
+
+  function sync() {
+    const settings = getSettings();
+    const updateState = getUpdateState();
+    el.textContent = '';
+    if (!shouldShowUpdateBanner(settings, updateState)) {
+      el.style.display = 'none';
+      return;
+    }
+
+    const loc = settings.locale;
+    const tr = (k, v) => t(loc, k, v);
+    const latestTag = updateState.latestTag;
+    const releaseUrl = sanitizeReleaseUrl(updateState.releaseUrl);
+
+    const textEl = h('div', { class: 'vpt-update-text' }, tr('update.available', { version: latestTag }));
+    const openLink = h(
+      'a',
+      {
+        class: 'vpt-btn vpt-btn-primary vpt-btn-xs vpt-update-link',
+        href: releaseUrl,
+        target: '_blank',
+        rel: 'noopener noreferrer',
+      },
+      tr('update.openReleases'),
+    );
+    const skipBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'vpt-btn vpt-btn-ghost vpt-btn-xs',
+        onClick: () => saveSettings({ dismissedUpdateVersion: latestTag }),
+      },
+      tr('update.skip'),
+    );
+    const disableBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'vpt-btn vpt-btn-ghost vpt-btn-xs',
+        onClick: () => saveSettings({ features: { ...(settings.features || {}), updateNotifier: false } }),
+      },
+      tr('update.disable'),
+    );
+
+    el.append(textEl, h('div', { class: 'vpt-update-actions' }, openLink, skipBtn, disableBtn));
+    el.style.display = 'flex';
+  }
+
+  sync();
+  return { el, sync, destroy() {} };
 }

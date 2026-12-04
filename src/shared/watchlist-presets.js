@@ -175,3 +175,16 @@ export function filterWatchlistSymbols(list, query) {
     return hay.includes(q);
   });
 }
+
+/**
+ * Compute `{ add, remove }` delta to synchronize a local watchlist with Vest Official Favorites
+ * (`PATCH /v3/user-state/accounts/{accountId}/favorites`).
+ */
+export function buildOfficialFavoritesPatch(localList, remoteList = [], { removeMissing = false } = {}) {
+  const local = mergeWatchlistSymbols([], localList);
+  const remoteSet = new Set(mergeWatchlistSymbols([], remoteList));
+  const localSet = new Set(local);
+  const add = local.filter((sym) => !remoteSet.has(sym));
+  const remove = removeMissing ? [...remoteSet].filter((sym) => !localSet.has(sym)) : [];
+  return { add, remove };
+}

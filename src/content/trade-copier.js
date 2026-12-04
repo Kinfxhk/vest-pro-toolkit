@@ -151,6 +151,7 @@ export class TradeCopierEngine {
     const base = { followerId: follower.accountId, masterEventId: event.id };
     if (this.killed) return this.#record({ ...base, status: 'kill_switch' });
     if (follower.enabled === false) return { ...base, status: 'follower_disabled' };
+    if (follower.paused === true) return { ...base, status: 'follower_paused' };
 
     const key = makeIdempotencyKey(event, follower.accountId);
     if (this.seen.has(key)) return { ...base, status: 'duplicate', key };
@@ -176,6 +177,10 @@ export class TradeCopierEngine {
       price: orderType === 'limit' ? toNum(event.price) : undefined,
       reduceOnly: event.reduceOnly === true,
       clientOrderId: key,
+      ...(event.action ? { action: event.action } : {}),
+      ...(event.leverage ? { leverage: event.leverage } : {}),
+      ...(event.timeInForce ? { timeInForce: event.timeInForce } : {}),
+      ...(event.positionId ? { positionId: event.positionId } : {}),
     };
 
     this.seen.set(key, this.now()); // reserve BEFORE any await

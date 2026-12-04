@@ -4,6 +4,7 @@ import { ALARMS, CACHE_KEYS, MSG, REFRESH_MINUTES, EXT_NAME } from './shared/con
 import { installGlobalErrorCapture, recordError } from './shared/error-log.js';
 import { refreshExchangeInfo, refreshEconCalendar, fetchOptInTranslationJson } from './shared/data-sources.js';
 import { loadSettings, isConsentValid } from './shared/settings.js';
+import { checkForUpdates, getCachedUpdateState, isUpdateNotifierEnabled } from './shared/update-checker.js';
 import { normalizeEvents, selectNotifiable, localizedEventName, formatLocalTime } from './shared/econ-calendar.js';
 import {
   normalizeTranslateEngine,
@@ -35,12 +36,22 @@ async function safe(label, fn) {
   }
 }
 
+async function maybeCheckUpdates({ force = false } = {}) {
+  const settings = await loadSettings();
+  if (!isConsentValid(settings)) return { ok: false, error: 'consent_required' };
+  if (!isUpdateNotifierEnabled(settings)) return { ok: false, error: 'update_notifier_disabled' };
+  const result = await checkForUpdates({ settings, force });
+  const state = await getCachedUpdateState();
+  return { ok: true, state, ...result };
+}
+
 async function refreshAll() {
-  const [specs, econ] = await Promise.all([
+  const [specs, econ, update] = await Promise.all([
     safe('exchangeInfo refresh', () => refreshExchangeInfo()),
     safe('econ-calendar refresh', () => refreshEconCalendar()),
+    safe('update check', () => maybeCheckUpdates({ force: false })),
   ]);
-  return { exchangeInfo: specs, econCalendar: econ };
+  return { exchangeInfo: specs, econCalendar: econ, updateCheck: update };
 }
 
 async function ensureAlarms() {
@@ -48,6 +59,7 @@ async function ensureAlarms() {
   const wanted = [
     [ALARMS.exchangeInfo, REFRESH_MINUTES.exchangeInfo],
     [ALARMS.econCalendar, REFRESH_MINUTES.econCalendar],
+    [ALARMS.updateCheck, REFRESH_MINUTES.updateCheck],
     [ALARMS.notifyTick, 1],
   ];
   for (const [name, minutes] of wanted) {
@@ -94,6 +106,7 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (!(await consentGiven())) return;
   if (alarm.name === ALARMS.exchangeInfo) await safe('exchangeInfo refresh', () => refreshExchangeInfo());
   if (alarm.name === ALARMS.econCalendar) await safe('econ-calendar refresh', () => refreshEconCalendar());
+  if (alarm.name === ALARMS.updateCheck) await safe('update check', () => maybeCheckUpdates({ force: false }));
 });
 
 // Fetch as soon as consent is granted.
@@ -155,6 +168,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   if (msg?.type === MSG.translateNews) {
     handleTranslateNews(msg)
+      .then(sendResponse)
+      .catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
+    return true;
+  }
+  if (msg?.type === MSG.checkUpdate) {
+    (async () => {
+      const settings = await loadSettings();
+      if (!isConsentValid(settings)) return { ok: false, error: 'consent_required' };
+      if (!isUpdateNotifierEnabled(settings)) {
+        return { ok: true, disabled: true, hasUpdate: false, latestTag: null, releaseUrl: null, state: null };
+      }
+      if (msg?.cachedOnly === true) {
+        const state = await getCachedUpdateState();
+        return { ok: true, cached: true, state };
+      }
+      return maybeCheckUpdates({ force: msg?.force === true });
+    })()
       .then(sendResponse)
       .catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
     return true;

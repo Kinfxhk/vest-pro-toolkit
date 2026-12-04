@@ -33,6 +33,8 @@ const copyMonitorState = await src('shared/copy-monitor-state.js');
 const watchlistPresets = await src('shared/watchlist-presets.js');
 const newsTranslate = await src('shared/news-translate.js');
 const newsTranslator = await src('content/news-translator.js');
+const vestLiveAdapter = await src('content/vest-live-adapter.js');
+const updateChecker = await src('shared/update-checker.js');
 
 const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) <= eps, `expected ${a} ≈ ${b}`);
 
@@ -2067,7 +2069,12 @@ describe('manifest & project hygiene', () => {
   it('is a valid MV3 manifest with exactly the mandated permissions, hosts & optional translate hosts', () => {
     assert.equal(manifest.manifest_version, 3);
     assert.deepEqual([...manifest.permissions].sort(), ['alarms', 'notifications', 'storage']);
-    assert.deepEqual([...manifest.host_permissions].sort(), ['https://next.vestmarkets.com/*', 'https://propfirmsdrama.com/*', 'https://server-prod.hz.vestmarkets.com/*']);
+    assert.deepEqual([...manifest.host_permissions].sort(), [
+      'https://api.github.com/*',
+      'https://next.vestmarkets.com/*',
+      'https://propfirmsdrama.com/*',
+      'https://server-prod.hz.vestmarkets.com/*',
+    ]);
     assert.deepEqual([...(manifest.optional_host_permissions || [])].sort(), ['https://api-free.deepl.com/*', 'https://translate.googleapis.com/*']);
     assert.equal(manifest.background.service_worker, 'src/background.js');
     assert.equal(manifest.background.type, 'module');
@@ -2131,33 +2138,42 @@ describe('manifest & project hygiene', () => {
       'README.md', 'LICENSE', 'manifest.json', 'manifest.firefox.json', 'tools/build-packages.mjs',
       '.github/ISSUE_TEMPLATE/bug_report.yml', '.github/ISSUE_TEMPLATE/feature_request.yml',
       'src/background.js', 'src/content/main.js', 'src/content/consent.js', 'src/content/coupon-swap.js',
+      'src/content/vest-page-bridge.js', 'src/content/vest-live-adapter.js',
       'src/content/risk-panel.js', 'src/content/copy-monitor.js', 'src/content/news-translator.js',
       'src/content/viewport-mode.js', 'src/content/red-folder.js', 'src/content/translator.js',
       'src/content/auto-be.js', 'src/content/trade-copier.js', 'src/content/styles.css',
       'src/shared/copy-monitor-state.js', 'src/shared/watchlist-presets.js', 'src/shared/news-translate.js',
       'src/shared/diagnostics.js', 'src/shared/error-log.js', 'src/shared/risk-math.js', 'src/shared/econ-calendar.js',
-      'src/shared/i18n.js', 'src/shared/glossary.js', 'src/popup/popup.html', 'src/popup/popup.js',
+      'src/shared/update-checker.js', 'src/shared/i18n.js', 'src/shared/glossary.js', 'src/popup/popup.html', 'src/popup/popup.js',
       'src/popup/popup.css', 'tests/run-tests.mjs',
     ]) {
       assert.ok(existsSync(join(ROOT, f)), `missing ${f}`);
     }
   });
 
-  it('zero telemetry: no analytics libs, beacons, XHR, sockets; network only via data-sources.js to allow-listed hosts', () => {
+  it('zero telemetry: no analytics libs, beacons, XHR, sockets; network only via allow-listed hosts', () => {
     const files = walk(join(ROOT, 'src')).filter((f) => /\.(js|html)$/.test(f));
     const allowedHosts = new Set(['next.vestmarkets.com', 'server-prod.hz.vestmarkets.com', 'ws.hz.vestmarkets.com', 'api-gateway.hz.vestmarkets.com', 'propfirmsdrama.com']);
     const optInTranslateHosts = new Set(['translate.googleapis.com', 'api-free.deepl.com']);
     for (const f of files) {
       const rel = relative(ROOT, f);
       const text = readFileSync(f, 'utf8');
-      assert.ok(!/sendBeacon|XMLHttpRequest|new WebSocket|EventSource|gtag|google-analytics|sentry|mixpanel|segment\.io|amplitude/i.test(text), `${rel}: forbidden network/telemetry API`);
+      const isPageBridge = rel.endsWith('vest-page-bridge.js');
+      assert.ok(!/sendBeacon|new WebSocket|EventSource|gtag|google-analytics|sentry|mixpanel|segment\.io|amplitude/i.test(text), `${rel}: forbidden network/telemetry API`);
+      if (!isPageBridge) {
+        assert.ok(!/XMLHttpRequest/i.test(text), `${rel}: unexpected XMLHttpRequest outside vest-page-bridge.js`);
+      }
       assert.ok(!/\beval\(|new Function\(|document\.write\(/.test(text), `${rel}: dynamic code`);
-      if (!rel.endsWith('data-sources.js')) assert.ok(!/\bfetch\(/.test(text), `${rel}: fetch() outside data-sources.js`);
+      if (!rel.endsWith('data-sources.js') && !isPageBridge) {
+        assert.ok(!/\bfetch\(/.test(text), `${rel}: fetch() outside data-sources.js / vest-page-bridge.js`);
+      }
       for (const m of text.matchAll(/\b(?:https?|wss?):\/\/([a-z0-9.-]+)/gi)) {
         const host = m[1].toLowerCase();
         if (host === 'www.w3.org' || host === 'example.com') continue;
-        // github.com is allowed ONLY in diagnostics.js for user-clicked issue links (never fetched).
-        if (host === 'github.com' && rel.endsWith('diagnostics.js')) continue;
+        // github.com is allowed ONLY in diagnostics.js (user-clicked issue links) and update-checker.js (user-clicked release link fallback, never fetched).
+        if (host === 'github.com' && (rel.endsWith('diagnostics.js') || rel.endsWith('update-checker.js'))) continue;
+        // api.github.com is allowed ONLY in constants.js / update-checker.js as read-only release check (credentials: omit).
+        if (host === 'api.github.com' && (rel.endsWith('constants.js') || rel.endsWith('update-checker.js'))) continue;
         // opt-in translation hosts are allowed ONLY in constants.js / data-sources.js / news-translate.js.
         if (optInTranslateHosts.has(host) && (rel.endsWith('constants.js') || rel.endsWith('data-sources.js') || rel.endsWith('news-translate.js'))) continue;
         assert.ok(allowedHosts.has(host), `${rel}: unexpected host ${host}`);
@@ -2176,22 +2192,29 @@ describe('manifest & project hygiene', () => {
     assert.match(bg, /consentGiven\(\)/);
     assert.match(bg, /REFRESH_MINUTES\.exchangeInfo/);
     assert.match(bg, /REFRESH_MINUTES\.econCalendar/);
+    assert.match(bg, /REFRESH_MINUTES\.updateCheck/);
+    assert.match(bg, /MSG\.checkUpdate/);
   });
 
-  it('version bump consistency across manifests, package.json, and constants (0.9.1 / v0.9.1-beta.1)', () => {
+  it('version bump consistency across manifests, package.json, popup.html, and constants (1.0.0 / v1.0.0-beta.1)', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
     const ff = JSON.parse(readFileSync(join(ROOT, 'manifest.firefox.json'), 'utf8'));
-    assert.equal(manifest.version, '0.9.1');
-    assert.equal(manifest.version_name, '0.9.1-beta.1 (Public Beta)');
-    assert.equal(ff.version, '0.9.1');
-    assert.equal(pkg.version, '0.9.1');
-    assert.equal(constants.EXT_VERSION, '0.9.1');
-    assert.equal(constants.RELEASE_TAG, 'v0.9.1-beta.1');
+    const popupHtml = readFileSync(join(ROOT, 'src/popup/popup.html'), 'utf8');
+    assert.equal(manifest.version, '1.0.0');
+    assert.equal(manifest.version_name, '1.0.0-beta.1 (Public Beta)');
+    assert.equal(ff.version, '1.0.0');
+    assert.equal(pkg.version, '1.0.0');
+    assert.equal(constants.EXT_VERSION, '1.0.0');
+    assert.equal(constants.RELEASE_TAG, 'v1.0.0-beta.1');
+    assert.match(popupHtml, /v1\.0\.0-beta\.1/);
+    assert.ok(manifest.web_accessible_resources[0].resources.includes('src/content/vest-page-bridge.js'));
+    assert.ok(ff.web_accessible_resources[0].resources.includes('src/content/vest-page-bridge.js'));
   });
 
   it('all content modules import cleanly in Node (no top-level DOM/chrome access)', async () => {
     for (const m of [
       'content/main.js',
+      'content/vest-live-adapter.js',
       'content/risk-panel.js',
       'content/copy-monitor.js',
       'content/news-translator.js',
@@ -2204,6 +2227,607 @@ describe('manifest & project hygiene', () => {
     ]) {
       const mod = await src(m);
       assert.ok(Object.keys(mod).length > 0, m);
+    }
+  });
+});
+
+// ====================================================================== v1.0.0-beta.1: 3-Option Consent & Execution Mode
+describe('v1.0.0-beta.1: 3-option consent flow (Live vs Dry-Run preview vs Decline)', () => {
+  const S = settingsMod;
+
+  it('acceptConsent({ liveExecution: true }) enables Live mode and all toolkit features', () => {
+    const rec = S.acceptConsent({ liveExecution: true, locale: 'zh-HK', now: new Date('2026-12-04T05:00:00Z') });
+    const merged = S.mergeSettings(rec);
+    assert.equal(S.isConsentValid(merged), true);
+    assert.equal(merged.liveExecution, true);
+    assert.equal(merged.executionMode, 'live');
+    assert.equal(merged.autoBe.liveExecution, true);
+    assert.equal(merged.copier.liveExecution, true);
+    assert.equal(merged.copyMonitorEnabled, true);
+    assert.equal(merged.autoBeEnabled, true);
+    assert.equal(merged.tradeCopierEnabled, true);
+    assert.equal(merged.copyMonitorSamplePreview, false);
+    assert.equal(S.isFeatureActive(merged, 'tradeCopier'), true);
+    assert.equal(S.isFeatureActive(merged, 'autoBe'), true);
+    assert.equal(S.isFeatureActive(merged, 'copyMonitor'), true);
+  });
+
+  it('acceptConsent({ liveExecution: false }) enables UI/tools while keeping Copier & Auto-BE in Dry-Run', () => {
+    const rec = S.acceptConsent({ liveExecution: false, locale: 'en', now: new Date('2026-12-04T05:00:00Z') });
+    const merged = S.mergeSettings(rec);
+    assert.equal(S.isConsentValid(merged), true);
+    assert.equal(merged.liveExecution, false);
+    assert.equal(merged.executionMode, 'dry_run');
+    assert.equal(merged.autoBe.liveExecution, false);
+    assert.equal(merged.copier.liveExecution, false);
+    assert.equal(merged.copyMonitorSamplePreview, true);
+    assert.equal(S.isFeatureActive(merged, 'riskPanel'), true);
+    assert.equal(S.isFeatureActive(merged, 'watchlist'), true);
+    assert.equal(S.isFeatureActive(merged, 'redFolder'), true);
+    assert.equal(S.isFeatureActive(merged, 'translation'), true);
+  });
+
+  it('buildConsentChoice handles live, dry-run, and decline choices cleanly', () => {
+    const liveChoice = consent.buildConsentChoice('live', { locale: 'zh-TW', couponSwapEnabled: true });
+    assert.equal(liveChoice.accepted, true);
+    assert.equal(liveChoice.mode, 'live');
+    assert.equal(liveChoice.record.liveExecution, true);
+    assert.equal(liveChoice.record.executionMode, 'live');
+
+    const dryChoice = consent.buildConsentChoice('dry-run', { locale: 'ja', couponSwapEnabled: false });
+    assert.equal(dryChoice.accepted, true);
+    assert.equal(dryChoice.mode, 'dry_run');
+    assert.equal(dryChoice.record.liveExecution, false);
+    assert.equal(dryChoice.record.executionMode, 'dry_run');
+    assert.equal(dryChoice.record.couponSwapEnabled, false);
+
+    const declined = consent.buildConsentChoice('decline', { locale: 'zh-HK' });
+    assert.equal(declined.accepted, false);
+    assert.equal(declined.record, null);
+    // Without applying a record, settings stay unconsented and every feature stays blocked
+    const untouched = S.mergeSettings({});
+    assert.equal(S.isConsentValid(untouched), false);
+    assert.equal(S.isFeatureActive(untouched, 'riskPanel'), false);
+    assert.equal(S.isFeatureActive(untouched, 'tradeCopier'), false);
+  });
+
+  it('buildExecutionModePatch flips cleanly between Live and Dry-Run', () => {
+    const start = S.mergeSettings({});
+    const toLive = S.mergeSettings({ ...start, ...S.buildExecutionModePatch(start, true) });
+    assert.equal(toLive.liveExecution, true);
+    assert.equal(toLive.executionMode, 'live');
+    assert.equal(toLive.autoBe.liveExecution, true);
+    assert.equal(toLive.copier.liveExecution, true);
+
+    const backToDry = S.mergeSettings({ ...toLive, ...S.buildExecutionModePatch(toLive, false) });
+    assert.equal(backToDry.liveExecution, false);
+    assert.equal(backToDry.executionMode, 'dry_run');
+    assert.equal(backToDry.autoBe.liveExecution, false);
+    assert.equal(backToDry.copier.liveExecution, false);
+  });
+
+  it('all 6 locales provide distinct 3-button consent labels', () => {
+    for (const l of i18n.SUPPORTED_LOCALES) {
+      const liveTxt = i18n.t(l, 'consent.acceptLive');
+      const dryTxt = i18n.t(l, 'consent.acceptDryRun');
+      const decTxt = i18n.t(l, 'consent.decline');
+      assert.ok(liveTxt && liveTxt !== 'consent.acceptLive', `${l}: consent.acceptLive`);
+      assert.ok(dryTxt && dryTxt !== 'consent.acceptDryRun', `${l}: consent.acceptDryRun`);
+      assert.ok(decTxt && decTxt !== 'consent.decline', `${l}: consent.decline`);
+      assert.notEqual(liveTxt, dryTxt);
+      assert.notEqual(dryTxt, decTxt);
+    }
+    assert.equal(i18n.t('zh-HK', 'consent.acceptLive'), '同意並立即啟用');
+    assert.equal(i18n.t('en', 'consent.acceptLive'), 'Accept & Enable Live');
+    assert.equal(i18n.t('zh-HK', 'consent.acceptDryRun'), '先看一下（安全模擬模式）');
+    assert.equal(i18n.t('en', 'consent.acceptDryRun'), 'Preview First (Dry-Run Mode)');
+    assert.equal(i18n.t('zh-HK', 'consent.decline'), '暫時退出');
+    assert.equal(i18n.t('en', 'consent.decline'), 'Decline & Exit');
+  });
+});
+
+// ====================================================================== v1.0.0-beta.1: Vest v3 Live Adapter & Security Invariants
+describe('v1.0.0-beta.1: vest-live-adapter endpoints, payload mapping, account-token routing & security', () => {
+  function mockTransport(responder) {
+    const calls = [];
+    const fn = async (req) => {
+      calls.push(req);
+      if (responder) return responder(req);
+      return { ok: true, status: 200, data: { ok: true }, error: null };
+    };
+    fn.calls = calls;
+    return fn;
+  }
+
+  it('fetches active accounts, opened positions, and opened orders on exact Vest v3 paths', async () => {
+    const tr = mockTransport();
+    const api = vestLiveAdapter.createVestLiveAdapter({ transport: tr });
+
+    await api.fetchActiveAccounts();
+    await api.fetchOpenedPositions('acc-1');
+    await api.fetchOpenedOrders('acc-2');
+
+    assert.deepEqual(
+      tr.calls.map((c) => ({ op: c.op, method: c.method, path: c.path, accountId: c.accountId })),
+      [
+        { op: 'get-active-accounts', method: 'GET', path: '/v3/capital/accounts/active', accountId: undefined },
+        { op: 'get-opened-positions', method: 'GET', path: '/v3/positions/opened', accountId: 'acc-1' },
+        { op: 'get-opened-orders', method: 'GET', path: '/v3/positions/opened-orders', accountId: 'acc-2' },
+      ],
+    );
+  });
+
+  it('placeOrder maps open, append, reduce, and close to exact Vest v3 endpoints & payloads', async () => {
+    const tr = mockTransport();
+    const api = vestLiveAdapter.createVestLiveAdapter({ transport: tr });
+
+    // 1. open (limit with price + timeInForce)
+    await api.placeOrder({
+      accountId: 'acc-f1',
+      symbol: 'NDX-USD-PERP',
+      side: 'long',
+      qty: 1.5,
+      orderType: 'limit',
+      price: 21450.5,
+      leverage: 25,
+      timeInForce: 'GTC',
+      action: 'open',
+    });
+    assert.equal(tr.calls[0].method, 'POST');
+    assert.equal(tr.calls[0].path, '/v3/positions/open');
+    assert.equal(tr.calls[0].accountId, 'acc-f1');
+    assert.deepEqual(tr.calls[0].body, {
+      symbol: 'NDX-USD-PERP',
+      side: 'long',
+      orderType: 'limit',
+      quantity: '1.5',
+      leverage: '25',
+      price: '21450.5',
+      timeInForce: 'GTC',
+    });
+
+    // 2. append (default leverage 20, isBuy boolean)
+    await api.placeOrder({
+      accountId: 'acc-f2',
+      symbol: 'GC-PERP',
+      side: 'short',
+      qty: 2,
+      orderType: 'market',
+      positionId: 'pos-77',
+      action: 'append',
+    });
+    assert.equal(tr.calls[1].method, 'POST');
+    assert.equal(tr.calls[1].path, '/v3/positions/append');
+    assert.equal(tr.calls[1].accountId, 'acc-f2');
+    assert.deepEqual(tr.calls[1].body, {
+      symbol: 'GC-PERP',
+      positionId: 'pos-77',
+      isBuy: false,
+      orderType: 'market',
+      quantity: '2',
+      leverage: '20',
+    });
+
+    // 3. reduce (reduceOnly: true)
+    await api.placeOrder({
+      accountId: 'acc-f1',
+      symbol: 'BTC-PERP',
+      side: 'long',
+      qty: 0.25,
+      orderType: 'market',
+      leverage: 10,
+      positionId: 'pos-88',
+      action: 'reduce',
+    });
+    assert.equal(tr.calls[2].method, 'POST');
+    assert.equal(tr.calls[2].path, '/v3/positions/reduce');
+    assert.equal(tr.calls[2].accountId, 'acc-f1');
+    assert.deepEqual(tr.calls[2].body, {
+      positionId: 'pos-88',
+      symbol: 'BTC-PERP',
+      orderType: 'market',
+      quantity: '0.25',
+      leverage: '10',
+      reduceOnly: true,
+    });
+
+    // 4. close (market + limitPrice when limit)
+    await api.placeOrder({
+      accountId: 'acc-f3',
+      symbol: 'SPX-USD-PERP',
+      orderType: 'limit',
+      price: 6050,
+      positionId: 'pos-99',
+      action: 'close',
+    });
+    assert.equal(tr.calls[3].method, 'POST');
+    assert.equal(tr.calls[3].path, '/v3/positions/close');
+    assert.equal(tr.calls[3].accountId, 'acc-f3');
+    assert.deepEqual(tr.calls[3].body, {
+      positionId: 'pos-99',
+      symbol: 'SPX-USD-PERP',
+      orderType: 'limit',
+      limitPrice: '6050',
+    });
+  });
+
+  it('modifyStopLoss routes to PUT when stopLossId exists and POST when absent', async () => {
+    const tr = mockTransport();
+    const api = vestLiveAdapter.createVestLiveAdapter({ transport: tr });
+
+    // PUT update existing SL
+    await api.modifyStopLoss({
+      accountId: 'acc-1',
+      positionId: 'pos-10',
+      stopLossId: 'sl-555',
+      newStopPrice: 21455,
+      executionType: 'market',
+      quantity: 1,
+    });
+    assert.equal(tr.calls[0].method, 'PUT');
+    assert.equal(tr.calls[0].path, '/v3/positions/stop-loss');
+    assert.equal(tr.calls[0].accountId, 'acc-1');
+    assert.deepEqual(tr.calls[0].body, {
+      positionId: 'pos-10',
+      stopLossId: 'sl-555',
+      executionType: 'market',
+      triggerPrice: '21455',
+      quantity: '1',
+    });
+
+    // POST create new SL (no stopLossId)
+    await api.modifyStopLoss({
+      accountId: 'acc-2',
+      positionId: 'pos-11',
+      newStopPrice: 6025.5,
+    });
+    assert.equal(tr.calls[1].method, 'POST');
+    assert.equal(tr.calls[1].path, '/v3/positions/stop-loss');
+    assert.equal(tr.calls[1].accountId, 'acc-2');
+    assert.deepEqual(tr.calls[1].body, {
+      positionId: 'pos-11',
+      executionType: 'market',
+      triggerPrice: '6025.5',
+    });
+  });
+
+  it('syncOfficialFavorites sends PATCH /v3/user-state/accounts/{encodedId}/favorites with { add, remove }', async () => {
+    const tr = mockTransport();
+    const api = vestLiveAdapter.createVestLiveAdapter({ transport: tr });
+
+    await api.syncOfficialFavorites({
+      accountId: 'acct/sub 01',
+      add: ['NDX-USD-PERP', 'gc-perp', 'GC-PERP'],
+      remove: ['BTC-PERP'],
+    });
+
+    assert.equal(tr.calls[0].method, 'PATCH');
+    assert.equal(tr.calls[0].path, '/v3/user-state/accounts/acct%2Fsub%2001/favorites');
+    assert.equal(tr.calls[0].accountId, 'acct/sub 01');
+    assert.deepEqual(tr.calls[0].body, {
+      add: ['NDX-USD-PERP', 'GC-PERP'],
+      remove: ['BTC-PERP'],
+    });
+
+    const patch = watchlistPresets.buildOfficialFavoritesPatch(['NQ-PERP', 'GC-PERP'], ['GC-PERP', 'ETH-PERP'], { removeMissing: true });
+    assert.deepEqual(patch, { add: ['NDX-USD-PERP'], remove: ['ETH-PERP'] });
+  });
+
+  it('integrates live order & stop adapters cleanly with TradeCopierEngine and AutoBeEngine (per-account routing)', async () => {
+    const tr = mockTransport();
+    const api = vestLiveAdapter.createVestLiveAdapter({ transport: tr });
+
+    const copyEngine = new copier.TradeCopierEngine({
+      config: {
+        liveExecution: true,
+        masterEquity: 10000,
+        followers: [
+          { accountId: 'sub-A', enabled: true, sizingMode: 'multiplier', multiplier: 0.5 },
+          { accountId: 'sub-B', enabled: true, sizingMode: 'fixed', fixedQty: 2 },
+        ],
+      },
+      adapter: vestLiveAdapter.createVestLiveOrderAdapter(api),
+      getSymbolSpec: () => ({ sizeDecimals: 2 }),
+    });
+
+    const copyRes = await copyEngine.onMasterEvent({
+      id: 'm-100',
+      action: 'open',
+      symbol: 'NDX-USD-PERP',
+      side: 'long',
+      qty: 4,
+      orderType: 'market',
+      leverage: 20,
+    });
+    assert.deepEqual(copyRes.map((r) => r.status), ['copied_live', 'copied_live']);
+    assert.equal(tr.calls[0].accountId, 'sub-A');
+    assert.equal(tr.calls[0].body.quantity, '2');
+    assert.equal(tr.calls[1].accountId, 'sub-B');
+    assert.equal(tr.calls[1].body.quantity, '2');
+
+    const beEngine = new autoBe.AutoBeEngine({
+      config: { trigger: 'points', triggerValue: 10, offsetPoints: 0, coverFees: false, liveExecution: true },
+      modifyStopLossAdapter: vestLiveAdapter.createVestLiveStopAdapter(api),
+      getSymbolSpec: () => ({ priceDecimals: 2, takerFee: 0 }),
+    });
+
+    const beRes = await beEngine.onPriceTick(
+      { id: 'pos-live-1', accountId: 'sub-A', stopLossId: 'sl-99', symbol: 'NDX-USD-PERP', side: 'long', entryPrice: 21000, qty: 2, stopPrice: 20950 },
+      21020,
+    );
+    assert.equal(beRes.status, 'triggered_live');
+    assert.equal(tr.calls[2].method, 'PUT');
+    assert.equal(tr.calls[2].path, '/v3/positions/stop-loss');
+    assert.equal(tr.calls[2].accountId, 'sub-A');
+    assert.equal(tr.calls[2].body.stopLossId, 'sl-99');
+    assert.equal(tr.calls[2].body.triggerPrice, '21000');
+  });
+
+  it('normalizes vpt:master-order events and Vest accounts/positions payloads', () => {
+    const evt = vestLiveAdapter.normalizeMasterOrderEvent({
+      action: 'open',
+      url: '/v3/positions/open',
+      requestBody: { symbol: 'NDX-USD-PERP', side: 'long', orderType: 'market', quantity: '2', leverage: '20' },
+      responseBody: { orderId: 'ord-42' },
+      ts: 1700000000000,
+    });
+    assert.deepEqual(evt, {
+      id: 'ord-42',
+      action: 'open',
+      symbol: 'NDX-USD-PERP',
+      side: 'long',
+      qty: 2,
+      price: undefined,
+      orderType: 'market',
+      leverage: 20,
+      timeInForce: undefined,
+      reduceOnly: false,
+      positionId: undefined,
+    });
+
+    const rows = vestLiveAdapter.normalizeVestAccountsAndPositions(
+      { accounts: [{ accountId: 'master-1', name: 'Primary' }, { accountId: 'sub-1', name: 'Funded 1' }] },
+      { positions: [{ accountId: 'sub-1', positionId: 'p-1', symbol: 'NDX-USD-PERP', side: 'long', quantity: '1.5', entryPrice: '21400', markPrice: '21480', unrealizedPnl: '120', stopLossId: 'sl-1', stopLossPrice: '21350' }] },
+      { masterAccountId: 'master-1', followers: [{ accountId: 'sub-1', maxDailyLossUsd: 400, dailyProfitLockUsd: 800 }] },
+    );
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].role, 'master');
+    assert.equal(rows[0].side, 'flat');
+    assert.equal(rows[1].role, 'follower');
+    assert.equal(rows[1].side, 'long');
+    assert.equal(rows[1].qty, 1.5);
+    assert.equal(rows[1].unrealizedPnlUsd, 120);
+    assert.equal(rows[1].stopLossId, 'sl-1');
+    assert.equal(rows[1].maxDailyLossUsd, 400);
+    assert.equal(rows[1].dailyProfitLockUsd, 800);
+  });
+
+  it('SECURITY INVARIANT: vest-page-bridge.js & vest-live-adapter.js NEVER persist/log tokens, zero innerHTML, zero third-party hosts', () => {
+    const bridgeCode = readFileSync(join(ROOT, 'src/content/vest-page-bridge.js'), 'utf8');
+    const adapterCode = readFileSync(join(ROOT, 'src/content/vest-live-adapter.js'), 'utf8');
+
+    for (const [name, code] of [
+      ['vest-page-bridge.js', bridgeCode],
+      ['vest-live-adapter.js', adapterCode],
+    ]) {
+      assert.ok(!/localStorage|sessionStorage|chrome\.storage|browser\.storage|indexedDB|document\.cookie/i.test(code), `${name}: must NEVER access persistent storage or cookies`);
+      assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML/.test(code), `${name}: must NEVER use innerHTML`);
+      assert.ok(!/console\.(?:log|debug|info|warn|error)\(/.test(code), `${name}: must NEVER log tokens/requests to console`);
+      assert.ok(!/window\.[a-zA-Z0-9_$]*token/i.test(code), `${name}: must NEVER expose tokens on window`);
+      // Verify all hardcoded URLs in bridge/adapter belong strictly to api-gateway.hz.vestmarkets.com
+      for (const m of code.matchAll(/\bhttps?:\/\/([a-z0-9.-]+)/gi)) {
+        assert.equal(m[1].toLowerCase(), 'api-gateway.hz.vestmarkets.com', `${name}: unexpected host ${m[1]}`);
+      }
+    }
+
+    // Verify RAM-only Map cache with 4-minute TTL and account-token endpoint in bridge
+    assert.match(bridgeCode, /new Map\(\)/);
+    assert.match(bridgeCode, /4\s*\*\s*60\s*\*\s*1000/);
+    assert.match(bridgeCode, /\/v3\/auth\/account-token/);
+    assert.match(bridgeCode, /vpt:master-order/);
+    assert.match(bridgeCode, /vpt:api-request/);
+    assert.match(bridgeCode, /vpt:api-response/);
+  });
+});
+
+// ====================================================================== New Version Update Notifier (read-only)
+describe('update-checker: semver comparison, opt-outs, 12h cache & read-only invariants', () => {
+  const memArea = () => {
+    const mem = {};
+    return {
+      mem,
+      async get(keys) {
+        const list = Array.isArray(keys) ? keys : [keys];
+        return Object.fromEntries(list.filter((k) => k in mem).map((k) => [k, mem[k]]));
+      },
+      async set(obj) {
+        Object.assign(mem, obj);
+      },
+    };
+  };
+
+  it('compareVersions & isNewerVersion handle semver and -beta.N edge cases accurately', () => {
+    const { compareVersions, isNewerVersion } = updateChecker;
+
+    // Equal versions (with/without leading v or Public Beta suffix)
+    assert.equal(compareVersions('v1.0.0-beta.1', '1.0.0-beta.1'), 0);
+    assert.equal(compareVersions('1.0.0-beta.1 (Public Beta)', 'v1.0.0-beta.1'), 0);
+    assert.equal(compareVersions('v1.0.0', '1.0.0'), 0);
+    assert.equal(isNewerVersion('v1.0.0-beta.1', 'v1.0.0-beta.1'), false);
+
+    // Stable > prerelease of same version
+    assert.equal(compareVersions('1.0.0', 'v1.0.0-beta.1'), 1);
+    assert.equal(compareVersions('v1.0.0-beta.1', '1.0.0'), -1);
+    assert.equal(isNewerVersion('1.0.0', 'v1.0.0-beta.1'), true);
+    assert.equal(isNewerVersion('v1.0.0-beta.1', '1.0.0'), false);
+
+    // Prerelease ordering (numeric beta.10 > beta.2 > beta.1; rc > beta > alpha)
+    assert.equal(compareVersions('v1.0.0-beta.2', 'v1.0.0-beta.1'), 1);
+    assert.equal(compareVersions('v1.0.0-beta.10', 'v1.0.0-beta.2'), 1);
+    assert.equal(compareVersions('v1.0.0-rc.1', 'v1.0.0-beta.9'), 1);
+    assert.equal(compareVersions('v1.0.0-alpha.5', 'v1.0.0-beta.1'), -1);
+    assert.equal(isNewerVersion('v1.0.0-beta.2', 'v1.0.0-beta.1'), true);
+    assert.equal(isNewerVersion('v1.0.0-beta.10', 'v1.0.0-beta.2'), true);
+
+    // Patch / minor / major increments
+    assert.equal(isNewerVersion('v1.0.1-beta.1', '1.0.0'), true);
+    assert.equal(isNewerVersion('v1.0.1-beta.1', 'v1.0.0-beta.1'), true);
+    assert.equal(isNewerVersion('v1.1.0', 'v1.0.1-beta.1'), true);
+    assert.equal(isNewerVersion('v2.0.0-beta.1', 'v1.9.9'), true);
+    assert.equal(isNewerVersion('v0.9.9', 'v1.0.0-beta.1'), false);
+
+    // Invalid inputs never claim an update
+    assert.equal(isNewerVersion('', 'v1.0.0-beta.1'), false);
+    assert.equal(isNewerVersion('not-a-version', 'v1.0.0-beta.1'), false);
+    assert.equal(isNewerVersion(null, 'v1.0.0-beta.1'), false);
+    assert.equal(isNewerVersion('v1.1.0', 'bad'), false);
+  });
+
+  it('selectLatestRelease skips drafts, includes prereleases, and sanitizes release URLs', () => {
+    const picked = updateChecker.selectLatestRelease([
+      { tag_name: 'v1.2.0', draft: true, prerelease: false, html_url: 'https://github.com/Kinfxhk/vest-pro-toolkit/releases/tag/v1.2.0' },
+      { tag_name: 'v1.0.0-beta.1', draft: false, prerelease: true, html_url: 'https://github.com/Kinfxhk/vest-pro-toolkit/releases/tag/v1.0.0-beta.1' },
+      { tag_name: 'v1.0.1-beta.1', draft: false, prerelease: true, html_url: 'https://github.com/Kinfxhk/vest-pro-toolkit/releases/tag/v1.0.1-beta.1', published_at: '2026-12-05T00:00:00Z', name: 'Beta 1.0.1' },
+    ]);
+    assert.equal(picked.latestTag, 'v1.0.1-beta.1');
+    assert.equal(picked.releaseUrl, 'https://github.com/Kinfxhk/vest-pro-toolkit/releases/tag/v1.0.1-beta.1');
+    assert.equal(picked.publishedAt, '2026-12-05T00:00:00Z');
+    assert.equal(picked.summary, 'Beta 1.0.1');
+
+    // Suspicious or off-repo URLs fall back strictly to repo releases page
+    assert.equal(updateChecker.sanitizeReleaseUrl('https://evil.example/payload.zip'), updateChecker.GITHUB_RELEASES_PAGE_URL);
+    assert.equal(updateChecker.sanitizeReleaseUrl('https://github.com/other/repo/releases/tag/v9.9.9'), updateChecker.GITHUB_RELEASES_PAGE_URL);
+  });
+
+  it('respects user opt-outs: features.updateNotifier=false blocks checks & banner; dismissedUpdateVersion suppresses until newer tag', async () => {
+    let fetchCalls = 0;
+    const spyFetch = async (url, opts) => {
+      fetchCalls += 1;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => [
+          {
+            tag_name: 'v1.0.1',
+            draft: false,
+            prerelease: false,
+            html_url: 'https://github.com/Kinfxhk/vest-pro-toolkit/releases/tag/v1.0.1',
+            published_at: '2026-12-05T10:00:00Z',
+            name: 'v1.0.1 Release',
+          },
+        ],
+      };
+    };
+
+    const area = memArea();
+
+    // 1. features.updateNotifier === false -> ZERO GitHub requests & banner blocked
+    const disabledSettings = settingsMod.mergeSettings({
+      termsAccepted: true,
+      termsVersion: constants.TERMS_VERSION,
+      features: { updateNotifier: false },
+    });
+    const disabledRes = await updateChecker.checkForUpdates({
+      settings: disabledSettings,
+      currentVersion: 'v1.0.0-beta.1',
+      fetchImpl: spyFetch,
+      area,
+      now: () => 1_000_000,
+    });
+    assert.equal(fetchCalls, 0);
+    assert.equal(disabledRes.hasUpdate, false);
+    assert.equal(
+      updateChecker.shouldShowUpdateBanner(disabledSettings, { hasUpdate: true, latestTag: 'v1.0.1' }, 'v1.0.0-beta.1'),
+      false,
+    );
+
+    // 2. Unconsented user -> ZERO GitHub requests
+    const unconsented = settingsMod.mergeSettings({ termsAccepted: false, features: { updateNotifier: true } });
+    await updateChecker.checkForUpdates({ settings: unconsented, fetchImpl: spyFetch, area, now: () => 1_000_000 });
+    assert.equal(fetchCalls, 0);
+
+    // 3. Enabled & consented -> performs 1 cookie-less GET, caches under vpt_update_state, throttles within 12h
+    const enabledSettings = settingsMod.mergeSettings({
+      termsAccepted: true,
+      termsVersion: constants.TERMS_VERSION,
+      features: { updateNotifier: true },
+    });
+    let lastReq = null;
+    const recordingFetch = async (url, opts) => {
+      lastReq = { url, opts };
+      return spyFetch(url, opts);
+    };
+    const res1 = await updateChecker.checkForUpdates({
+      settings: enabledSettings,
+      currentVersion: 'v1.0.0-beta.1',
+      fetchImpl: recordingFetch,
+      area,
+      now: () => 1_000_000,
+    });
+    assert.equal(fetchCalls, 1);
+    assert.equal(lastReq.url, 'https://api.github.com/repos/Kinfxhk/vest-pro-toolkit/releases');
+    assert.equal(lastReq.opts.method, 'GET');
+    assert.equal(lastReq.opts.credentials, 'omit');
+    assert.deepEqual(Object.keys(res1).sort(), ['hasUpdate', 'latestTag', 'publishedAt', 'releaseUrl', 'summary']);
+    assert.equal(res1.hasUpdate, true);
+    assert.equal(res1.latestTag, 'v1.0.1');
+    assert.equal(area.mem.vpt_update_state.checkedAt, 1_000_000);
+    assert.equal(area.mem.vpt_update_state.latestTag, 'v1.0.1');
+    assert.equal(area.mem.vpt_update_state.hasUpdate, true);
+
+    // Within 12 hours -> uses cache without hitting GitHub again
+    const resCached = await updateChecker.checkForUpdates({
+      settings: enabledSettings,
+      currentVersion: 'v1.0.0-beta.1',
+      fetchImpl: recordingFetch,
+      area,
+      now: () => 1_000_000 + 6 * 60 * 60 * 1000,
+    });
+    assert.equal(fetchCalls, 1);
+    assert.equal(resCached.hasUpdate, true);
+
+    // 4. Banner shows for v1.0.1, suppresses when dismissedUpdateVersion === 'v1.0.1', re-shows for v1.0.2
+    assert.equal(updateChecker.shouldShowUpdateBanner(enabledSettings, area.mem.vpt_update_state, 'v1.0.0-beta.1'), true);
+    const dismissed = settingsMod.mergeSettings({ ...enabledSettings, dismissedUpdateVersion: 'v1.0.1' });
+    assert.equal(updateChecker.shouldShowUpdateBanner(dismissed, area.mem.vpt_update_state, 'v1.0.0-beta.1'), false);
+    assert.equal(
+      updateChecker.shouldShowUpdateBanner(dismissed, { hasUpdate: true, latestTag: 'v1.0.2' }, 'v1.0.0-beta.1'),
+      true,
+    );
+    // Already upgraded locally to v1.0.1 -> stale cache for v1.0.1 does not show banner
+    assert.equal(updateChecker.shouldShowUpdateBanner(enabledSettings, area.mem.vpt_update_state, 'v1.0.1'), false);
+  });
+
+  it('settings schema defaults features.updateNotifier=true and dismissedUpdateVersion="", gated on consent', () => {
+    const def = settingsMod.mergeSettings({});
+    assert.equal(def.features.updateNotifier, true);
+    assert.equal(def.dismissedUpdateVersion, '');
+    assert.equal(settingsMod.isFeatureActive(def, 'updateNotifier'), false);
+
+    const consented = settingsMod.mergeSettings({ ...settingsMod.buildConsentRecord({ locale: 'zh-HK' }) });
+    assert.equal(settingsMod.isFeatureActive(consented, 'updateNotifier'), true);
+
+    const optedOut = settingsMod.mergeSettings({ ...consented, features: { updateNotifier: false }, dismissedUpdateVersion: 'v1.0.1' });
+    assert.equal(optedOut.features.updateNotifier, false);
+    assert.equal(optedOut.dismissedUpdateVersion, 'v1.0.1');
+    assert.equal(settingsMod.isFeatureActive(optedOut, 'updateNotifier'), false);
+  });
+
+  it('SECURITY INVARIANT: update-checker.js uses credentials: "omit" and NEVER triggers downloads, auto-update, or auto-open', () => {
+    const code = readFileSync(join(ROOT, 'src/shared/update-checker.js'), 'utf8');
+    assert.match(code, /credentials:\s*['"]omit['"]/);
+    assert.match(code, /method:\s*['"]GET['"]/);
+    assert.ok(!/chrome\.downloads|browser\.downloads|downloads\.download|requestUpdateCheck|window\.open|tabs\.create|innerHTML|insertAdjacentHTML/i.test(code));
+    assert.equal(constants.REFRESH_MINUTES.updateCheck, 720);
+    assert.equal(constants.CACHE_KEYS.updateState, 'vpt_update_state');
+    assert.equal(constants.MSG.checkUpdate, 'vpt:check-update');
+
+    // All 6 locales define the update notifier UI keys
+    for (const loc of i18n.SUPPORTED_LOCALES) {
+      for (const key of ['popup.feat.updateNotifier', 'update.available', 'update.openReleases', 'update.skip', 'update.disable', 'update.badge']) {
+        const val = i18n.t(loc, key, { version: 'v1.0.1' });
+        assert.ok(val && val !== key, `missing ${loc}.${key}`);
+      }
     }
   });
 });

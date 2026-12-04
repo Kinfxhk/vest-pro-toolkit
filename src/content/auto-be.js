@@ -166,7 +166,15 @@ export class AutoBeEngine {
     }
 
     this.inflight.add(id); // acquire lock BEFORE any await: dedupes concurrent ticks
-    const req = { positionId: id, symbol: position.symbol, side: ev.side, newStopPrice: ev.newStop };
+    const req = {
+      positionId: id,
+      symbol: position.symbol,
+      side: ev.side,
+      newStopPrice: ev.newStop,
+      ...(position.accountId ? { accountId: position.accountId } : {}),
+      ...(position.stopLossId ? { stopLossId: position.stopLossId } : {}),
+      ...(position.qty ? { quantity: position.qty } : {}),
+    };
 
     if (this.dryRun) {
       this.inflight.delete(id);
