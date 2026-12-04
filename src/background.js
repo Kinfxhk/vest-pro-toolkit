@@ -40,6 +40,7 @@ async function refreshAll() {
 }
 
 async function ensureAlarms() {
+  if (!chrome.alarms?.get || !chrome.alarms?.create) return;
   const wanted = [
     [ALARMS.exchangeInfo, REFRESH_MINUTES.exchangeInfo],
     [ALARMS.econCalendar, REFRESH_MINUTES.econCalendar],
@@ -63,7 +64,7 @@ async function notifyUpcomingNews() {
   const due = selectNotifiable(events, now, settings.redFolderAlertMinutes, notified.map((e) => e.id));
   for (const ev of due) {
     const name = localizedEventName(ev, settings.locale).primary;
-    chrome.notifications.create(`vpt-${ev.startMs}-${notified.length}`, {
+    chrome.notifications?.create?.(`vpt-${ev.startMs}-${notified.length}`, {
       type: 'basic',
       iconUrl: chrome.runtime.getURL('icons/icon128.png'),
       title: `${EXT_NAME} · Red Folder`,
@@ -139,18 +140,22 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // Only our own extension pages / content scripts may message the service worker.
   if (sender.id !== chrome.runtime.id) return false;
   if (msg?.type === MSG.refresh) {
-    consentGiven().then(async (ok) => {
-      if (!ok) return sendResponse({ ok: false, error: 'consent_required' });
-      const res = await refreshAll();
-      sendResponse({ ok: res.exchangeInfo.ok && res.econCalendar.ok, ...res });
-    });
+    consentGiven()
+      .then(async (ok) => {
+        if (!ok) return sendResponse({ ok: false, error: 'consent_required' });
+        const res = await refreshAll();
+        sendResponse({ ok: res.exchangeInfo.ok && res.econCalendar.ok, ...res });
+      })
+      .catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
     return true; // async response
   }
   if (msg?.type === MSG.translateNews) {
-    handleTranslateNews(msg).then(sendResponse);
+    handleTranslateNews(msg)
+      .then(sendResponse)
+      .catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
     return true;
   }
   return false;
 });
 
-ensureAlarms();
+ensureAlarms().catch(() => {});

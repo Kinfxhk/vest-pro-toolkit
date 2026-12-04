@@ -494,12 +494,12 @@ const ROWS = [
   ['nt.showingOriginal', 'Original · Click for translation', '原文 · 點擊看譯文', '原文 · 點擊看譯文', '原文 · 点击看译文', '原文 · クリックで訳文', '원문 · 클릭하여 번역 보기'],
   [
     'nt.builtinUnavailable',
-    'Chrome Built-in Translator API is unavailable in this Chrome build. You can opt in to Google Free or DeepL Free in Settings.',
-    '此 Chrome 版本未啟用內建本機翻譯 API。你可在設定中改選 Google 免費翻譯或 DeepL Free。',
-    '此 Chrome 版本未啟用內建本機翻譯 API。你可在設定中改選 Google 免費翻譯或 DeepL Free。',
-    '此 Chrome 版本未启用内置本地翻译 API。你可在设置中改选 Google 免费翻译或 DeepL Free。',
-    'この Chrome では内蔵ローカル翻訳 API を利用できません。設定から Google 無料翻訳または DeepL Free を選択できます。',
-    '이 Chrome 버전에서는 내장 로컬 번역 API를 사용할 수 없습니다. 설정에서 Google 무료 번역 또는 DeepL Free를 선택할 수 있습니다.',
+    'Chrome Built-in Translator API is unavailable in this browser (e.g. Firefox or older Chrome). Switch to optional Google Free or DeepL Free in Settings.',
+    '此瀏覽器（如 Firefox 或舊版 Chrome）不支援 Chrome 內建本機翻譯 API。請在設定中改選可選的 Google 免費翻譯或 DeepL Free。',
+    '此瀏覽器（如 Firefox 或舊版 Chrome）不支援 Chrome 內建本機翻譯 API。請在設定中改選可選的 Google 免費翻譯或 DeepL Free。',
+    '此浏览器（如 Firefox 或旧版 Chrome）不支持 Chrome 内置本地翻译 API。请在设置中改选可选的 Google 免费翻译或 DeepL Free。',
+    'このブラウザ（Firefox や旧版 Chrome など）では Chrome 内蔵ローカル翻訳 API を利用できません。設定から任意の Google 無料翻訳または DeepL Free を選択してください。',
+    '이 브라우저(Firefox 또는 구버전 Chrome 등)에서는 Chrome 내장 로컬 번역 API를 사용할 수 없습니다. 설정에서 선택적 Google 무료 번역 또는 DeepL Free로 전환하세요.',
   ],
   [
     'nt.optInNote',

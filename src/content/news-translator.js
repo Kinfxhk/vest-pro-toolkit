@@ -31,9 +31,15 @@ const CANDIDATE_SELECTOR = [
   '[class*="advisory" i]',
 ].join(',');
 
+/** True when Chrome's built-in local Translator API is exposed in the current browser runtime (false on Firefox). */
+export function isChromeBuiltinAvailable(env = globalThis) {
+  return typeof env?.Translator?.create === 'function' || typeof env?.translation?.createTranslator === 'function';
+}
+
 /** Find a Chrome built-in local translator instance (standard self.Translator or legacy window.translation). */
-async function createChromeBuiltinTranslator(targetLang) {
-  const g = globalThis;
+export async function createChromeBuiltinTranslator(targetLang, env = globalThis) {
+  const g = env;
+  if (!isChromeBuiltinAvailable(g)) return null;
   if (typeof g.Translator?.create === 'function') {
     if (typeof g.Translator.availability === 'function') {
       const avail = await g.Translator.availability({ sourceLanguage: 'en', targetLanguage: targetLang });
@@ -108,6 +114,12 @@ export function createNewsTranslator({ getSettings, root = () => document.body }
     });
   }
 
+  function notifyBuiltinUnavailable(locale) {
+    if (warnedUnavailable) return;
+    warnedUnavailable = true;
+    showToast({ message: t(locale, 'nt.builtinUnavailable'), timeoutMs: 8000 });
+  }
+
   async function translateText(text, locale, engine) {
     const cacheKey = `${engine}|${locale}|${text}`;
     if (cache.has(cacheKey)) return { ok: true, translated: cache.get(cacheKey) };
@@ -127,10 +139,7 @@ export function createNewsTranslator({ getSettings, root = () => document.body }
         builtinTranslators.set(targetLang, trInst);
       }
       if (!trInst) {
-        if (!warnedUnavailable) {
-          warnedUnavailable = true;
-          showToast({ message: t(locale, 'nt.builtinUnavailable'), timeoutMs: 8000 });
-        }
+        notifyBuiltinUnavailable(locale);
         return { ok: false, reason: 'chrome_builtin_unavailable' };
       }
       try {
@@ -273,6 +282,11 @@ export function createNewsTranslator({ getSettings, root = () => document.body }
     const settings = getSettings();
     if (settings.locale === 'en') {
       restoreAll();
+      return;
+    }
+    const engine = normalizeTranslateEngine(settings.newsTranslateEngine);
+    if (engine === 'chrome_builtin' && !isChromeBuiltinAvailable()) {
+      notifyBuiltinUnavailable(settings.locale);
       return;
     }
     const els = body.querySelectorAll(CANDIDATE_SELECTOR);

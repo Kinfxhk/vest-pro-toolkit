@@ -30,6 +30,7 @@ const riskPanel = await src('content/risk-panel.js');
 const copyMonitorState = await src('shared/copy-monitor-state.js');
 const watchlistPresets = await src('shared/watchlist-presets.js');
 const newsTranslate = await src('shared/news-translate.js');
+const newsTranslator = await src('content/news-translator.js');
 
 const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) <= eps, `expected ${a} ≈ ${b}`);
 
@@ -1591,6 +1592,31 @@ describe('news-translate: eligibility filter, 3 engines & legal disclaimers in 6
       assert.match(i18n.t(loc, 'legal.mtDisclaimer'), /Vest/);
     }
   });
+
+  it('gracefully reports chrome_builtin unavailable on Firefox and guides users to Google Free or DeepL Free', async () => {
+    // Firefox exposes neither globalThis.Translator nor globalThis.translation
+    assert.equal(newsTranslator.isChromeBuiltinAvailable({}), false);
+    assert.equal(await newsTranslator.createChromeBuiltinTranslator('zh-Hant', {}), null);
+
+    // Chrome with standard Translator API
+    const fakeTranslator = { translate: async (s) => `TR:${s}` };
+    const chromeEnv = {
+      Translator: {
+        availability: async () => 'available',
+        create: async () => fakeTranslator,
+      },
+    };
+    assert.equal(newsTranslator.isChromeBuiltinAvailable(chromeEnv), true);
+    assert.equal(await newsTranslator.createChromeBuiltinTranslator('zh-Hant', chromeEnv), fakeTranslator);
+
+    // Guidance string across all 6 locales mentions Firefox/browser, Google Free, and DeepL Free
+    for (const loc of i18n.SUPPORTED_LOCALES) {
+      const msg = i18n.t(loc, 'nt.builtinUnavailable');
+      assert.match(msg, /Firefox/i, `${loc}: should mention Firefox`);
+      assert.match(msg, /Google/i, `${loc}: should guide to Google Free`);
+      assert.match(msg, /DeepL/i, `${loc}: should guide to DeepL Free`);
+    }
+  });
 });
 
 // ====================================================================== manifest & project hygiene
@@ -1625,9 +1651,52 @@ describe('manifest & project hygiene', () => {
     assert.ok(existsSync(join(ROOT, 'src/content/main.js')));
   });
 
+  it('manifest.firefox.json is a valid Firefox MV3 manifest matching Chrome metadata and file refs', () => {
+    const ff = JSON.parse(readFileSync(join(ROOT, 'manifest.firefox.json'), 'utf8'));
+    assert.equal(ff.manifest_version, 3);
+    assert.equal(ff.name, manifest.name);
+    assert.equal(ff.short_name, manifest.short_name);
+    assert.equal(ff.version, manifest.version);
+    assert.equal(ff.description, manifest.description);
+    assert.deepEqual(ff.permissions, manifest.permissions);
+    assert.deepEqual(ff.host_permissions, manifest.host_permissions);
+    assert.deepEqual(ff.optional_host_permissions, manifest.optional_host_permissions);
+    assert.deepEqual(ff.content_scripts, manifest.content_scripts);
+    assert.deepEqual(ff.web_accessible_resources, manifest.web_accessible_resources);
+    assert.deepEqual(ff.action, manifest.action);
+    assert.deepEqual(ff.icons, manifest.icons);
+
+    // Firefox MV3 background scripts & gecko settings
+    assert.deepEqual(ff.background, { scripts: ['src/background.js'], type: 'module' });
+    assert.equal(ff.background.service_worker, undefined);
+    assert.deepEqual(ff.browser_specific_settings, {
+      gecko: {
+        id: 'vest-pro-toolkit@propfirmsdrama.com',
+        strict_min_version: '121.0',
+      },
+    });
+
+    // Chrome-only keys must be removed
+    assert.equal(ff.minimum_chrome_version, undefined);
+    assert.equal(ff.version_name, undefined);
+    assert.ok(!ff.content_security_policy, 'no CSP relaxations');
+
+    // All referenced files exist
+    const ffRefs = [
+      ...ff.background.scripts,
+      ff.action.default_popup,
+      ...ff.content_scripts[0].js,
+      ...ff.content_scripts[0].css,
+      ...Object.values(ff.icons),
+      ...Object.values(ff.action.default_icon),
+    ];
+    for (const r of ffRefs) assert.ok(existsSync(join(ROOT, r)), `manifest.firefox.json missing ${r}`);
+  });
+
   it('required project files exist', () => {
     for (const f of [
-      'README.md', 'LICENSE', '.github/ISSUE_TEMPLATE/bug_report.yml', '.github/ISSUE_TEMPLATE/feature_request.yml',
+      'README.md', 'LICENSE', 'manifest.json', 'manifest.firefox.json', 'tools/build-packages.mjs',
+      '.github/ISSUE_TEMPLATE/bug_report.yml', '.github/ISSUE_TEMPLATE/feature_request.yml',
       'src/background.js', 'src/content/main.js', 'src/content/consent.js', 'src/content/coupon-swap.js',
       'src/content/risk-panel.js', 'src/content/copy-monitor.js', 'src/content/news-translator.js',
       'src/content/viewport-mode.js', 'src/content/red-folder.js', 'src/content/translator.js',

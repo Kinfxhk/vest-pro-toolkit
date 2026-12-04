@@ -88,7 +88,7 @@ export function createController() {
     if (requestedRefresh || (symbols.length && econ)) return;
     requestedRefresh = true;
     try {
-      chrome.runtime.sendMessage({ type: MSG.refresh }).catch(() => {});
+      Promise.resolve(chrome.runtime.sendMessage({ type: MSG.refresh })).catch(() => {});
     } catch {
       /* extension context may be invalidated after an update */
     }

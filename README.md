@@ -7,7 +7,7 @@
 **免費、開源、零遙測的 Vest Markets 多功能交易助手與中文跟單監控套件**
 *Free, Open-Source, Zero-Telemetry Multi-Language Toolkit & Copy Monitor for [Vest Markets](https://next.vestmarkets.com/)*
 
-`Public Beta v0.9.0-beta.1` · `Chrome Manifest V3` · `MIT License` · `Zero Telemetry` · `142/142 Tests Passing` · `6 Locales`
+`Public Beta v0.9.0-beta.1` · `Chrome & Firefox Manifest V3` · `MIT License` · `Zero Telemetry` · `144/144 Tests Passing` · `6 Locales`
 
 </div>
 
@@ -33,7 +33,7 @@
 4. 點擊左上角的 **「載入未封裝項目（Load unpacked）」**，直接選取剛才解壓出來的整個 **`vest-pro-toolkit-chrome`** 資料夾（不用再點進子資料夾）→ 按「選取」。
 5. 前往 **[next.vestmarkets.com](https://next.vestmarkets.com/)**，閱讀首次彈出的條款視窗並點擊 **「同意條款並啟用」** 即完成。
 
-> *Quick English Install: Download [`vest-pro-toolkit-v0.9.0-beta.1-chrome.zip`](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v0.9.0-beta.1/vest-pro-toolkit-v0.9.0-beta.1-chrome.zip) → unzip to get `vest-pro-toolkit-chrome/` → open `chrome://extensions` → toggle **Developer mode** ON → click **Load unpacked** and select `vest-pro-toolkit-chrome/` → visit `next.vestmarkets.com` and accept the terms modal. (Firefox WebExtensions build coming next.)*
+> *Quick English Install (Chrome/Brave/Edge): Download [`vest-pro-toolkit-v0.9.0-beta.1-chrome.zip`](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v0.9.0-beta.1/vest-pro-toolkit-v0.9.0-beta.1-chrome.zip) → unzip to get `vest-pro-toolkit-chrome/` → open `chrome://extensions` → toggle **Developer mode** ON → click **Load unpacked** and select `vest-pro-toolkit-chrome/` → visit `next.vestmarkets.com` and accept the terms modal. For **Firefox 121+**, see the Firefox installation section below.*
 
 ---
 
@@ -56,10 +56,10 @@
 
 ---
 
-專為 [Vest Markets](https://next.vestmarkets.com/) 交易者打造的開源 Chrome 擴充功能（Manifest V3，開發代號 *Project Usurper*）。
+專為 [Vest Markets](https://next.vestmarkets.com/) 交易者打造的開源 Chrome / Firefox 擴充功能（Manifest V3，開發代號 *Project Usurper*）。
 100% 原生 Vanilla ES Module 架構：**無需打包（No bundler）、零執行期依賴、零遙測（Zero Telemetry）。**
 
-An open-source Chrome extension (Manifest V3) for [Vest Markets](https://next.vestmarkets.com/) traders.
+An open-source Chrome & Firefox WebExtension (Manifest V3) for [Vest Markets](https://next.vestmarkets.com/) traders.
 100% original vanilla ES-module code: **no bundler, no runtime dependencies, zero telemetry.**
 
 > **免責聲明 / Disclaimer（香港非持牌教育工具及機器翻譯聲明）**
@@ -103,6 +103,33 @@ Requires Chrome 110+. After modifying source files, click the reload button on `
 
 ---
 
+## Firefox 安裝方式 / Install in Firefox (WebExtensions MV3, Firefox 121+)
+
+先執行打包指令產生獨立 Firefox 套件（或直接下載 Release 提供的 Firefox 套件）：
+
+```bash
+node tools/build-packages.mjs
+```
+
+這會於 `dist/` 建立：
+- `dist/vest-pro-toolkit-firefox/`（已將 `manifest.firefox.json` 複製為 `manifest.json` 的乾淨插件資料夾）
+- `dist/vest-pro-toolkit-v0.9.0-beta.1-firefox.xpi`（Firefox 封裝檔）
+
+### 方式一：標準版 Firefox 121+（載入暫用附加元件 / Load Temporary Add-on）
+1. 在 Firefox 網址列輸入 **`about:debugging#/runtime/this-firefox`** 並按 Enter。
+2. 點擊 **「載入暫用附加元件…（Load Temporary Add-on…）」**。
+3. 選擇已解壓的 Firefox 套件資料夾 **`dist/vest-pro-toolkit-firefox/`** 內的 **`manifest.json`**。
+4. 前往 **[next.vestmarkets.com](https://next.vestmarkets.com/)**，閱讀並同意首次彈出的條款視窗即完成。
+
+### 方式二：Firefox Developer Edition / Nightly（安裝 `.xpi` 檔）
+1. 於 `about:config` 將 `xpinstall.signatures.required` 設為 `false`（未簽署公測包所需）。
+2. 開啟 **`about:addons`** → 點擊右上角齒輪圖示 → **「從檔案安裝附加元件…（Install Add-on From File…）」** → 選取 **`dist/vest-pro-toolkit-v0.9.0-beta.1-firefox.xpi`**（或直接拖曳 `.xpi` 至視窗）。
+
+> **Firefox 公告翻譯提示 / Note on Announcement Translation in Firefox:**
+> Firefox 並未內建 Chrome 的本機 `Translator` API；於 Firefox 開啟公告／新聞翻譯時，插件會自動提示並引導你於設定中切換為可選的 **Google Free** 或 **DeepL Free**（並於擴充功能彈出視窗點按授權可選網域權限）。
+
+---
+
 ## 私隱與安全保證 / Privacy & Security Guarantees
 
 - **零遙測（Zero Telemetry）**：無分析 SDK、無追蹤像素、無後端接收伺服器、無 `sendBeacon` / `XMLHttpRequest` / `WebSocket` 遙測。自動化測試會靜態掃描所有 `src/` 檔案以確保持續合規。
@@ -119,8 +146,9 @@ Requires Chrome 110+. After modifying source files, click the reload button on `
 ## 專案架構 / Architecture
 
 ```text
-manifest.json                         MV3; storage/alarms/notifications; allow-listed hosts
-src/background.js                     Service worker: alarms -> cache exchangeInfo (60m) & econ calendar (6h)
+manifest.json                         Chrome MV3; storage/alarms/notifications; allow-listed hosts
+manifest.firefox.json                 Firefox 121+ MV3; background.scripts (module) + gecko settings
+src/background.js                     Background worker/event page: alarms -> cache exchangeInfo (60m) & econ calendar (6h)
 src/shared/                           Pure ES modules (Node unit-testable, zero top-level DOM/chrome)
   constants.js                        URLs, themes (5), viewport modes (3), versions, support code
   settings.js                         Schema, consent record, feature gating, HUD position sanitization
@@ -143,7 +171,8 @@ src/content/
 src/popup/                            Popup UI (6 languages, 5 themes, viewport switch, diagnostics, terms)
 .github/ISSUE_TEMPLATE/               Privacy-first bug report & feature request YAML templates
 tests/run-tests.mjs                   Zero-dependency Node unit & static hygiene test suite
-tools/check-syntax.mjs                JSON parse + `node --check` + manifest reference verification
+tools/check-syntax.mjs                JSON parse + `node --check` + Chrome & Firefox manifest verification
+tools/build-packages.mjs              Builds ready-to-load Chrome (.zip) & Firefox (.xpi) packages in dist/
 ```
 
 ---
@@ -151,7 +180,7 @@ tools/check-syntax.mjs                JSON parse + `node --check` + manifest ref
 ## 開發與驗證 / Develop & Verify
 
 ```bash
-node tools/check-syntax.mjs && node tests/run-tests.mjs
+node tools/check-syntax.mjs && node tests/run-tests.mjs && node tools/build-packages.mjs
 ```
 
 Requires Node 20+. An optional jsdom end-to-end smoke test is also available:

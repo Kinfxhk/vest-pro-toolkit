@@ -1,0 +1,112 @@
+// Builds clean, ready-to-load Chrome (.zip) and Firefox (.xpi) MV3 packages into dist/.
+// Usage: node tools/build-packages.mjs
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const DIST = join(ROOT, 'dist');
+
+const RUNTIME_ENTRIES = ['src', 'icons', 'LICENSE'];
+
+function readJson(path) {
+  return JSON.parse(readFileSync(path, 'utf8'));
+}
+
+function getReleaseTag(chromeManifest) {
+  const fromVersionName = typeof chromeManifest.version_name === 'string'
+    ? chromeManifest.version_name.trim().split(/\s+/)[0]
+    : '';
+  const tag = fromVersionName && /^[\w.-]+$/.test(fromVersionName)
+    ? fromVersionName
+    : chromeManifest.version;
+  return tag.startsWith('v') ? tag : `v${tag}`;
+}
+
+function copyRuntimeFiles(targetDir, manifestSourcePath) {
+  mkdirSync(targetDir, { recursive: true });
+  // Copy selected manifest as manifest.json inside the package
+  writeFileSync(join(targetDir, 'manifest.json'), readFileSync(manifestSourcePath, 'utf8'));
+
+  for (const entry of RUNTIME_ENTRIES) {
+    const srcPath = join(ROOT, entry);
+    if (!existsSync(srcPath)) {
+      throw new Error(`Missing required runtime path: ${entry}`);
+    }
+    cpSync(srcPath, join(targetDir, entry), {
+      recursive: true,
+      filter: (p) => !basename(p).startsWith('.'),
+    });
+  }
+}
+
+function runZip({ cwd, archivePath, targets }) {
+  rmSync(archivePath, { force: true });
+  const args = ['-r', '-q', '-X', archivePath, ...targets];
+  const res = spawnSync('zip', args, { cwd, encoding: 'utf8' });
+  if (res.error) {
+    throw new Error(`Failed to execute 'zip': ${res.error.message}`);
+  }
+  if (res.status !== 0) {
+    throw new Error(`zip failed (${res.status}): ${(res.stderr || res.stdout || '').trim()}`);
+  }
+  const size = statSync(archivePath).size;
+  if (size <= 0) throw new Error(`Created empty archive: ${archivePath}`);
+  return size;
+}
+
+function formatKb(bytes) {
+  return `${(bytes / 1024).toFixed(1)} KB`;
+}
+
+function main() {
+  const chromeManifestPath = join(ROOT, 'manifest.json');
+  const firefoxManifestPath = join(ROOT, 'manifest.firefox.json');
+
+  const chromeManifest = readJson(chromeManifestPath);
+  const firefoxManifest = readJson(firefoxManifestPath);
+
+  if (chromeManifest.manifest_version !== 3 || firefoxManifest.manifest_version !== 3) {
+    throw new Error('Both manifest.json and manifest.firefox.json must be Manifest V3.');
+  }
+  if (!firefoxManifest.browser_specific_settings?.gecko?.id) {
+    throw new Error('manifest.firefox.json is missing browser_specific_settings.gecko.id');
+  }
+
+  const versionTag = getReleaseTag(chromeManifest);
+  const chromeDirName = 'vest-pro-toolkit-chrome';
+  const firefoxDirName = 'vest-pro-toolkit-firefox';
+  const chromeDir = join(DIST, chromeDirName);
+  const firefoxDir = join(DIST, firefoxDirName);
+  const chromeZip = join(DIST, `vest-pro-toolkit-${versionTag}-chrome.zip`);
+  const firefoxXpi = join(DIST, `vest-pro-toolkit-${versionTag}-firefox.xpi`);
+
+  // Start clean
+  rmSync(DIST, { recursive: true, force: true });
+  mkdirSync(DIST, { recursive: true });
+
+  // 1. Chrome package: unwrapped folder + zip wrapping vest-pro-toolkit-chrome/ for 1-step Load unpacked
+  copyRuntimeFiles(chromeDir, chromeManifestPath);
+  const chromeBytes = runZip({
+    cwd: DIST,
+    archivePath: chromeZip,
+    targets: [chromeDirName],
+  });
+
+  // 2. Firefox package: unwrapped folder + .xpi with manifest.json at archive root (required by Firefox)
+  copyRuntimeFiles(firefoxDir, firefoxManifestPath);
+  const firefoxBytes = runZip({
+    cwd: firefoxDir,
+    archivePath: firefoxXpi,
+    targets: ['.'],
+  });
+
+  console.log('✓ Built extension packages in dist/:');
+  console.log(`  - ${chromeDirName}/`);
+  console.log(`  - ${basename(chromeZip)} (${formatKb(chromeBytes)})`);
+  console.log(`  - ${firefoxDirName}/`);
+  console.log(`  - ${basename(firefoxXpi)} (${formatKb(firefoxBytes)})`);
+}
+
+main();
