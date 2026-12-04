@@ -40,8 +40,8 @@ export const ZERO_OBSTRUCTION_LAYOUT = Object.freeze({
     narrow: Object.freeze({ bottom: 54, left: 12 }),
   }),
   redFolder: Object.freeze({
-    desktop: Object.freeze({ top: 10, left: 930, maxWidth: 240, height: 32 }),
-    narrow: Object.freeze({ top: 6, right: 12, maxWidth: 240, height: 30 }),
+    desktop: Object.freeze({ bottom: 10, left: 16, maxWidth: 300, height: 30 }),
+    narrow: Object.freeze({ bottom: 10, left: 12, maxWidth: 240, height: 30 }),
   }),
 });
 

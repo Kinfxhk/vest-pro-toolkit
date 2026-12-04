@@ -64,19 +64,12 @@ export function createRedFolder() {
   }
 
   function placeBadge() {
-    const el = locateAnchor();
-    if (el) {
-      const r = el.getBoundingClientRect();
-      badge.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - 280))}px`;
-      badge.style.top = `${Math.max(36, r.top - 34)}px`;
-      badge.style.right = 'auto';
-      badge.style.bottom = 'auto';
-    } else {
-      badge.style.left = 'auto';
-      badge.style.top = 'auto';
-      badge.style.right = '16px';
-      badge.style.bottom = '70px';
-    }
+    // Dock cleanly beside the bottom-left Red Folder pill so it NEVER covers the order ticket, leverage, or order book
+    const wide = (globalThis.window?.innerWidth || 1440) >= ZERO_OBSTRUCTION_LAYOUT.desktopMinWidth;
+    badge.style.left = wide ? '326px' : '12px';
+    badge.style.bottom = wide ? '10px' : '46px';
+    badge.style.top = 'auto';
+    badge.style.right = 'auto';
   }
 
   function render() {

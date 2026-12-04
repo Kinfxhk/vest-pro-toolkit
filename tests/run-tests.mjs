@@ -5729,7 +5729,7 @@ describe('v1.2.6-beta.1: Zero-Obstruction Layout, Persistent Capsule, Real Devic
     assert.deepEqual(riskPanel.getCapsuleDefaultDock(1024), { bottom: 14, right: 16, height: 32 });
     assert.deepEqual(copyMonitorMod.getCopyMonitorDefaultDock('mini', 1606), { top: 9, left: 730, height: 34 });
     assert.deepEqual(copyMonitorMod.getCopyMonitorDefaultDock('expanded', 1606), { bottom: 44, left: 72 });
-    assert.deepEqual(redFolderMod.getRedFolderDefaultDock(1606), { top: 10, left: 930, maxWidth: 240, height: 32 });
+    assert.deepEqual(redFolderMod.getRedFolderDefaultDock(1606), { bottom: 10, left: 16, maxWidth: 300, height: 30 });
 
     // Verify matching CSS rules in src/content/styles.css
     const css = readFileSync(join(ROOT, 'src/content/styles.css'), 'utf8');

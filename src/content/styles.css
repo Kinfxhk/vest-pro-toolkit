@@ -354,19 +354,20 @@ html:not(.dark)[data-vpt-theme="vest_native"] {
 .vpt-consent-buttons { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; align-items: center; }
 .vpt-consent-pill { position: fixed; right: 16px; bottom: 16px; z-index: var(--vpt-z); background: var(--vpt-bg-solid); color: var(--vpt-text); border: 1px solid var(--vpt-accent); border-radius: 999px; padding: 8px 14px; font-size: 12px; font-weight: 600; cursor: pointer; box-shadow: var(--vpt-shadow); }
 
-/* ---------- Red Folder (Zero-Obstruction Compact Header Pill) ---------- */
+/* ---------- Red Folder (Zero-Obstruction Bottom-Left Pill — never covers header Account or Order Ticket) ---------- */
 .vpt-rf-bar {
   position: fixed;
-  top: 6px;
-  right: 12px;
-  left: auto;
+  bottom: 10px;
+  left: 12px;
+  top: auto;
+  right: auto;
   max-width: min(240px, calc(100vw - 24px));
   height: 30px;
   z-index: calc(var(--vpt-z) + 5);
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 0 7px 0 6px;
+  padding: 0 8px 0 6px;
   background: var(--vpt-bar-bg);
   color: var(--vpt-text);
   border: 1px solid var(--vpt-border);
@@ -378,11 +379,12 @@ html:not(.dark)[data-vpt-theme="vest_native"] {
 }
 @media (min-width: 1200px) {
   .vpt-rf-bar {
-    top: 10px;
-    left: 930px;
+    bottom: 10px;
+    left: 16px;
+    top: auto;
     right: auto;
-    max-width: 240px;
-    height: 32px;
+    max-width: 300px;
+    height: 30px;
   }
 }
 .vpt-rf-badge-label { background: var(--vpt-danger); color: #fff; font-weight: 800; font-size: 9px; letter-spacing: 0.04em; padding: 2px 5px; border-radius: 999px; flex-shrink: 0; }
