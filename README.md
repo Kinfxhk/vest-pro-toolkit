@@ -53,7 +53,12 @@
 
 <img src="docs/screenshots/02-watchlist-settings-capsule.png" alt="Watchlist Presets, Quick Settings Panel, and Docked Capsule" width="100%" />
 
-### 3. 首次強制條款彈窗 ＋ 透明 `LQKINFX` 還原提示 ＋ 三層免費公告翻譯
+### 3. 首次強制條款三選一彈窗（實機畫面）：實盤啟用 / 先看一下（Dry-Run）/ 暫時退出
+*First-Run 3-Option Consent Modal (Live Vest Capture): Enable Live, Preview First (Dry-Run), or Decline & Exit.*
+
+<img src="docs/screenshots/04-startup-3-options-modal.png" alt="First-Run 3-Option Consent Modal on Live Vest Markets" width="100%" />
+
+### 4. 條款彈窗細節 ＋ 透明 `LQKINFX` 還原提示 ＋ 三層免費公告翻譯
 *First-Run Terms & Consent Modal, Transparent `LQKINFX` Undo Toast, and 3-Tier Free Announcement Translator.*
 
 <img src="docs/screenshots/03-consent-coupon-news-translate.png" alt="Consent Modal, Transparent Coupon Undo Toast, and 3-Tier News Translator" width="100%" />
