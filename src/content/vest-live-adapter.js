@@ -357,7 +357,8 @@ export function buildPlaceOrderRequest({
     return { op: 'positions-append', method: 'POST', path: '/v3/positions/append', accountId: accountId ? String(accountId) : undefined, body };
   }
 
-  // Default: 'open'
+  // Default: 'open' (Vest v3 requires timeInForce: 'IOC' or 'FOK' for market orders)
+  const resolvedTif = timeInForce ? String(timeInForce) : normOrderType === 'market' ? 'IOC' : undefined;
   const body = {
     symbol: sym,
     side: normSide,
@@ -365,7 +366,7 @@ export function buildPlaceOrderRequest({
     quantity: String(qty),
     ...levField,
     ...(hasPrice ? { price: String(price) } : {}),
-    ...(timeInForce ? { timeInForce: String(timeInForce) } : {}),
+    ...(resolvedTif ? { timeInForce: resolvedTif } : {}),
   };
   return { op: 'positions-open', method: 'POST', path: '/v3/positions/open', accountId: accountId ? String(accountId) : undefined, body };
 }
