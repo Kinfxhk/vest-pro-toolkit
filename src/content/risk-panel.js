@@ -23,6 +23,7 @@ import {
   DOCK_POSITIONS,
   buildExecutionModePatch,
   buildFeatureTogglePatch,
+  buildWithdrawPatch,
 } from '../shared/settings.js';
 import { buildSanitizedDiagnostics, formatDiagnosticsMarkdown, buildGitHubIssueUrl, MAX_DIAGNOSTICS_ERRORS } from '../shared/diagnostics.js';
 import { getErrorLog, clearErrorLog } from '../shared/error-log.js';
@@ -47,6 +48,10 @@ import {
   buildCopyMonitorSettingsSection,
   buildPartnerCodesSection,
   buildLayoutAndDeviceSection,
+  DEFAULT_SETTINGS_SUBTAB,
+  createSettingsSubtabState,
+  buildSettingsSubtabsBar,
+  buildToggleRow,
 } from './phase2-panels.js';
 import {
   buildWorkspacesTab,
@@ -146,6 +151,7 @@ export function createHud({
   let root = null;
   let uiKey = '';
   let activeTab = 'risk';
+  const settingsSubtabState = createSettingsSubtabState(DEFAULT_SETTINGS_SUBTAB);
   let collapsed = false;
   let timer = null;
   let riskApi = null;
@@ -723,11 +729,11 @@ export function createHud({
     return { el, sync, destroy() {} };
   }
 
-  // ------------------------------------------------------------------ quick settings tab
+  // ------------------------------------------------------------------ quick settings tab (4 categorized sub-tabs)
   function buildSettingsTab() {
+    // ---- General sub-tab controls ----
     const execModeBadge = h('span', { class: 'vpt-mode-badge vpt-mode-dry' }, tr('mode.dryRun'));
     const execSessionTag = h('span', { class: 'vpt-exec-session' }, '');
-    const execDesc = h('p', { class: 'vpt-note' }, '');
     const execSwitchBtn = h(
       'button',
       {
@@ -768,7 +774,7 @@ export function createHud({
             onClick: () => saveSettings({ theme: id }),
           },
           h('span', { class: 'vpt-theme-dot', style: { background: THEME_SWATCHES[id] } }),
-          h('span', {}, tr(`theme.${id}`)),
+          h('span', { class: 'vpt-theme-name' }, tr(`theme.${id}`)),
         );
         themeBtns[id] = btn;
         return btn;
@@ -794,83 +800,85 @@ export function createHud({
       }),
     );
 
-    const toggleDefs = [
-      ['hudVisible', tr('popup.feat.hudVisible')],
-      ['riskPanelEnabled', tr('popup.feat.risk')],
-      ['translationEnabled', tr('popup.feat.translation')],
-      ['newsTranslateEnabled', tr('popup.feat.newsTranslate')],
-      ['redFolderEnabled', tr('popup.feat.redFolder')],
-      ['watchlistEnabled', tr('popup.feat.watchlist')],
-      ['copyMonitorEnabled', tr('popup.feat.copyMonitor')],
-      ['autoBeEnabled', tr('popup.feat.autoBe')],
-      ['tradeCopierEnabled', tr('popup.feat.copier')],
-      ['couponSwapEnabled', tr('popup.feat.coupon', { code: SUPPORT_CODE })],
-    ];
-    const toggleBoxes = {};
-    const toggleEls = toggleDefs.map(([flag, label]) => {
-      const box = h('input', { type: 'checkbox' });
-      box.addEventListener('change', () => {
-        saveSettings(buildFeatureTogglePatch(ctx.settings, flag, box.checked));
-      });
-      toggleBoxes[flag] = box;
-      return h('label', { class: 'vpt-check' }, box, h('span', {}, label));
-    });
-    const updateNotifierBox = h('input', { type: 'checkbox' });
-    updateNotifierBox.addEventListener('change', () =>
-      saveSettings({ features: { ...(ctx.settings?.features || {}), updateNotifier: updateNotifierBox.checked } }),
-    );
-    const workspacesFeatBox = h('input', { type: 'checkbox' });
-    workspacesFeatBox.addEventListener('change', () =>
-      saveSettings({ features: { ...(ctx.settings?.features || {}), workspaces: workspacesFeatBox.checked } }),
-    );
-    const accountLockFeatBox = h('input', { type: 'checkbox' });
-    accountLockFeatBox.addEventListener('change', () =>
-      saveSettings({ features: { ...(ctx.settings?.features || {}), accountLock: accountLockFeatBox.checked } }),
-    );
-    const chartVisualsFeatBox = h('input', { type: 'checkbox' });
-    chartVisualsFeatBox.addEventListener('change', () =>
-      saveSettings({ features: { ...(ctx.settings?.features || {}), chartVisuals: chartVisualsFeatBox.checked } }),
-    );
-    const partnerCodesFeatBox = h('input', { type: 'checkbox' });
-    partnerCodesFeatBox.addEventListener('change', () =>
-      saveSettings({ features: { ...(ctx.settings?.features || {}), partnerCodes: partnerCodesFeatBox.checked } }),
-    );
-    toggleEls.push(
-      h('label', { class: 'vpt-check' }, chartVisualsFeatBox, h('span', {}, tr('popup.feat.chartVisuals'))),
-      h('label', { class: 'vpt-check' }, workspacesFeatBox, h('span', {}, tr('popup.feat.workspaces'))),
-      h('label', { class: 'vpt-check' }, accountLockFeatBox, h('span', {}, tr('popup.feat.accountLock'))),
-      h('label', { class: 'vpt-check' }, updateNotifierBox, h('span', {}, tr('popup.feat.updateNotifier'))),
-      h('label', { class: 'vpt-check' }, partnerCodesFeatBox, h('span', {}, tr('popup.feat.partnerCodes'))),
+    const resetPosBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'vpt-btn vpt-btn-ghost vpt-btn-xs',
+        onClick: () => {
+          localPosition = null;
+          applyPosition(null);
+          saveSettings({ hudPosition: null, copyMonitorPosition: null });
+        },
+      },
+      tr('hud.resetPos'),
     );
 
     const layoutAndDeviceSection = buildLayoutAndDeviceSection({
       getSettings: () => ctx.settings,
       saveSettings,
-    });
-    const chartVisualsSection = buildChartVisualsSection({
-      getSettings: () => ctx.settings,
-      saveSettings,
+      showCapsuleToggle: false,
     });
     const copyMonitorSettingsSection = buildCopyMonitorSettingsSection({
       getSettings: () => ctx.settings,
       saveSettings,
     });
-    const partnerCodesSection = buildPartnerCodesSection({
-      getSettings: () => ctx.settings,
+
+    // News translator engine & optional DeepL key (compact card in General)
+    const ntEngineSel = h(
+      'select',
+      {
+        class: 'vpt-select',
+        onChange: (e) => saveSettings({ newsTranslateEngine: e.target.value }),
+      },
+      ...NEWS_TRANSLATE_ENGINES.map((eng) => h('option', { value: eng }, tr(`nt.engine.${eng}`))),
+    );
+    const deeplKeyInput = h('input', {
+      class: 'vpt-input',
+      type: 'password',
+      autocomplete: 'off',
+      placeholder: tr('nt.deeplKeyPlaceholder'),
+    });
+    deeplKeyInput.addEventListener('change', () => saveSettings({ deeplApiKey: deeplKeyInput.value.trim() }));
+    const deeplField = h('label', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('nt.deeplKey')), deeplKeyInput);
+    const ntPermHint = h('p', { class: 'vpt-note' }, tr('nt.permMissing'));
+
+    // ---- Modules sub-tab controls (Core + Optional) ----
+    const toggleBoxes = {};
+    const makeFlagToggle = (flag, label) => {
+      const { row, input } = buildToggleRow(label, false, (checked) => {
+        saveSettings(buildFeatureTogglePatch(ctx.settings, flag, checked));
+      });
+      toggleBoxes[flag] = input;
+      return row;
+    };
+    const makeFeatToggle = (featKey, label) => {
+      const { row, input } = buildToggleRow(label, false, (checked) => {
+        saveSettings(buildFeatureTogglePatch(ctx.settings, featKey, checked));
+      });
+      return { row, input };
+    };
+
+    const floatingCapsuleToggle = makeFeatToggle('floatingCapsule', tr('popup.feat.floatingCapsule'));
+    const chartVisualsToggle = makeFeatToggle('chartVisuals', tr('popup.feat.chartVisuals'));
+    const coreModuleRows = [
+      makeFlagToggle('tradeCopierEnabled', tr('popup.feat.copier')),
+      makeFlagToggle('copyMonitorEnabled', tr('popup.feat.copyMonitor')),
+      floatingCapsuleToggle.row,
+      chartVisualsToggle.row,
+    ];
+
+    const workspacesToggle = makeFeatToggle('workspaces', tr('popup.feat.workspaces'));
+    const accountLockToggle = makeFeatToggle('accountLock', tr('popup.feat.accountLock'));
+    const compactModeToggle = buildToggleRow(tr('tweaks.compactMode'), false, (checked) => {
+      saveSettings({ uiTweaks: { ...(ctx.settings?.uiTweaks || {}), compactMode: checked } });
+    });
+    const accountAccentBarToggle = buildToggleRow(tr('tweaks.accountAccentBar'), false, (checked) => {
+      saveSettings({ uiTweaks: { ...(ctx.settings?.uiTweaks || {}), accountAccentBar: checked } });
     });
 
-    // Non-destructive official UI tweaks
-    const compactModeBox = h('input', { type: 'checkbox' });
-    compactModeBox.addEventListener('change', () =>
-      saveSettings({ uiTweaks: { ...(ctx.settings?.uiTweaks || {}), compactMode: compactModeBox.checked } }),
-    );
-    const accountAccentBarBox = h('input', { type: 'checkbox' });
-    accountAccentBarBox.addEventListener('change', () =>
-      saveSettings({ uiTweaks: { ...(ctx.settings?.uiTweaks || {}), accountAccentBar: accountAccentBarBox.checked } }),
-    );
-
-    // Per-tab Account Lock quick control
-    const lockStatusEl = h('p', { class: 'vpt-note' }, '');
+    // Per-tab Account Lock quick control (shown inside Modules when Account Lock is ON)
+    const lockStatusEl = h('span', { class: 'vpt-note vpt-lock-inline-status' }, '');
     const lockToggleBtn = h(
       'button',
       {
@@ -890,52 +898,35 @@ export function createHud({
       },
       tr('lock.lockCurrent'),
     );
+    const lockActionRow = h('div', { class: 'vpt-field-row vpt-lock-inline-row' }, lockStatusEl, lockToggleBtn);
 
-    // News translator engine & optional DeepL key
-    const ntEngineSel = h(
-      'select',
-      {
-        class: 'vpt-select',
-        onChange: (e) => saveSettings({ newsTranslateEngine: e.target.value }),
-      },
-      ...NEWS_TRANSLATE_ENGINES.map((eng) => h('option', { value: eng }, tr(`nt.engine.${eng}`))),
-    );
-    const deeplKeyInput = h('input', {
-      class: 'vpt-input',
-      type: 'password',
-      autocomplete: 'off',
-      placeholder: tr('nt.deeplKeyPlaceholder'),
-    });
-    deeplKeyInput.addEventListener('change', () => saveSettings({ deeplApiKey: deeplKeyInput.value.trim() }));
-    const deeplField = h('label', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('nt.deeplKey')), deeplKeyInput);
-    const ntPermHint = h('p', { class: 'vpt-note' }, tr('nt.permMissing'));
+    const optionalModuleRows = [
+      makeFlagToggle('riskPanelEnabled', tr('popup.feat.risk')),
+      makeFlagToggle('translationEnabled', tr('popup.feat.translation')),
+      makeFlagToggle('newsTranslateEnabled', tr('popup.feat.newsTranslate')),
+      makeFlagToggle('redFolderEnabled', tr('popup.feat.redFolder')),
+      makeFlagToggle('watchlistEnabled', tr('popup.feat.watchlist')),
+      workspacesToggle.row,
+      accountLockToggle.row,
+      lockActionRow,
+      makeFlagToggle('autoBeEnabled', tr('popup.feat.autoBe')),
+      compactModeToggle.row,
+      accountAccentBarToggle.row,
+    ];
 
-    const balanceInput = h('input', { class: 'vpt-input', type: 'text', inputmode: 'decimal' });
-    balanceInput.addEventListener('change', () => {
-      const v = parseNumber(balanceInput.value);
-      if (v >= 0) saveSettings({ accountBalance: v });
+    // ---- Chart sub-tab controls ----
+    const chartVisualsSection = buildChartVisualsSection({
+      getSettings: () => ctx.settings,
+      saveSettings,
     });
 
-    const typeSel = h(
-      'select',
-      { class: 'vpt-select', onChange: (e) => saveSettings({ isFunded: e.target.value === 'funded' }) },
-      h('option', { value: 'primary' }, tr('risk.primary')),
-      h('option', { value: 'funded' }, tr('risk.funded')),
-    );
-
-    const resetPosBtn = h(
-      'button',
-      {
-        type: 'button',
-        class: 'vpt-btn vpt-btn-ghost vpt-btn-xs',
-        onClick: () => {
-          localPosition = null;
-          applyPosition(null);
-          saveSettings({ hudPosition: null, copyMonitorPosition: null });
-        },
-      },
-      tr('hud.resetPos'),
-    );
+    // ---- Support & Diagnostics sub-tab controls ----
+    const couponSwapRow = makeFlagToggle('couponSwapEnabled', tr('popup.feat.coupon', { code: SUPPORT_CODE }));
+    const partnerCodesToggle = makeFeatToggle('partnerCodes', tr('popup.feat.partnerCodes'));
+    const updateNotifierToggle = makeFeatToggle('updateNotifier', tr('popup.feat.updateNotifier'));
+    const partnerCodesSection = buildPartnerCodesSection({
+      getSettings: () => ctx.settings,
+    });
 
     const makeDiag = async () => {
       const [recentErrors, bridgeStatus] = await Promise.all([
@@ -1017,6 +1008,19 @@ export function createHud({
       tr('errlog.clear'),
     );
 
+    const withdrawBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'vpt-btn vpt-btn-danger vpt-btn-full',
+        onClick: async () => {
+          await saveSettings(buildWithdrawPatch());
+          showToast({ message: tr('popup.withdrawn'), timeoutMs: 4000 });
+        },
+      },
+      tr('popup.withdraw'),
+    );
+
     async function refreshErrorLog() {
       errLogEntries = await getErrorLog();
       const count = errLogEntries.length;
@@ -1043,6 +1047,122 @@ export function createHud({
       }
     }
 
+    // ---- 4 Categorized Settings Panes ----
+    const generalPane = h(
+      'div',
+      { class: 'vpt-settings-pane', 'data-settings-pane': 'general' },
+      h(
+        'div',
+        { class: 'vpt-section-card vpt-exec-card' },
+        h(
+          'div',
+          { class: 'vpt-field-row' },
+          h('div', { class: 'vpt-row vpt-row-wrap' }, h('h4', { class: 'vpt-section-title' }, tr('mode.label')), execModeBadge),
+          execSwitchBtn,
+        ),
+        execSessionTag,
+      ),
+      h(
+        'div',
+        { class: 'vpt-section-card' },
+        h('div', { class: 'vpt-field-row' }, h('h4', { class: 'vpt-section-title' }, tr('hud.settings.appearance')), resetPosBtn),
+        h('label', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('popup.language')), langSel),
+        h('div', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('theme.label')), themeGrid),
+        h('div', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('viewport.label')), vpSeg),
+        h('p', { class: 'vpt-note' }, tr('viewport.shortcutHint')),
+      ),
+      layoutAndDeviceSection.el,
+      copyMonitorSettingsSection.el,
+      h(
+        'div',
+        { class: 'vpt-section-card' },
+        h('h4', { class: 'vpt-section-title' }, tr('nt.title')),
+        h('label', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('nt.engine')), ntEngineSel),
+        deeplField,
+        ntPermHint,
+      ),
+    );
+
+    const modulesPane = h(
+      'div',
+      { class: 'vpt-settings-pane', 'data-settings-pane': 'modules' },
+      h(
+        'div',
+        { class: 'vpt-section-card' },
+        h('h4', { class: 'vpt-section-title' }, tr('settings.modules.core')),
+        ...coreModuleRows,
+      ),
+      h(
+        'div',
+        { class: 'vpt-section-card' },
+        h('h4', { class: 'vpt-section-title' }, tr('settings.modules.optional')),
+        ...optionalModuleRows,
+      ),
+    );
+
+    const chartPane = h(
+      'div',
+      { class: 'vpt-settings-pane', 'data-settings-pane': 'chart' },
+      chartVisualsSection.el,
+    );
+
+    const supportPane = h(
+      'div',
+      { class: 'vpt-settings-pane', 'data-settings-pane': 'support' },
+      h(
+        'div',
+        { class: 'vpt-section-card' },
+        h('h4', { class: 'vpt-section-title' }, tr('settings.support.toggles')),
+        couponSwapRow,
+        partnerCodesToggle.row,
+        updateNotifierToggle.row,
+      ),
+      partnerCodesSection.el,
+      h(
+        'div',
+        { class: 'vpt-section-card' },
+        h('h4', { class: 'vpt-section-title' }, tr('report.title')),
+        h('div', { class: 'vpt-report-actions' }, reportGithubBtn, copyDiagBtn),
+        h('p', { class: 'vpt-note' }, tr('report.privacyHint')),
+        h(
+          'div',
+          { class: 'vpt-errlog-box' },
+          h('div', { class: 'vpt-field-row' }, errLogToggleBtn, errLogClearBtn),
+          errLogList,
+          h('p', { class: 'vpt-note' }, tr('errlog.privacyNote')),
+        ),
+      ),
+      h(
+        'div',
+        { class: 'vpt-section-card' },
+        h('h4', { class: 'vpt-section-title' }, tr('settings.consent.title')),
+        h('p', { class: 'vpt-note' }, tr('legal.mtDisclaimer')),
+        withdrawBtn,
+      ),
+    );
+
+    const panes = {
+      general: generalPane,
+      modules: modulesPane,
+      chart: chartPane,
+      support: supportPane,
+    };
+
+    const showSubtab = (id) => {
+      const resolved = settingsSubtabState.setActive(id);
+      subtabsBar.setActive(resolved);
+      for (const [k, pane] of Object.entries(panes)) {
+        pane.style.display = k === resolved ? 'flex' : 'none';
+      }
+      if (resolved === 'support') void refreshErrorLog();
+    };
+
+    const subtabsBar = buildSettingsSubtabsBar({
+      locale: loc(),
+      activeTab: settingsSubtabState.getActive(),
+      onSelect: showSubtab,
+    });
+
     function sync() {
       const s = ctx.settings;
       const isLive = isCopierLive(s) || isAutoBeLive(s);
@@ -1050,9 +1170,8 @@ export function createHud({
       execModeBadge.className = `vpt-mode-badge ${isLive ? 'vpt-mode-live' : 'vpt-mode-dry'}`;
       execSwitchBtn.textContent = isLive ? tr('mode.switchToDryRun') : tr('mode.switchToLive');
       execSwitchBtn.className = `vpt-btn vpt-btn-xs ${isLive ? '' : 'vpt-btn-primary'}`;
-      execDesc.textContent = isLive ? tr('mode.descLive') : tr('mode.descDryRun');
       execSessionTag.textContent = isLive ? (getHasSession() ? tr('mode.liveConnected') : tr('mode.liveLoggedOut')) : '';
-      execSessionTag.style.display = isLive ? 'inline' : 'none';
+      execSessionTag.style.display = isLive ? 'block' : 'none';
       langSel.value = s.locale;
       for (const [id, btn] of Object.entries(themeBtns)) {
         btn.classList.toggle('vpt-theme-pill-on', (s.theme || DEFAULT_THEME) === id);
@@ -1064,17 +1183,22 @@ export function createHud({
       for (const [flag, box] of Object.entries(toggleBoxes)) {
         box.checked = s[flag] === true;
       }
-      updateNotifierBox.checked = s.features?.updateNotifier === true;
-      workspacesFeatBox.checked = s.features?.workspaces === true;
-      accountLockFeatBox.checked = s.features?.accountLock === true;
-      chartVisualsFeatBox.checked = s.features?.chartVisuals === true;
-      partnerCodesFeatBox.checked = s.features?.partnerCodes === true;
+      floatingCapsuleToggle.input.checked = s.features?.floatingCapsule !== false;
+      chartVisualsToggle.input.checked = s.features?.chartVisuals === true;
+      workspacesToggle.input.checked = s.features?.workspaces === true;
+      accountLockToggle.input.checked = s.features?.accountLock === true;
+      partnerCodesToggle.input.checked = s.features?.partnerCodes === true;
+      updateNotifierToggle.input.checked = s.features?.updateNotifier === true;
+      compactModeToggle.input.checked = s.uiTweaks?.compactMode === true;
+      accountAccentBarToggle.input.checked = s.uiTweaks?.accountAccentBar === true;
+
       layoutAndDeviceSection.sync();
       chartVisualsSection.sync();
       copyMonitorSettingsSection.sync();
       partnerCodesSection.sync();
-      compactModeBox.checked = s.uiTweaks?.compactMode === true;
-      accountAccentBarBox.checked = s.uiTweaks?.accountAccentBar === true;
+
+      const lockActive = isFeatureActive(s, 'accountLock');
+      lockActionRow.style.display = lockActive ? 'flex' : 'none';
       const lockCtrl = getAccountLock?.();
       const lockState = lockCtrl?.getState?.();
       if (lockState?.locked) {
@@ -1088,91 +1212,27 @@ export function createHud({
         lockToggleBtn.textContent = tr('lock.lockCurrent');
         lockToggleBtn.className = 'vpt-btn vpt-btn-primary vpt-btn-xs';
       }
-      lockToggleBtn.disabled = !isFeatureActive(s, 'accountLock');
+      lockToggleBtn.disabled = !lockActive;
+
       const eng = s.newsTranslateEngine || DEFAULT_NEWS_TRANSLATE_ENGINE;
       ntEngineSel.value = eng;
       deeplField.style.display = eng === 'deepl_free' ? 'flex' : 'none';
       ntPermHint.style.display = eng === 'chrome_builtin' ? 'none' : 'block';
       if (document.activeElement !== deeplKeyInput) deeplKeyInput.value = s.deeplApiKey || '';
-      if (document.activeElement !== balanceInput) balanceInput.value = String(s.accountBalance);
-      typeSel.value = s.isFunded ? 'funded' : 'primary';
       void refreshErrorLog();
     }
 
     const el = h(
       'div',
-      { class: 'vpt-tab-body' },
-      h(
-        'div',
-        { class: 'vpt-section-card vpt-exec-card' },
-        h('div', { class: 'vpt-row vpt-row-between' }, h('h4', { class: 'vpt-section-title' }, tr('mode.label')), execSwitchBtn),
-        h('div', { class: 'vpt-row vpt-row-wrap' }, execModeBadge, execSessionTag),
-        execDesc,
-      ),
-      h(
-        'div',
-        { class: 'vpt-section-card' },
-        h('h4', { class: 'vpt-section-title' }, tr('hud.settings.appearance')),
-        h('label', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('popup.language')), langSel),
-        h('div', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('theme.label')), themeGrid),
-        h('div', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('viewport.label')), vpSeg),
-        h('p', { class: 'vpt-note' }, tr('viewport.shortcutHint')),
-        h('label', { class: 'vpt-check' }, compactModeBox, h('span', {}, tr('tweaks.compactMode'))),
-        h('label', { class: 'vpt-check' }, accountAccentBarBox, h('span', {}, tr('tweaks.accountAccentBar'))),
-      ),
-      layoutAndDeviceSection.el,
-      chartVisualsSection.el,
-      copyMonitorSettingsSection.el,
-      h(
-        'div',
-        { class: 'vpt-section-card' },
-        h('div', { class: 'vpt-row vpt-row-between' }, h('h4', { class: 'vpt-section-title' }, tr('lock.title')), lockToggleBtn),
-        lockStatusEl,
-      ),
-      h(
-        'div',
-        { class: 'vpt-section-card' },
-        h('h4', { class: 'vpt-section-title' }, tr('hud.settings.features')),
-        ...toggleEls,
-      ),
-      partnerCodesSection.el,
-      h(
-        'div',
-        { class: 'vpt-section-card' },
-        h('h4', { class: 'vpt-section-title' }, tr('nt.title')),
-        h('label', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('nt.engine')), ntEngineSel),
-        deeplField,
-        ntPermHint,
-        h('p', { class: 'vpt-note' }, tr('nt.optInNote')),
-      ),
-      h(
-        'div',
-        { class: 'vpt-section-card' },
-        h('div', { class: 'vpt-row vpt-row-between' }, h('h4', { class: 'vpt-section-title' }, tr('hud.settings.account')), resetPosBtn),
-        h('div', { class: 'vpt-grid' }, h('label', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('risk.balance')), balanceInput), h('label', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('risk.accountType')), typeSel)),
-      ),
-      h(
-        'div',
-        { class: 'vpt-section-card' },
-        h('h4', { class: 'vpt-section-title' }, tr('legal.title')),
-        h('p', { class: 'vpt-note' }, tr('legal.mtDisclaimer')),
-      ),
-      h(
-        'div',
-        { class: 'vpt-section-card' },
-        h('h4', { class: 'vpt-section-title' }, tr('report.title')),
-        h('div', { class: 'vpt-report-actions' }, reportGithubBtn, copyDiagBtn),
-        h('p', { class: 'vpt-note' }, tr('report.privacyHint')),
-        h(
-          'div',
-          { class: 'vpt-errlog-box' },
-          h('div', { class: 'vpt-row vpt-row-between' }, errLogToggleBtn, errLogClearBtn),
-          errLogList,
-          h('p', { class: 'vpt-note' }, tr('errlog.privacyNote')),
-        ),
-      ),
+      { class: 'vpt-tab-body vpt-settings-root' },
+      subtabsBar.el,
+      generalPane,
+      modulesPane,
+      chartPane,
+      supportPane,
     );
 
+    showSubtab(settingsSubtabState.getActive());
     sync();
     return {
       el,

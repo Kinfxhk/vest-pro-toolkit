@@ -20,6 +20,115 @@ import { readVestActiveAccountFromStorage } from './account-lock.js';
 import { buildSyncedCopierAccountsPatch } from './vest-live-adapter.js';
 import { openRealDeviceWindow } from './viewport-mode.js';
 
+export const SETTINGS_SUBTABS = Object.freeze(['general', 'modules', 'chart', 'support']);
+export const DEFAULT_SETTINGS_SUBTAB = 'general';
+export const SETTINGS_SUBTAB_DEFS = Object.freeze([
+  Object.freeze({ id: 'general', labelKey: 'settings.tab.general' }),
+  Object.freeze({ id: 'modules', labelKey: 'settings.tab.modules' }),
+  Object.freeze({ id: 'chart', labelKey: 'settings.tab.chart' }),
+  Object.freeze({ id: 'support', labelKey: 'settings.tab.support' }),
+]);
+
+/**
+ * Pure in-memory state manager for the 4 categorized Settings sub-tabs (unit-testable in Node).
+ * @param {string} [initialTab]
+ */
+export function createSettingsSubtabState(initialTab = DEFAULT_SETTINGS_SUBTAB) {
+  let active = SETTINGS_SUBTABS.includes(initialTab) ? initialTab : DEFAULT_SETTINGS_SUBTAB;
+  return {
+    tabs: SETTINGS_SUBTABS,
+    isValid(id) {
+      return SETTINGS_SUBTABS.includes(id);
+    },
+    getActive() {
+      return active;
+    },
+    setActive(id) {
+      if (SETTINGS_SUBTABS.includes(id)) active = id;
+      return active;
+    },
+  };
+}
+
+/**
+ * Vest-native 4-tab segmented bar for HUD Settings (safe DOM via h()/textContent only).
+ * @param {{ locale:string, activeTab?:string, onSelect:(id:string)=>void }} opts
+ */
+export function buildSettingsSubtabsBar({ locale, activeTab = DEFAULT_SETTINGS_SUBTAB, onSelect }) {
+  const tr = (k, v) => t(locale, k, v);
+  const btns = {};
+  const el = h(
+    'div',
+    { class: 'vpt-settings-subtabs', role: 'tablist', 'aria-label': tr('hud.tab.settings') },
+    ...SETTINGS_SUBTAB_DEFS.map(({ id, labelKey }) => {
+      const btn = h(
+        'button',
+        {
+          type: 'button',
+          role: 'tab',
+          class: 'vpt-settings-subtab',
+          'data-subtab': id,
+          'aria-selected': 'false',
+          onClick: () => {
+            setActive(id);
+            onSelect?.(id);
+          },
+        },
+        tr(labelKey),
+      );
+      btns[id] = btn;
+      return btn;
+    }),
+  );
+
+  function setActive(id) {
+    const resolved = SETTINGS_SUBTABS.includes(id) ? id : DEFAULT_SETTINGS_SUBTAB;
+    for (const [k, btn] of Object.entries(btns)) {
+      const on = k === resolved;
+      btn.classList.toggle('vpt-settings-subtab-on', on);
+      btn.setAttribute('aria-selected', String(on));
+    }
+    return resolved;
+  }
+
+  setActive(activeTab);
+  return { el, btns, setActive };
+}
+
+/**
+ * Strictly aligned label + toggle switch row (label min-width: 0 on left, non-wrapping switch on right).
+ */
+export function buildToggleRow(label, checked, onChange) {
+  const input = h('input', { type: 'checkbox', class: 'vpt-toggle-switch' });
+  input.checked = !!checked;
+  input.addEventListener('change', () => onChange(input.checked, input));
+  const row = h('label', { class: 'vpt-toggle-row' }, h('span', { class: 'vpt-toggle-label' }, label), input);
+  return { row, input };
+}
+
+/**
+ * Dedicated 2-line slider block: top line label + tabular-nums value pill, bottom line full-width range slider.
+ */
+export function buildSliderField({ label, valueText, min, max, step, value, onInput }) {
+  const valEl = h('span', { class: 'vpt-range-val' }, valueText);
+  const range = h('input', {
+    class: 'vpt-range',
+    type: 'range',
+    min: String(min),
+    max: String(max),
+    step: String(step),
+    value: String(value),
+  });
+  range.addEventListener('input', () => onInput(Number(range.value), valEl, range));
+  const el = h(
+    'label',
+    { class: 'vpt-slider-field' },
+    h('div', { class: 'vpt-slider-head' }, h('span', { class: 'vpt-field-label' }, label), valEl),
+    range,
+  );
+  return { el, range, valEl };
+}
+
 const SIM_POSITION_ID = 'sim-1';
 
 function field(label, control, cls = '') {
@@ -479,10 +588,9 @@ export function buildChartVisualsSection({ getSettings, saveSettings }) {
   const cfg = () => normalizeChartVisuals(getSettings()?.chartVisuals || DEFAULT_CHART_VISUALS);
   const patchCfg = (p) => saveSettings({ chartVisuals: normalizeChartVisuals({ ...cfg(), ...p }) });
 
-  const masterBox = h('input', { type: 'checkbox' });
-  masterBox.addEventListener('change', () => {
+  const { row: masterToggleRow, input: masterBox } = buildToggleRow(tr('cv.enable'), true, (checked) => {
     const s = getSettings();
-    saveSettings({ features: { ...(s.features || {}), chartVisuals: masterBox.checked } });
+    saveSettings({ features: { ...(s.features || {}), chartVisuals: checked } });
   });
 
   const styleOptions = [
@@ -495,54 +603,51 @@ export function buildChartVisualsSection({ getSettings, saveSettings }) {
 
   const styleSel = select(styleOptions, cfg().markerStyle, (v) => patchCfg({ markerStyle: v }));
 
-  // Execution price font size (9px - 13px)
-  const fontValEl = h('span', { class: 'vpt-range-val' }, `${cfg().execPriceFontSize}px`);
-  const fontRange = h('input', {
-    class: 'vpt-range',
-    type: 'range',
-    min: '9',
-    max: '13',
-    step: '1',
-    value: String(cfg().execPriceFontSize),
-  });
-  fontRange.addEventListener('input', () => {
-    const px = Math.round(Number(fontRange.value));
-    fontValEl.textContent = `${px}px`;
-    patchCfg({ execPriceFontSize: px });
-  });
-
-  // Marker opacity (25% - 100%)
-  const markerOpValEl = h('span', { class: 'vpt-range-val' }, `${Math.round(cfg().markerOpacity * 100)}%`);
-  const markerOpRange = h('input', {
-    class: 'vpt-range',
-    type: 'range',
-    min: '25',
-    max: '100',
-    step: '5',
-    value: String(Math.round(cfg().markerOpacity * 100)),
-  });
-  markerOpRange.addEventListener('input', () => {
-    const pct = Math.round(Number(markerOpRange.value));
-    markerOpValEl.textContent = `${pct}%`;
-    patchCfg({ markerOpacity: pct / 100 });
+  // Execution price font size (9px - 13px) — dedicated 2-line slider block
+  const { el: fontFieldEl, range: fontRange, valEl: fontValEl } = buildSliderField({
+    label: tr('cv.execPriceFontSize'),
+    valueText: `${cfg().execPriceFontSize}px`,
+    min: 9,
+    max: 13,
+    step: 1,
+    value: cfg().execPriceFontSize,
+    onInput: (raw) => {
+      const px = Math.round(raw);
+      fontValEl.textContent = `${px}px`;
+      patchCfg({ execPriceFontSize: px });
+    },
   });
 
-  // Active Position / Order tag opacity (20% - 100%) + 1-click presets
-  const posOpValEl = h('span', { class: 'vpt-range-val' }, `${Math.round(cfg().positionOpacity * 100)}%`);
-  const posOpRange = h('input', {
-    class: 'vpt-range',
-    type: 'range',
-    min: '20',
-    max: '100',
-    step: '5',
-    value: String(Math.round(cfg().positionOpacity * 100)),
+  // Marker opacity (25% - 100%) — dedicated 2-line slider block
+  const { el: markerOpFieldEl, range: markerOpRange, valEl: markerOpValEl } = buildSliderField({
+    label: tr('cv.markerOpacity'),
+    valueText: `${Math.round(cfg().markerOpacity * 100)}%`,
+    min: 25,
+    max: 100,
+    step: 5,
+    value: Math.round(cfg().markerOpacity * 100),
+    onInput: (raw) => {
+      const pct = Math.round(raw);
+      markerOpValEl.textContent = `${pct}%`;
+      patchCfg({ markerOpacity: pct / 100 });
+    },
   });
-  posOpRange.addEventListener('input', () => {
-    const pct = Math.round(Number(posOpRange.value));
-    const posOp = pct / 100;
-    const lineOp = Math.min(1, Math.max(0.15, Number((posOp + 0.1).toFixed(2))));
-    posOpValEl.textContent = `${pct}%`;
-    patchCfg({ positionOpacity: posOp, lineOpacity: lineOp });
+
+  // Active Position / Order tag opacity (20% - 100%) + 3 evenly spaced 1-click preset pills
+  const { el: posOpFieldEl, range: posOpRange, valEl: posOpValEl } = buildSliderField({
+    label: tr('cv.positionOpacity'),
+    valueText: `${Math.round(cfg().positionOpacity * 100)}%`,
+    min: 20,
+    max: 100,
+    step: 5,
+    value: Math.round(cfg().positionOpacity * 100),
+    onInput: (raw) => {
+      const pct = Math.round(raw);
+      const posOp = pct / 100;
+      const lineOp = Math.min(1, Math.max(0.15, Number((posOp + 0.1).toFixed(2))));
+      posOpValEl.textContent = `${pct}%`;
+      patchCfg({ positionOpacity: posOp, lineOpacity: lineOp });
+    },
   });
 
   const posPresets = [
@@ -587,28 +692,13 @@ export function buildChartVisualsSection({ getSettings, saveSettings }) {
     'div',
     { class: 'vpt-cv-controls' },
     field(tr('cv.markerStyle'), styleSel),
-    h(
-      'div',
-      { class: 'vpt-grid' },
-      h(
-        'label',
-        { class: 'vpt-field' },
-        h('div', { class: 'vpt-row vpt-row-between' }, h('span', { class: 'vpt-field-label' }, tr('cv.execPriceFontSize')), fontValEl),
-        fontRange,
-      ),
-      h(
-        'label',
-        { class: 'vpt-field' },
-        h('div', { class: 'vpt-row vpt-row-between' }, h('span', { class: 'vpt-field-label' }, tr('cv.markerOpacity')), markerOpValEl),
-        markerOpRange,
-      ),
-    ),
+    fontFieldEl,
+    markerOpFieldEl,
     h(
       'div',
       { class: 'vpt-field' },
-      h('div', { class: 'vpt-row vpt-row-between' }, h('span', { class: 'vpt-field-label' }, tr('cv.positionOpacity')), posOpValEl),
-      posOpRange,
-      h('div', { class: 'vpt-row vpt-row-wrap' }, ...presetBtns.map((p) => p.btn)),
+      posOpFieldEl,
+      h('div', { class: 'vpt-preset-row' }, ...presetBtns.map((p) => p.btn)),
     ),
     h(
       'div',
@@ -622,7 +712,7 @@ export function buildChartVisualsSection({ getSettings, saveSettings }) {
     'div',
     { class: 'vpt-section-card vpt-cv-card' },
     h('h4', { class: 'vpt-section-title' }, tr('cv.title')),
-    h('label', { class: 'vpt-check' }, masterBox, h('span', {}, tr('cv.enable'))),
+    masterToggleRow,
     controlsBox,
     h('p', { class: 'vpt-note' }, tr('cv.note')),
   );
@@ -828,13 +918,12 @@ export function buildPartnerCodesSection({ getSettings }) {
  * Pure DOM via h()/textContent only.
  * @param {{ getSettings:()=>object, saveSettings:(patch:object)=>Promise<void> }} deps
  */
-export function buildLayoutAndDeviceSection({ getSettings, saveSettings }) {
+export function buildLayoutAndDeviceSection({ getSettings, saveSettings, showCapsuleToggle = true, onResetPositions = null }) {
   const loc = () => getSettings().locale;
   const tr = (k, v) => t(loc(), k, v);
 
-  const capsuleBox = h('input', { type: 'checkbox' });
-  capsuleBox.addEventListener('change', () => {
-    saveSettings(buildFeatureTogglePatch(getSettings(), 'floatingCapsule', capsuleBox.checked));
+  const { row: capsuleToggleRow, input: capsuleBox } = buildToggleRow(tr('popup.feat.floatingCapsule'), true, (checked) => {
+    saveSettings(buildFeatureTogglePatch(getSettings(), 'floatingCapsule', checked));
   });
 
   const mobileWinBtn = h(
@@ -860,14 +949,27 @@ export function buildLayoutAndDeviceSection({ getSettings, saveSettings }) {
     tr('viewport.openTabletWindow'),
   );
 
+  const desktopResetBtn = h(
+    'button',
+    {
+      type: 'button',
+      class: 'vpt-btn vpt-btn-ghost vpt-btn-xs',
+      onClick: () => {
+        saveSettings({ viewportMode: 'desktop' });
+        onResetPositions?.();
+        showToast({ message: tr('viewport.toast', { mode: tr('viewport.desktop') }), timeoutMs: 2200 });
+      },
+    },
+    tr('settings.viewport.resetDesktop'),
+  );
+
   const el = h(
     'div',
     { class: 'vpt-section-card vpt-layout-device-card' },
-    h('h4', { class: 'vpt-section-title' }, tr('viewport.realWindowLabel')),
-    h('div', { class: 'vpt-device-win-row' }, mobileWinBtn, tabletWinBtn),
+    h('div', { class: 'vpt-field-row' }, h('h4', { class: 'vpt-section-title' }, tr('viewport.realWindowLabel')), desktopResetBtn),
+    h('div', { class: 'vpt-preset-row vpt-device-win-row' }, mobileWinBtn, tabletWinBtn),
     h('p', { class: 'vpt-note' }, tr('viewport.realWindowHint')),
-    h('label', { class: 'vpt-check' }, capsuleBox, h('span', {}, tr('popup.feat.floatingCapsule'))),
-    h('p', { class: 'vpt-note' }, tr('popup.feat.floatingCapsuleHint')),
+    ...(showCapsuleToggle ? [capsuleToggleRow, h('p', { class: 'vpt-note' }, tr('popup.feat.floatingCapsuleHint'))] : []),
   );
 
   function sync() {

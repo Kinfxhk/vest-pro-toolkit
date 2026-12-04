@@ -711,6 +711,17 @@ const ROWS = [
   ['partners.linkOnly', 'Link only', '連結直達', '連結直達', '链接直达', 'リンクのみ', '링크 전용'],
   ['partners.tag.Perps', 'Perps', 'Perps', 'Perps', 'Perps', 'Perps', 'Perps'],
   ['partners.tag.Futures', 'Futures', 'Futures', 'Futures', 'Futures', 'Futures', 'Futures'],
+
+  // ---- v1.2.8-beta.1: Categorized Settings Sub-Tabs & Module Groups ----
+  ['settings.tab.general', 'General', '一般', '一般', '常规', '一般', '일반'],
+  ['settings.tab.modules', 'Modules', '功能開關', '功能開關', '功能开关', '機能', '기능'],
+  ['settings.tab.chart', 'Chart', '圖表視覺', '圖表視覺', '图表视觉', 'チャート', '차트'],
+  ['settings.tab.support', 'Support', '支援與診斷', '支援與診斷', '支持与诊断', 'サポート', '지원/진단'],
+  ['settings.modules.core', 'Core Modules (Default ON)', '核心功能（預設開啟）', '核心功能（預設開啟）', '核心功能（默认开启）', 'コア機能（初期オン）', '핵심 기능 (기본 켜짐)'],
+  ['settings.modules.optional', 'Optional Modules (On Demand)', '進階選配（按需開啟）', '進階選配（按需開啟）', '进阶选配（按需开启）', '拡張機能（任意オン）', '선택 기능 (필요 시 켜기)'],
+  ['settings.support.toggles', 'Support & Updates', '支持與版本通知', '支持與版本通知', '支持与版本通知', '支援・アップデート', '후원 및 업데이트'],
+  ['settings.viewport.resetDesktop', 'Reset Desktop', '重設桌面模式', '重設桌面模式', '重置桌面模式', 'デスクトップに戻す', '데스크톱 초기화'],
+  ['settings.consent.title', 'Terms & Consent', '條款與授權', '條款與授權', '条款与授权', '規約・同意設定', '약관 및 동의'],
 ];
 
 function buildMessages(rows) {

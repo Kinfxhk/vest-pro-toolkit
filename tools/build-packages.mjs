@@ -78,6 +78,10 @@ function main() {
   if (!constantsSrc.includes(`EXT_VERSION = '${chromeManifest.version}'`)) {
     throw new Error(`Version mismatch: src/shared/constants.js EXT_VERSION does not match manifest.json (${chromeManifest.version})`);
   }
+  const versionTag = getReleaseTag(chromeManifest);
+  if (!constantsSrc.includes(`RELEASE_TAG = '${versionTag}'`)) {
+    throw new Error(`Version mismatch: src/shared/constants.js RELEASE_TAG does not match manifest.json (${versionTag})`);
+  }
   if (!firefoxManifest.browser_specific_settings?.gecko?.id) {
     throw new Error('manifest.firefox.json is missing browser_specific_settings.gecko.id');
   }
@@ -104,7 +108,6 @@ function main() {
     throw new Error('Manifest host_permissions changed unexpectedly; zero extra cross-site host permissions are allowed.');
   }
 
-  const versionTag = getReleaseTag(chromeManifest);
   const chromeDirName = 'vest-pro-toolkit-chrome';
   const firefoxDirName = 'vest-pro-toolkit-firefox';
   const chromeDir = join(DIST, chromeDirName);

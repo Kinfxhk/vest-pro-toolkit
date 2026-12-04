@@ -2230,17 +2230,17 @@ describe('manifest & project hygiene', () => {
     assert.match(bg, /MSG\.checkUpdate/);
   });
 
-  it('version bump consistency across manifests, package.json, popup.html, and constants (1.2.7 / v1.2.7-beta.1)', () => {
+  it('version bump consistency across manifests, package.json, popup.html, and constants (1.2.8 / v1.2.8-beta.1)', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
     const ff = JSON.parse(readFileSync(join(ROOT, 'manifest.firefox.json'), 'utf8'));
     const popupHtml = readFileSync(join(ROOT, 'src/popup/popup.html'), 'utf8');
-    assert.equal(manifest.version, '1.2.7');
-    assert.equal(manifest.version_name, '1.2.7-beta.1 (Public Beta)');
-    assert.equal(ff.version, '1.2.7');
-    assert.equal(pkg.version, '1.2.7');
-    assert.equal(constants.EXT_VERSION, '1.2.7');
-    assert.equal(constants.RELEASE_TAG, 'v1.2.7-beta.1');
-    assert.match(popupHtml, /v1\.2\.7-beta\.1/);
+    assert.equal(manifest.version, '1.2.8');
+    assert.equal(manifest.version_name, '1.2.8-beta.1 (Public Beta)');
+    assert.equal(ff.version, '1.2.8');
+    assert.equal(pkg.version, '1.2.8');
+    assert.equal(constants.EXT_VERSION, '1.2.8');
+    assert.equal(constants.RELEASE_TAG, 'v1.2.8-beta.1');
+    assert.match(popupHtml, /v1\.2\.8-beta\.1/);
     assert.ok(manifest.web_accessible_resources[0].resources.includes('src/content/vest-page-bridge.js'));
     assert.ok(ff.web_accessible_resources[0].resources.includes('src/content/vest-page-bridge.js'));
   });
@@ -6148,6 +6148,128 @@ describe('v1.2.7-beta.1: Copy Monitor Dynamic Island Hover/Pin UX, 260ms Leave G
     assert.doesNotMatch(cmSrc, /\.innerHTML\s*=/);
     assert.doesNotMatch(cmSrc, /insertAdjacentHTML/);
     assert.doesNotMatch(cmSrc, /navigator\.sendBeacon/);
+
+    const chromeManifest = JSON.parse(readFileSync(join(ROOT, 'manifest.json'), 'utf8'));
+    const ff = JSON.parse(readFileSync(join(ROOT, 'manifest.firefox.json'), 'utf8'));
+    const expectedHosts = [
+      'https://api.github.com/*',
+      'https://next.vestmarkets.com/*',
+      'https://propfirmsdrama.com/*',
+      'https://server-prod.hz.vestmarkets.com/*',
+    ];
+    assert.deepEqual([...chromeManifest.host_permissions].sort(), expectedHosts);
+    assert.deepEqual([...ff.host_permissions].sort(), expectedHosts);
+  });
+});
+
+// ====================================================================== v1.2.8-beta.1: Categorized Settings Sub-Tabs + Alignment Polish
+describe('v1.2.8-beta.1: Categorized 4-Tab Settings Sub-Tabs & Strict Alignment Polish', () => {
+  it('defines the 4 categorized Settings sub-tabs and remembers active sub-tab in memory while rejecting invalid IDs', () => {
+    assert.deepEqual(phase2Panels.SETTINGS_SUBTABS, ['general', 'modules', 'chart', 'support']);
+    assert.equal(phase2Panels.DEFAULT_SETTINGS_SUBTAB, 'general');
+    assert.deepEqual(
+      phase2Panels.SETTINGS_SUBTAB_DEFS.map((d) => [d.id, d.labelKey]),
+      [
+        ['general', 'settings.tab.general'],
+        ['modules', 'settings.tab.modules'],
+        ['chart', 'settings.tab.chart'],
+        ['support', 'settings.tab.support'],
+      ],
+    );
+    assert.equal(typeof phase2Panels.buildSettingsSubtabsBar, 'function');
+    assert.equal(typeof phase2Panels.buildToggleRow, 'function');
+    assert.equal(typeof phase2Panels.buildSliderField, 'function');
+
+    const st = phase2Panels.createSettingsSubtabState();
+    assert.equal(st.getActive(), 'general');
+    assert.equal(st.isValid('modules'), true);
+    assert.equal(st.isValid('unknown'), false);
+    assert.equal(st.setActive('chart'), 'chart');
+    assert.equal(st.getActive(), 'chart');
+    assert.equal(st.setActive('bogus'), 'chart');
+    assert.equal(st.setActive('support'), 'support');
+    assert.equal(st.getActive(), 'support');
+
+    const invalidInit = phase2Panels.createSettingsSubtabState('nope');
+    assert.equal(invalidInit.getActive(), 'general');
+  });
+
+  it('has complete 6-locale i18n parity for all v1.2.8 Settings sub-tab and group title keys', () => {
+    const v128Keys = [
+      'settings.tab.general',
+      'settings.tab.modules',
+      'settings.tab.chart',
+      'settings.tab.support',
+      'settings.modules.core',
+      'settings.modules.optional',
+      'settings.support.toggles',
+      'settings.viewport.resetDesktop',
+      'settings.consent.title',
+    ];
+    for (const loc of i18n.SUPPORTED_LOCALES) {
+      for (const k of v128Keys) {
+        const val = i18n.MESSAGES[loc]?.[k];
+        assert.ok(typeof val === 'string' && val.trim().length > 0, `Missing v1.2.8 i18n key ${k} for locale ${loc}`);
+      }
+    }
+    assert.equal(i18n.t('en', 'settings.tab.general'), 'General');
+    assert.equal(i18n.t('en', 'settings.tab.modules'), 'Modules');
+    assert.equal(i18n.t('en', 'settings.tab.chart'), 'Chart');
+    assert.equal(i18n.t('en', 'settings.tab.support'), 'Support');
+    assert.equal(i18n.t('zh-HK', 'settings.tab.general'), '一般');
+    assert.equal(i18n.t('zh-HK', 'settings.tab.modules'), '功能開關');
+    assert.equal(i18n.t('zh-HK', 'settings.tab.chart'), '圖表視覺');
+    assert.equal(i18n.t('zh-HK', 'settings.tab.support'), '支援與診斷');
+    assert.equal(i18n.t('zh-HK', 'settings.modules.core'), '核心功能（預設開啟）');
+    assert.equal(i18n.t('zh-HK', 'settings.modules.optional'), '進階選配（按需開啟）');
+  });
+
+  it('wires all 4 categorized Settings panes, Core/Optional module groups, Chart Visuals 2-line sliders, and Withdraw Consent in HUD', () => {
+    const p2Src = readFileSync(join(ROOT, 'src/content/phase2-panels.js'), 'utf8');
+    const rpSrc = readFileSync(join(ROOT, 'src/content/risk-panel.js'), 'utf8');
+
+    // Segmented sub-tab bar & 4 panes wired in risk-panel.js
+    assert.match(rpSrc, /createSettingsSubtabState/);
+    assert.match(rpSrc, /buildSettingsSubtabsBar/);
+    assert.match(rpSrc, /'data-settings-pane':\s*'general'/);
+    assert.match(rpSrc, /'data-settings-pane':\s*'modules'/);
+    assert.match(rpSrc, /'data-settings-pane':\s*'chart'/);
+    assert.match(rpSrc, /'data-settings-pane':\s*'support'/);
+    // Core & Optional module group headers + Withdraw Consent button
+    assert.match(rpSrc, /settings\.modules\.core/);
+    assert.match(rpSrc, /settings\.modules\.optional/);
+    assert.match(rpSrc, /buildWithdrawPatch/);
+    assert.match(rpSrc, /popup\.withdraw/);
+    // Chart Visuals uses dedicated 2-line slider blocks + equal-width preset row + toggle row
+    assert.match(p2Src, /vpt-settings-subtabs/);
+    assert.match(p2Src, /vpt-toggle-row/);
+    assert.match(p2Src, /vpt-slider-field/);
+    assert.match(p2Src, /vpt-preset-row/);
+    assert.match(p2Src, /settings\.viewport\.resetDesktop/);
+  });
+
+  it('enforces strict alignment CSS rules and zero innerHTML / zero telemetry / zero extra host_permissions invariants', () => {
+    const css = readFileSync(join(ROOT, 'src/content/styles.css'), 'utf8');
+    const p2Src = readFileSync(join(ROOT, 'src/content/phase2-panels.js'), 'utf8');
+    const rpSrc = readFileSync(join(ROOT, 'src/content/risk-panel.js'), 'utf8');
+
+    assert.match(css, /\.vpt-settings-subtabs\s*\{[\s\S]*display:\s*grid;[\s\S]*grid-template-columns:\s*repeat\(4,\s*1fr\);/);
+    assert.match(css, /\.vpt-field-row\s*\{[\s\S]*display:\s*flex;[\s\S]*align-items:\s*center;[\s\S]*justify-content:\s*space-between;[\s\S]*gap:\s*12px;/);
+    assert.match(css, /\.vpt-toggle-row\s*\{[\s\S]*display:\s*flex;[\s\S]*align-items:\s*center;[\s\S]*justify-content:\s*space-between;[\s\S]*gap:\s*12px;/);
+    assert.match(css, /\.vpt-toggle-label\s*\{[\s\S]*min-width:\s*0;/);
+    assert.match(css, /\.vpt-toggle-switch\s*\{[\s\S]*flex-shrink:\s*0;/);
+    assert.match(css, /\.vpt-slider-field\s*\{[\s\S]*display:\s*flex;[\s\S]*flex-direction:\s*column;/);
+    assert.match(css, /\.vpt-slider-head\s*\{[\s\S]*display:\s*flex;[\s\S]*justify-content:\s*space-between;[\s\S]*align-items:\s*center;/);
+    assert.match(css, /\.vpt-range\s*\{[\s\S]*width:\s*100%;[\s\S]*display:\s*block;[\s\S]*margin:\s*6px 0 2px;/);
+    assert.match(css, /\.vpt-input,\s*\.vpt-select\s*\{[\s\S]*width:\s*100%;[\s\S]*box-sizing:\s*border-box;/);
+    assert.match(css, /\.vpt-preset-row\s*\{[\s\S]*display:\s*grid;[\s\S]*grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(0,\s*1fr\)\);[\s\S]*gap:\s*6px;/);
+
+    for (const code of [p2Src, rpSrc]) {
+      assert.doesNotMatch(code, /\.innerHTML\s*=/);
+      assert.doesNotMatch(code, /insertAdjacentHTML/);
+      assert.doesNotMatch(code, /outerHTML/);
+      assert.doesNotMatch(code, /navigator\.sendBeacon/);
+    }
 
     const chromeManifest = JSON.parse(readFileSync(join(ROOT, 'manifest.json'), 'utf8'));
     const ff = JSON.parse(readFileSync(join(ROOT, 'manifest.firefox.json'), 'utf8'));
