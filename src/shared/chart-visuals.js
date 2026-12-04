@@ -15,6 +15,7 @@ export const DEFAULT_CHART_VISUALS = Object.freeze({
   markerStyle: 'arrow_price',
   showExecPrice: true,
   execPriceFontSize: 10,
+  execPriceBold: true,
   markerOpacity: 0.85,
   buyColor: '#22c55e',
   sellColor: '#f43f5e',
@@ -24,7 +25,7 @@ export const DEFAULT_CHART_VISUALS = Object.freeze({
 });
 
 export const CHART_VISUALS_BOUNDS = Object.freeze({
-  execPriceFontSize: Object.freeze({ min: 9, max: 13 }),
+  execPriceFontSize: Object.freeze({ min: 9, max: 22 }),
   markerOpacity: Object.freeze({ min: 0.25, max: 1.0 }),
   positionOpacity: Object.freeze({ min: 0.2, max: 1.0 }),
   lineOpacity: Object.freeze({ min: 0.15, max: 1.0 }),
@@ -69,6 +70,7 @@ export function normalizeChartVisuals(raw) {
   const execPriceFontSize = Math.round(
     clampNumber(r.execPriceFontSize, b.execPriceFontSize.min, b.execPriceFontSize.max, d.execPriceFontSize),
   );
+  const execPriceBold = typeof r.execPriceBold === 'boolean' ? r.execPriceBold : d.execPriceBold;
   const markerOpacity = Number(
     clampNumber(r.markerOpacity, b.markerOpacity.min, b.markerOpacity.max, d.markerOpacity).toFixed(4),
   );
@@ -88,6 +90,7 @@ export function normalizeChartVisuals(raw) {
     markerStyle,
     showExecPrice,
     execPriceFontSize,
+    execPriceBold,
     markerOpacity,
     buyColor,
     sellColor,
@@ -294,7 +297,8 @@ export function transformVestMarks(marks, cfg) {
   const fallbackMarks = [];
   const textAlpha = Math.min(1, Number((norm.markerOpacity + 0.1).toFixed(4)));
   const bgAlpha = Math.max(0.15, Number((norm.markerOpacity * 0.25).toFixed(4)));
-  const font = `600 ${norm.execPriceFontSize}px -apple-system, BlinkMacSystemFont, monospace`;
+  const weight = norm.execPriceBold ? '600 ' : '';
+  const font = `${weight}${norm.execPriceFontSize}px -apple-system, BlinkMacSystemFont, monospace`;
 
   for (const mark of list) {
     const parsed = parseVestMark(mark);

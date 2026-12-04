@@ -34,12 +34,16 @@
   const GATEWAY_ORIGIN = 'https://api-gateway.hz.vestmarkets.com';
   const ACCOUNT_TOKEN_TTL_MS = 4 * 60 * 1000; // 4 minutes RAM-only TTL
   const MAX_CHART_SNAPSHOT_BYTES = 120 * 1024; // 120 KB refuse-not-truncate ceiling
-  const FETCH_TIMEOUT_MS = 12000; // Prevent hung origFetch on Wi-Fi blip or OS sleep
+  const FETCH_TIMEOUT_MS = 18000; // Prevent hung origFetch on Wi-Fi blip or OS sleep
+  const SILENT_REFRESH_TIMEOUT_MS = 10000; // Bounded timeout for proactive /v3/auth/refresh
+  const SILENT_REFRESH_COOLDOWN_MS = 10000; // Cooldown so silent refresh never spams
 
   // Strictly private closure memory — never exposed on window or persisted.
   let tornDown = false;
   let primaryBearerToken = null;
   let lastObservedSubAccountId = null;
+  let silentRefreshInFlight = null;
+  let lastSilentRefreshAttemptAt = 0;
   const accountTokenCache = new Map(); // accountId -> { token: string, expiresAt: number }
 
   let accountLockState = {
@@ -238,10 +242,22 @@
   function isPrimarySessionPathname(pathname) {
     if (typeof pathname !== 'string') return false;
     return (
-      pathname === '/v3/auth/account-token' ||
+      pathname === '/v3/accounts' ||
+      pathname.startsWith('/v3/accounts/') ||
+      pathname.startsWith('/v3/auth/') ||
       pathname === '/v3/capital/accounts' ||
       pathname.startsWith('/v3/capital/accounts/') ||
       pathname.startsWith('/v3/user-state/')
+    );
+  }
+
+  function isPrimaryAuthRefreshPathname(pathname) {
+    if (typeof pathname !== 'string') return false;
+    return (
+      pathname === '/v3/auth/refresh' ||
+      pathname === '/v3/auth/session' ||
+      pathname === '/v3/auth/token' ||
+      pathname === '/v3/auth/login'
     );
   }
 
@@ -317,14 +333,33 @@
       const candidate =
         data.token ||
         data.accessToken ||
+        data.access_token ||
         data.accountToken ||
         data.jwt ||
         data.data?.token ||
         data.data?.accessToken ||
-        data.data?.jwt;
+        data.data?.access_token ||
+        data.data?.jwt ||
+        data.session?.accessToken ||
+        data.session?.token;
       return normalizeBearer(candidate);
     }
     return null;
+  }
+
+  function capturePrimaryTokenFromAuthResponse(respJson) {
+    if (tornDown) return false;
+    const bearer = extractTokenFromAuthResponse(respJson);
+    if (!bearer) return false;
+    // Strict sub-account guard: sub-account tokens can NEVER overwrite primaryBearerToken.
+    if (extractJwtAccountId(decodeJwtPayload(bearer))) return false;
+    if (isKnownAccountToken(bearer)) return false;
+    primaryBearerToken = bearer;
+    dispatchBridgeEvent('vpt:session-state', {
+      hasSession: true,
+      hasPrimarySession: true,
+    });
+    return true;
   }
 
   function normalizeLockId(val) {
@@ -422,7 +457,8 @@
       }
 
       const promise = origFetch(input, init);
-      if (action || parsed.pathname === '/v3/auth/account-token') {
+      const isAuthRefresh = isPrimaryAuthRefreshPathname(parsed.pathname);
+      if (action || parsed.pathname === '/v3/auth/account-token' || isAuthRefresh) {
         promise
           .then((res) => {
             if (tornDown || !res || typeof res.clone !== 'function') return;
@@ -435,6 +471,10 @@
             ])
               .then(([reqBody, respJson]) => {
                 if (tornDown) return;
+                if (isAuthRefresh && res.ok) {
+                  capturePrimaryTokenFromAuthResponse(respJson);
+                  return;
+                }
                 if (parsed.pathname === '/v3/auth/account-token' && reqBody && reqBody.accountId) {
                   const acctTok = extractTokenFromAuthResponse(respJson);
                   if (acctTok) {
@@ -502,7 +542,18 @@
     XMLHttpRequest.prototype.send = function vptPatchedXhrSend(body) {
       if (!tornDown) {
         const meta = xhrMeta.get(this);
-        if (meta && meta.method === 'POST') {
+        if (meta && isPrimaryAuthRefreshPathname(meta.pathname)) {
+          this.addEventListener(
+            'load',
+            () => {
+              if (tornDown) return;
+              if (this.status < 200 || this.status >= 300) return;
+              const respJson = parseJsonSafe(this.responseType === '' || this.responseType === 'text' ? this.responseText : this.response);
+              capturePrimaryTokenFromAuthResponse(respJson);
+            },
+            { once: true },
+          );
+        } else if (meta && meta.method === 'POST') {
           const action = MASTER_ORDER_ROUTES[meta.pathname] || null;
           const reqBody = action || meta.pathname === '/v3/auth/account-token' ? parseJsonSafe(body) : null;
           const reqAccountId =
@@ -596,9 +647,71 @@
     }
   }
 
-  async function getAccountToken(accountId, { forceRefresh = false } = {}) {
+  function readOptionalRefreshMetadata() {
+    const payload = {};
+    try {
+      if (typeof localStorage === 'undefined' || typeof localStorage.getItem !== 'function') return payload;
+      const raw = localStorage.getItem('vest-auth-session');
+      const parsed = parseJsonSafe(raw);
+      if (parsed && typeof parsed === 'object') {
+        const src = parsed.state && typeof parsed.state === 'object' ? parsed.state : parsed;
+        const refreshTokenId = src.refreshTokenId ?? parsed.refreshTokenId ?? null;
+        const deviceKeyId = src.deviceKeyId ?? parsed.deviceKeyId ?? null;
+        if (typeof refreshTokenId === 'string' && refreshTokenId.trim()) {
+          payload.refreshTokenId = refreshTokenId.trim();
+        }
+        if (typeof deviceKeyId === 'string' && deviceKeyId.trim()) {
+          payload.deviceKeyId = deviceKeyId.trim();
+        }
+      }
+    } catch {
+      /* ignore inaccessible storage */
+    }
+    return payload;
+  }
+
+  async function trySilentPrimaryRefresh() {
+    if (tornDown || !origFetch) return false;
+    if (silentRefreshInFlight) return silentRefreshInFlight;
+    const now = Date.now();
+    if (now - lastSilentRefreshAttemptAt < SILENT_REFRESH_COOLDOWN_MS) {
+      return false;
+    }
+    lastSilentRefreshAttemptAt = now;
+
+    silentRefreshInFlight = (async () => {
+      try {
+        const payload = readOptionalRefreshMetadata();
+        const res = await fetchWithTimeout(
+          `${GATEWAY_ORIGIN}/v3/auth/refresh`,
+          {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          },
+          SILENT_REFRESH_TIMEOUT_MS,
+        );
+        if (tornDown || !res || !res.ok) return false;
+        const text = await res.text();
+        const parsed = parseJsonSafe(text);
+        return capturePrimaryTokenFromAuthResponse(parsed);
+      } catch {
+        return false;
+      } finally {
+        silentRefreshInFlight = null;
+      }
+    })();
+
+    return silentRefreshInFlight;
+  }
+
+  async function getAccountToken(accountId, { forceRefresh = false, allowSilentRefresh = true } = {}) {
     if (tornDown) throw new Error('BRIDGE_TORN_DOWN');
-    if (!primaryBearerToken) throw new Error('NO_VEST_SESSION');
+    if (!primaryBearerToken) {
+      const refreshed = allowSilentRefresh ? await trySilentPrimaryRefresh() : false;
+      if (!refreshed || !primaryBearerToken) throw new Error('NO_VEST_SESSION');
+    }
     if (!accountId) return primaryBearerToken;
     const key = String(accountId);
     const cached = accountTokenCache.get(key);
@@ -620,6 +733,12 @@
       if (res.status === 401) {
         primaryBearerToken = null;
         accountTokenCache.clear();
+        if (allowSilentRefresh) {
+          const refreshed = await trySilentPrimaryRefresh();
+          if (refreshed && primaryBearerToken) {
+            return getAccountToken(accountId, { forceRefresh: true, allowSilentRefresh: false });
+          }
+        }
       }
       throw new Error(`ACCOUNT_TOKEN_HTTP_${res.status}`);
     }
@@ -714,13 +833,16 @@
       reply(reqId, { ok: false, status: 400, data: null, error: 'UNSUPPORTED_OP' });
       return;
     }
-    if (!primaryBearerToken) {
-      reply(reqId, { ok: false, status: 401, data: null, error: 'NO_VEST_SESSION' });
-      return;
-    }
     if (!origFetch) {
       reply(reqId, { ok: false, status: 500, data: null, error: 'FETCH_UNAVAILABLE' });
       return;
+    }
+    if (!primaryBearerToken) {
+      const refreshed = await trySilentPrimaryRefresh();
+      if (!refreshed || !primaryBearerToken) {
+        reply(reqId, { ok: false, status: 401, data: null, error: 'NO_VEST_SESSION' });
+        return;
+      }
     }
 
     const accountId = payload && payload.accountId ? String(payload.accountId) : null;
@@ -759,10 +881,18 @@
         accountTokenCache.delete(accountId);
         res = await doRequest(true);
       }
-      // Evict stale primary & sub-account tokens immediately on primary-session 401 so next Vest API call re-captures fresh session
+      // Evict stale primary & sub-account tokens on primary-session 401 and attempt silent refresh + 1 retry
       if (res.status === 401 && !(spec.useAccountToken && accountId)) {
         primaryBearerToken = null;
         accountTokenCache.clear();
+        const refreshed = await trySilentPrimaryRefresh();
+        if (refreshed && primaryBearerToken) {
+          res = await doRequest(false);
+          if (res.status === 401) {
+            primaryBearerToken = null;
+            accountTokenCache.clear();
+          }
+        }
       }
       const rawText = await res.text();
       const parsed = parseJsonSafe(rawText);
@@ -808,7 +938,7 @@
         return;
       }
       const errMsg = scrubErrorMessage(err && err.message ? err.message : err);
-      const status = errMsg === 'ACCOUNT_TOKEN_HTTP_401' ? 401 : 0;
+      const status = errMsg === 'ACCOUNT_TOKEN_HTTP_401' || errMsg === 'NO_VEST_SESSION' ? 401 : 0;
       reply(reqId, { ok: false, status, data: null, error: errMsg });
     }
   }
@@ -841,6 +971,7 @@
     markerStyle: 'arrow_price',
     showExecPrice: true,
     execPriceFontSize: 10,
+    execPriceBold: true,
     markerOpacity: 0.85,
     buyColor: '#22c55e',
     sellColor: '#f43f5e',
@@ -913,7 +1044,8 @@
     return {
       markerStyle: CV_VALID_STYLES.includes(r.markerStyle) ? r.markerStyle : CV_DEFAULTS.markerStyle,
       showExecPrice: typeof r.showExecPrice === 'boolean' ? r.showExecPrice : CV_DEFAULTS.showExecPrice,
-      execPriceFontSize: Math.round(cvClamp(r.execPriceFontSize, 9, 13, CV_DEFAULTS.execPriceFontSize)),
+      execPriceFontSize: Math.round(cvClamp(r.execPriceFontSize, 9, 22, CV_DEFAULTS.execPriceFontSize)),
+      execPriceBold: typeof r.execPriceBold === 'boolean' ? r.execPriceBold : CV_DEFAULTS.execPriceBold,
       markerOpacity: Number(cvClamp(r.markerOpacity, 0.25, 1.0, CV_DEFAULTS.markerOpacity).toFixed(4)),
       buyColor: cvNormalizeHex(r.buyColor, CV_DEFAULTS.buyColor),
       sellColor: cvNormalizeHex(r.sellColor, CV_DEFAULTS.sellColor),
@@ -1197,7 +1329,8 @@
     if (!chart || typeof chart.createExecutionShape !== 'function') return false;
     clearCustomExecutionShapes();
     const textAlpha = Math.min(1, Number((cfg.markerOpacity + 0.1).toFixed(4)));
-    const font = `600 ${cfg.execPriceFontSize}px -apple-system, BlinkMacSystemFont, monospace`;
+    const weight = cfg.execPriceBold ? 'bold ' : '';
+    const font = `${weight}${cfg.execPriceFontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
 
     try {
       for (const mark of marks) {
@@ -1653,6 +1786,8 @@
     // Clear all RAM-only tokens and state immediately
     primaryBearerToken = null;
     lastObservedSubAccountId = null;
+    silentRefreshInFlight = null;
+    lastSilentRefreshAttemptAt = 0;
     accountTokenCache.clear();
     accountLockState = { enabled: false, lockedAccountId: null, currentAccountId: null, blockOnMismatch: false };
 

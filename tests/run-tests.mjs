@@ -2667,7 +2667,19 @@ describe('v1.0.0-beta.1: vest-live-adapter endpoints, payload mapping, account-t
       ['vest-page-bridge.js', bridgeCode],
       ['vest-live-adapter.js', adapterCode],
     ]) {
-      assert.ok(!/localStorage|sessionStorage|chrome\.storage|browser\.storage|indexedDB|document\.cookie/i.test(code), `${name}: must NEVER access persistent storage or cookies`);
+      if (name === 'vest-page-bridge.js') {
+        assert.ok(
+          !/localStorage\.(?:setItem|removeItem|clear)|sessionStorage|chrome\.storage|browser\.storage|indexedDB|document\.cookie/i.test(code),
+          `${name}: must NEVER write to persistent storage or touch cookies`,
+        );
+        // Any localStorage reference in vest-page-bridge.js is strictly read-only for Vest's 'vest-auth-session' metadata
+        for (const m of code.matchAll(/localStorage\.([a-zA-Z0-9_$]+)\s*\(([^)]*)\)/g)) {
+          assert.equal(m[1], 'getItem', `${name}: only localStorage.getItem is permitted`);
+          assert.match(m[2], /'vest-auth-session'/, `${name}: only 'vest-auth-session' metadata may be read`);
+        }
+      } else {
+        assert.ok(!/localStorage|sessionStorage|chrome\.storage|browser\.storage|indexedDB|document\.cookie/i.test(code), `${name}: must NEVER access persistent storage or cookies`);
+      }
       assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML/.test(code), `${name}: must NEVER use innerHTML`);
       assert.ok(!/console\.(?:log|debug|info|warn|error)\(/.test(code), `${name}: must NEVER log tokens/requests to console`);
       assert.ok(!/window\.[a-zA-Z0-9_$]*token/i.test(code), `${name}: must NEVER expose tokens on window`);
@@ -3337,6 +3349,7 @@ describe('v1.2.0-beta.1: chart-visuals.js (color alpha, mark parsing, transforms
       markerStyle: 'arrow_price',
       showExecPrice: true,
       execPriceFontSize: 10,
+      execPriceBold: true,
       markerOpacity: 0.85,
       buyColor: '#22c55e',
       sellColor: '#f43f5e',
@@ -3374,7 +3387,12 @@ describe('v1.2.0-beta.1: chart-visuals.js (color alpha, mark parsing, transforms
       positionPlacement: 'default',
       markerStyle: 'mini_dot',
     });
-    assert.equal(clampedHigh.execPriceFontSize, 13);
+    assert.equal(clampedHigh.execPriceFontSize, 22);
+    assert.equal(CV.CHART_VISUALS_BOUNDS.execPriceFontSize.max, 22);
+    assert.equal(CV.DEFAULT_CHART_VISUALS.execPriceBold, true);
+    assert.equal(CV.normalizeChartVisuals({ execPriceBold: false }).execPriceBold, false);
+    assert.equal(CV.normalizeChartVisuals({ execPriceBold: true }).execPriceBold, true);
+    assert.equal(CV.normalizeChartVisuals({ execPriceBold: 'invalid' }).execPriceBold, true);
     assert.equal(clampedHigh.markerOpacity, 1);
     assert.equal(clampedHigh.positionOpacity, 1);
     assert.equal(clampedHigh.lineOpacity, 1);
@@ -3414,6 +3432,7 @@ describe('v1.2.0-beta.1: chart-visuals.js (color alpha, mark parsing, transforms
       'cv.style.default_bs',
       'cv.style.hidden',
       'cv.execPriceFontSize',
+      'cv.execPriceBold',
       'cv.markerOpacity',
       'cv.positionOpacity',
       'cv.preset.translucent',
@@ -3451,7 +3470,14 @@ describe('v1.2.0-beta.1: chart-visuals.js (color alpha, mark parsing, transforms
       ['vest-page-bridge.js', bridgeCode],
     ]) {
       assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML/.test(code), `${name}: must never use innerHTML`);
-      assert.ok(!/localStorage|sessionStorage|chrome\.storage|browser\.storage|indexedDB|document\.cookie/i.test(code), `${name}: must never touch storage/cookies`);
+      if (name === 'vest-page-bridge.js') {
+        assert.ok(
+          !/localStorage\.(?:setItem|removeItem|clear)|sessionStorage|chrome\.storage|browser\.storage|indexedDB|document\.cookie/i.test(code),
+          `${name}: must never write storage or touch cookies`,
+        );
+      } else {
+        assert.ok(!/localStorage|sessionStorage|chrome\.storage|browser\.storage|indexedDB|document\.cookie/i.test(code), `${name}: must never touch storage/cookies`);
+      }
       assert.ok(!/sendBeacon|new WebSocket|EventSource|gtag|sentry|mixpanel/i.test(code), `${name}: zero telemetry`);
     }
   });
@@ -7441,10 +7467,10 @@ describe('PnL polling reliability: bridge AbortController timeout, 401 eviction 
     );
   });
 
-  it('vest-page-bridge.js wraps origFetch with AbortController 12s timeout (returns 408 REQUEST_TIMEOUT) and evicts tokens on primary 401', async () => {
+  it('vest-page-bridge.js wraps origFetch with AbortController 18s timeout (returns 408 REQUEST_TIMEOUT) and evicts tokens on primary 401', async () => {
     const bridgeSrc = readFileSync(join(ROOT, 'src/content/vest-page-bridge.js'), 'utf8');
     assert.match(bridgeSrc, /new AbortController\(\)/);
-    assert.match(bridgeSrc, /FETCH_TIMEOUT_MS\s*=\s*12000/);
+    assert.match(bridgeSrc, /FETCH_TIMEOUT_MS\s*=\s*18000/);
     assert.match(bridgeSrc, /REQUEST_TIMEOUT/);
     assert.match(bridgeSrc, /status:\s*408/);
     assert.doesNotMatch(bridgeSrc, /\.innerHTML\s*=/);
@@ -7620,5 +7646,332 @@ describe('PnL polling reliability: bridge AbortController timeout, 401 eviction 
     const statusRecaptured = responses.find((r) => r.reqId === 'req-status-recaptured');
     assert.equal(statusRecaptured.data.hasSession, true);
     assert.equal(statusRecaptured.data.hasPrimarySession, true);
+  });
+
+  it('vest-page-bridge.js captures refreshed primary JWTs from Fetch/XHR auth responses, silently refreshes on 401/missing session, and enforces bold/22px chart font', async () => {
+    const bridgeSrc = readFileSync(join(ROOT, 'src/content/vest-page-bridge.js'), 'utf8');
+    const adapterSrc = readFileSync(join(ROOT, 'src/content/vest-live-adapter.js'), 'utf8');
+    const panelSrc = readFileSync(join(ROOT, 'src/content/phase2-panels.js'), 'utf8');
+
+    assert.match(adapterSrc, /DEFAULT_BRIDGE_TIMEOUT_MS\s*=\s*20_000/);
+    assert.match(panelSrc, /max:\s*22/);
+    assert.match(panelSrc, /cv\.execPriceBold/);
+
+    // Expanded primary route classifier parity in vest-live-adapter.js
+    const makeJwtLocal = (obj) => `Bearer hdr.${Buffer.from(JSON.stringify(obj)).toString('base64url')}.sig`;
+    const pTok1 = makeJwtLocal({ sub: 'u-primary-1' });
+    const pTok2 = makeJwtLocal({ sub: 'u-primary-2' });
+    const pTok3 = makeJwtLocal({ sub: 'u-primary-3' });
+    const pTok4 = makeJwtLocal({ sub: 'u-primary-4' });
+    const subTok = makeJwtLocal({ sub: 'u-primary-1', accountId: 'sub-55' });
+
+    assert.equal(vestLiveAdapter.classifyBearerToken(pTok1, '/v3/accounts').canUpdatePrimary, true);
+    assert.equal(vestLiveAdapter.classifyBearerToken(pTok1, '/v3/accounts/123').canUpdatePrimary, true);
+    assert.equal(vestLiveAdapter.classifyBearerToken(pTok1, '/v3/auth/refresh').canUpdatePrimary, true);
+    assert.equal(vestLiveAdapter.classifyBearerToken(subTok, '/v3/accounts').canUpdatePrimary, false);
+    assert.equal(vestLiveAdapter.classifyBearerToken(subTok, '/v3/auth/refresh').canUpdatePrimary, false);
+
+    // Boot VM with Fetch + XHR + read-only localStorage metadata + TradingView mock
+    const nonce = vestLiveAdapter.generateBridgeNonce();
+    const listeners = new Map();
+    const responses = [];
+    const sessionEvents = [];
+    const refreshCalls = [];
+    const accountCallAuthHeaders = [];
+    let activeValidPrimary = pTok2;
+    let nextRefreshToken = pTok3;
+    let refreshShouldFail = false;
+
+    class FakeCustomEvent {
+      constructor(type, init = {}) {
+        this.type = type;
+        this.detail = init.detail;
+      }
+    }
+
+    class FakeXHR {
+      constructor() {
+        this._listeners = new Map();
+        this.status = 0;
+        this.responseType = '';
+        this.responseText = '';
+        this.response = null;
+      }
+      open(method, url) {
+        this._method = method;
+        this._url = url;
+      }
+      setRequestHeader() {}
+      addEventListener(type, fn) {
+        if (!this._listeners.has(type)) this._listeners.set(type, []);
+        this._listeners.get(type).push(fn);
+      }
+      send() {
+        for (const fn of this._listeners.get('load') || []) fn.call(this);
+      }
+    }
+
+    const fakeLocalStorage = {
+      getItem(k) {
+        if (k === 'vest-auth-session') {
+          return JSON.stringify({ refreshTokenId: 'rt-123', deviceKeyId: 'dk-456' });
+        }
+        return null;
+      },
+    };
+
+    const win = {
+      location: { origin: 'https://next.vestmarkets.com', pathname: '/trade/BTC-PERP' },
+      history: { pushState() {}, replaceState() {} },
+      fetch: async (url, init = {}) => {
+        const u = new URL(url, 'https://next.vestmarkets.com');
+        if (u.pathname === '/v3/auth/refresh') {
+          refreshCalls.push({ init, body: init.body ? JSON.parse(init.body) : null });
+          if (refreshShouldFail) {
+            return {
+              ok: false,
+              status: 401,
+              clone() { return this; },
+              async text() { return JSON.stringify({ error: 'REFRESH_EXPIRED' }); },
+              async json() { return { error: 'REFRESH_EXPIRED' }; },
+            };
+          }
+          const bodyObj = { accessToken: nextRefreshToken.replace(/^Bearer\s+/i, '') };
+          return {
+            ok: true,
+            status: 200,
+            clone() { return this; },
+            async text() { return JSON.stringify(bodyObj); },
+            async json() { return bodyObj; },
+          };
+        }
+        if (u.pathname === '/v3/auth/account-token') {
+          const auth = init.headers?.Authorization || '';
+          if (auth !== activeValidPrimary) {
+            return {
+              ok: false,
+              status: 401,
+              clone() { return this; },
+              async text() { return JSON.stringify({ error: 'EXPIRED_PRIMARY' }); },
+              async json() { return { error: 'EXPIRED_PRIMARY' }; },
+            };
+          }
+          const acctResp = { accountToken: subTok.replace(/^Bearer\s+/i, '') };
+          return {
+            ok: true,
+            status: 200,
+            clone() { return this; },
+            async text() { return JSON.stringify(acctResp); },
+            async json() { return acctResp; },
+          };
+        }
+        if (u.pathname === '/v3/capital/accounts/active') {
+          const auth = init.headers?.Authorization || '';
+          accountCallAuthHeaders.push(auth);
+          if (auth !== activeValidPrimary) {
+            return {
+              ok: false,
+              status: 401,
+              clone() { return this; },
+              async text() { return JSON.stringify({ error: 'TOKEN_EXPIRED' }); },
+              async json() { return { error: 'TOKEN_EXPIRED' }; },
+            };
+          }
+          return {
+            ok: true,
+            status: 200,
+            clone() { return this; },
+            async text() { return JSON.stringify({ accounts: [{ id: 'acc-1' }] }); },
+            async json() { return { accounts: [{ id: 'acc-1' }] }; },
+          };
+        }
+        if (u.pathname === '/v3/positions/opened') {
+          return {
+            ok: true,
+            status: 200,
+            clone() { return this; },
+            async text() { return JSON.stringify({ positions: [] }); },
+            async json() { return { positions: [] }; },
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          clone() { return this; },
+          async text() { return JSON.stringify({}); },
+          async json() { return {}; },
+        };
+      },
+      CustomEvent: FakeCustomEvent,
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        listeners.get(type)?.delete(fn);
+      },
+      dispatchEvent(ev) {
+        if (ev.type === 'vpt:api-response') responses.push(JSON.parse(ev.detail));
+        if (ev.type === 'vpt:session-state') sessionEvents.push(JSON.parse(ev.detail));
+        for (const fn of [...(listeners.get(ev.type) || [])]) fn(ev);
+        return true;
+      },
+    };
+    win.window = win;
+
+    const doc = {
+      documentElement: { dataset: {} },
+      currentScript: { dataset: { vptNonce: nonce }, removeAttribute() {} },
+      querySelectorAll: () => [],
+    };
+
+    let fakeNow = 1_700_000_000_000;
+    const FakeDate = class extends Date {
+      static now() { return fakeNow; }
+    };
+
+    vm.runInNewContext(
+      bridgeSrc,
+      {
+        window: win,
+        document: doc,
+        localStorage: fakeLocalStorage,
+        XMLHttpRequest: FakeXHR,
+        CustomEvent: FakeCustomEvent,
+        AbortController,
+        URL,
+        Headers,
+        TextEncoder,
+        atob,
+        Map,
+        Set,
+        WeakMap,
+        Symbol,
+        Promise,
+        Date: FakeDate,
+        Math,
+        JSON,
+        Object,
+        Array,
+        Number,
+        String,
+        Boolean,
+        RegExp,
+        Error,
+        setInterval,
+        clearInterval,
+        setTimeout,
+        clearTimeout,
+      },
+      { filename: 'vest-page-bridge.js' },
+    );
+
+    const sendReq = (reqId, op, payload = {}) => {
+      win.dispatchEvent(
+        new FakeCustomEvent('vpt:api-request', {
+          detail: JSON.stringify({ reqId, op, nonce, payload }),
+        }),
+      );
+    };
+
+    // 1. Passive Fetch capture on /v3/auth/refresh response stores primary token & emits vpt:session-state
+    nextRefreshToken = pTok1;
+    await win.fetch('https://api-gateway.hz.vestmarkets.com/v3/auth/refresh', { method: 'POST' });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.ok(sessionEvents.some((e) => e.hasSession === true && e.hasPrimarySession === true));
+
+    // 2. Primary request with stale pTok1 -> gets 401 -> trySilentPrimaryRefresh() fetches pTok2 using vest-auth-session metadata & retries automatically!
+    activeValidPrimary = pTok2;
+    nextRefreshToken = pTok2;
+    refreshCalls.length = 0;
+    sendReq('req-401-recover', 'get-active-accounts');
+    await new Promise((r) => setTimeout(r, 20));
+    const recResp = responses.find((r) => r.reqId === 'req-401-recover');
+    assert.ok(recResp && recResp.ok === true, 'Expected 401 auto-refresh + retry to succeed');
+    assert.equal(recResp.status, 200);
+    assert.equal(refreshCalls.length, 1);
+    assert.equal(refreshCalls[0].init.credentials, 'include');
+    assert.deepEqual(refreshCalls[0].body, { refreshTokenId: 'rt-123', deviceKeyId: 'dk-456' });
+    assert.deepEqual(accountCallAuthHeaders.slice(-2), [pTok1, pTok2]);
+
+    // 3. Advance past 10s cooldown -> sub-account token exchange hits 401 on expired primary -> silently refreshes to pTok3 and succeeds!
+    fakeNow += 15_000;
+    activeValidPrimary = pTok3;
+    nextRefreshToken = pTok3;
+    sendReq('req-subacct-401-recover', 'get-opened-positions', { accountId: 'sub-55' });
+    await new Promise((r) => setTimeout(r, 20));
+    const subResp = responses.find((r) => r.reqId === 'req-subacct-401-recover');
+    assert.ok(subResp && subResp.ok === true, 'Expected getAccountToken 401 silent refresh + retry to succeed');
+    assert.equal(refreshCalls.length, 2);
+
+    // 4. Passive XHR capture on /v3/auth/session response updates primaryBearerToken cleanly
+    const xhr = new FakeXHR();
+    xhr.open('GET', 'https://api-gateway.hz.vestmarkets.com/v3/auth/session');
+    xhr.status = 200;
+    xhr.responseText = JSON.stringify({ token: pTok4.replace(/^Bearer\s+/i, '') });
+    xhr.send();
+    activeValidPrimary = pTok4;
+    sendReq('req-after-xhr', 'get-active-accounts');
+    await new Promise((r) => setTimeout(r, 20));
+    const xhrResp = responses.find((r) => r.reqId === 'req-after-xhr');
+    assert.ok(xhrResp && xhrResp.ok === true);
+    assert.equal(accountCallAuthHeaders.at(-1), pTok4);
+
+    // 5. Chart Visuals renderArrowExecutions respects execPriceFontSize up to 22px and execPriceBold (true -> 'bold 20px ...', false -> '20px ...')
+    const appliedFonts = [];
+    const mockChart = {
+      createExecutionShape() {
+        return {
+          setDirection() {},
+          setTime() {},
+          setPrice() {},
+          setArrowColor() {},
+          setTextColor() {},
+          setFont(f) { appliedFonts.push(f); },
+          setText() {},
+          setArrowHeight() {},
+          setArrowSpacing() {},
+          setTooltip() {},
+          remove() {},
+        };
+      },
+      clearMarks() {},
+      refreshMarks() {
+        win.tvWidget._options.datafeed.getMarks({}, 0, 0, () => {}, '15');
+      },
+    };
+    win.tvWidget = {
+      activeChart: () => mockChart,
+      _options: {
+        datafeed: {
+          getBars() {},
+          getMarks(_s, _f, _t, cb) {
+            cb([{ id: 'e1', time: 1733300000, label: 'B', text: 'Bought 1 BTC at $95,000' }]);
+          },
+        },
+      },
+    };
+
+    win.dispatchEvent(
+      new FakeCustomEvent('vpt:chart-visuals', {
+        detail: JSON.stringify({
+          nonce,
+          enabled: true,
+          config: { markerStyle: 'arrow_price', showExecPrice: true, execPriceFontSize: 20, execPriceBold: true },
+        }),
+      }),
+    );
+    assert.equal(appliedFonts.at(-1), 'bold 20px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif');
+
+    win.dispatchEvent(
+      new FakeCustomEvent('vpt:chart-visuals', {
+        detail: JSON.stringify({
+          nonce,
+          enabled: true,
+          config: { markerStyle: 'arrow_price', showExecPrice: true, execPriceFontSize: 22, execPriceBold: false },
+        }),
+      }),
+    );
+    assert.equal(appliedFonts.at(-1), '22px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif');
   });
 });

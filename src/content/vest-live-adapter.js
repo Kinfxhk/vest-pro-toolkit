@@ -10,7 +10,7 @@ import { normalizeSide, toNum } from '../shared/risk-math.js';
 import { SYMBOL_META, normalizeWatchlistSymbol } from '../shared/watchlist-presets.js';
 
 export const VEST_GATEWAY_ORIGIN = URLS.apiGateway;
-const DEFAULT_BRIDGE_TIMEOUT_MS = 15_000;
+const DEFAULT_BRIDGE_TIMEOUT_MS = 20_000;
 
 // Private closure state inside the isolated content-script world.
 let activeBridgeNonce = null;
@@ -110,7 +110,9 @@ export function classifyBearerToken(bearer, pathname) {
   }
   const isPrimaryRoute =
     typeof pathname === 'string' &&
-    (pathname === '/v3/auth/account-token' ||
+    (pathname === '/v3/accounts' ||
+      pathname.startsWith('/v3/accounts/') ||
+      pathname.startsWith('/v3/auth/') ||
       pathname === '/v3/capital/accounts' ||
       pathname.startsWith('/v3/capital/accounts/') ||
       pathname.startsWith('/v3/user-state/'));

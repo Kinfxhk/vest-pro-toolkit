@@ -611,12 +611,12 @@ export function buildChartVisualsSection({ getSettings, saveSettings }) {
 
   const styleSel = select(styleOptions, cfg().markerStyle, (v) => patchCfg({ markerStyle: v }));
 
-  // Execution price font size (9px - 13px) — dedicated 2-line slider block
+  // Execution price font size (9px - 22px) — dedicated 2-line slider block
   const { el: fontFieldEl, range: fontRange, valEl: fontValEl } = buildSliderField({
     label: tr('cv.execPriceFontSize'),
     valueText: `${cfg().execPriceFontSize}px`,
     min: 9,
-    max: 13,
+    max: 22,
     step: 1,
     value: cfg().execPriceFontSize,
     onInput: (raw) => {
@@ -624,6 +624,11 @@ export function buildChartVisualsSection({ getSettings, saveSettings }) {
       fontValEl.textContent = `${px}px`;
       patchCfg({ execPriceFontSize: px });
     },
+  });
+
+  // Execution price bold toggle right under the font size slider
+  const { row: execBoldRow, input: execBoldBox } = buildToggleRow(tr('cv.execPriceBold'), cfg().execPriceBold, (checked) => {
+    patchCfg({ execPriceBold: checked });
   });
 
   // Marker opacity (25% - 100%) — dedicated 2-line slider block
@@ -701,6 +706,7 @@ export function buildChartVisualsSection({ getSettings, saveSettings }) {
     { class: 'vpt-cv-controls' },
     field(tr('cv.markerStyle'), styleSel),
     fontFieldEl,
+    execBoldRow,
     markerOpFieldEl,
     h(
       'div',
@@ -736,6 +742,8 @@ export function buildChartVisualsSection({ getSettings, saveSettings }) {
     fontRange.value = String(c.execPriceFontSize);
     fontRange.disabled = !enabled || c.markerStyle !== 'arrow_price';
     fontValEl.textContent = `${c.execPriceFontSize}px`;
+    execBoldBox.checked = c.execPriceBold !== false;
+    execBoldBox.disabled = !enabled || c.markerStyle !== 'arrow_price';
     const mPct = Math.round(c.markerOpacity * 100);
     markerOpRange.value = String(mPct);
     markerOpRange.disabled = !enabled || c.markerStyle === 'default_bs' || c.markerStyle === 'hidden';

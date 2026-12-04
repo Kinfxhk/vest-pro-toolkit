@@ -684,6 +684,7 @@ const ROWS = [
   ['cv.style.default_bs', 'Vest Native B/S', 'Vest 原生 B/S', 'Vest 原生 B/S', 'Vest 原生 B/S', 'Vest 標準 B/S', 'Vest 기본 B/S'],
   ['cv.style.hidden', 'Hidden', '隱藏', '隱藏', '隐藏', '非表示', '숨기기'],
   ['cv.execPriceFontSize', 'Execution price font size', '成交價細字大小', '成交價細字大小', '成交价小字大小', '約定価格フォントサイズ', '체결가 글꼴 크기'],
+  ['cv.execPriceBold', 'Bold execution price', '成交價位粗體（Bold）', '成交價位粗體（Bold）', '成交价位粗体（Bold）', '約定価格を太字（Bold）', '체결가 굵게 (Bold)'],
   ['cv.markerOpacity', 'Marker opacity', '標記透明度', '標記透明度', '标记透明度', 'マーカー不透明度', '마커 불투명도'],
   ['cv.positionOpacity', 'Active Position / Order tag opacity', '持倉／掛單標籤透明度', '持倉／委託標籤透明度', '持仓／挂单标签透明度', '建玉・注文タグ不透明度', '포지션/주문 태그 불투명도'],
   ['cv.preset.translucent', '35% Translucent', '35% 通透', '35% 通透', '35% 通透', '35% 透過', '35% 반투명'],
