@@ -1,7 +1,43 @@
+<div align="center">
+
+<img src="docs/screenshots/hero-banner.png" alt="Vest Pro Toolkit Public Beta Hero Banner" width="100%" />
+
 # Vest Pro Toolkit — Public Beta 公測版 (by KINFX / Propfirms Drama)
 
-> **🧪 公測版本聲明（Public Beta · 非正式版）**
+**免費、開源、零遙測的 Vest Markets 多功能交易助手與中文跟單監控套件**
+*Free, Open-Source, Zero-Telemetry Multi-Language Toolkit & Copy Monitor for [Vest Markets](https://next.vestmarkets.com/)*
+
+`Public Beta v0.9.0-beta.1` · `Chrome Manifest V3` · `MIT License` · `Zero Telemetry` · `142/142 Tests Passing` · `6 Locales`
+
+</div>
+
+---
+
+> **公測版本聲明｜Public Beta Notice（非正式版）**
 > 本版本為 **v0.9.0-beta.1 公測版（非正式發行版）**。核心計算、繁中／多語系翻譯、Red Folder 橫幅、主題與視窗切換、自選組合與跟單監控 UI 已開放測試；Auto-BE 與 Trade Copier 預設為 **Dry-Run 模擬測試模式**，實盤串接仍在測試階段。歡迎試用並透過 GitHub Issues 回報建議，任何實盤交易操作均須由使用者自行核對並承擔風險。
+>
+> *This is **v0.9.0-beta.1 Public Beta (non-final release)** by **KINFX / Propfirms Drama** (codename Project Usurper). Auto-BE and Trade Copier default to Dry-Run simulation mode.*
+
+---
+
+## 介面實覽 / Interface Preview
+
+### 1. 零遮擋交易工作區：Red Folder 倒數 ＋ 止蝕風險計算器 ＋ 獨立跟單監控台
+*Zero-obstruction trading layout: Red Folder countdown bar, Pre-Trade Stop-Loss Risk Calculator HUD, and independent Multi-Account Copy Monitor.*
+
+<img src="docs/screenshots/01-overview-hud-copy-redfolder.png" alt="Red Folder Bar, Risk Calculator HUD, and Floating Copy Monitor" width="100%" />
+
+### 2. 一鍵 Watchlist 預設包 ＋ 6 語言 / 5 主題 / 桌面・平板・手機切換 ＋ 浮動膠囊
+*One-Click Watchlist Presets, 6 Languages, 5 Visual Themes, Desktop/Tablet/Mobile Switcher (`Alt+V`), and Docked Floating Capsule.*
+
+<img src="docs/screenshots/02-watchlist-settings-capsule.png" alt="Watchlist Presets, Quick Settings Panel, and Docked Capsule" width="100%" />
+
+### 3. 首次強制條款彈窗 ＋ 透明 `LQKINFX` 還原提示 ＋ 三層免費公告翻譯
+*First-Run Terms & Consent Modal, Transparent `LQKINFX` Undo Toast, and 3-Tier Free Announcement Translator.*
+
+<img src="docs/screenshots/03-consent-coupon-news-translate.png" alt="Consent Modal, Transparent Coupon Undo Toast, and 3-Tier News Translator" width="100%" />
+
+---
 
 專為 [Vest Markets](https://next.vestmarkets.com/) 交易者打造的開源 Chrome 擴充功能（Manifest V3，開發代號 *Project Usurper*）。
 100% 原生 Vanilla ES Module 架構：**無需打包（No bundler）、零執行期依賴、零遙測（Zero Telemetry）。**
