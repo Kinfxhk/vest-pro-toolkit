@@ -63,7 +63,12 @@
 
 <img src="docs/screenshots/05-tablet-mobile-viewport-switcher.png" alt="Tablet 768px and Mobile 390px Live Viewport Switcher Comparison" width="100%" />
 
-### 5. 條款彈窗細節 ＋ 透明 `LQKINFX` 還原提示 ＋ 三層免費公告翻譯
+### 5. Vest 原生風格：6 色 BTC Workspaces 一鍵切換 ＋ 分頁鎖定帳號防呆（`v1.1.0-beta.1`）
+*Vest Native Theme: 6-Color BTC Workspaces 1-Click Switcher & Per-Tab Account Lock Mismatch Guard (`v1.1.0-beta.1`).*
+
+<img src="docs/screenshots/06-workspace-account-lock-demo.png" alt="Vest Native Theme 6-Color BTC Workspaces and Account Lock Guard Demo" width="100%" />
+
+### 6. 條款彈窗細節 ＋ 透明 `LQKINFX` 還原提示 ＋ 三層免費公告翻譯
 *First-Run Terms & Consent Modal, Transparent `LQKINFX` Undo Toast, and 3-Tier Free Announcement Translator.*
 
 <img src="docs/screenshots/03-consent-coupon-news-translate.png" alt="Consent Modal, Transparent Coupon Undo Toast, and 3-Tier News Translator" width="100%" />
