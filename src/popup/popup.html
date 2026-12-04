@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-HK" data-vpt-theme="midnight">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Vest Pro Toolkit</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="logo">V</div>
+      <div class="brand">
+        <div class="brand-name" data-i18n="app.name">Vest Pro Toolkit</div>
+        <div class="brand-by" data-i18n="app.byline">by KINFX / Propfirms Drama</div>
+      </div>
+      <select id="locale" class="select" aria-label="Language"></select>
+    </header>
+
+    <section id="consent-banner" class="banner" hidden>
+      <span id="consent-banner-text"></span>
+      <button id="open-vest" class="btn primary" type="button" data-i18n="popup.openVest">Open Vest</button>
+    </section>
+
+    <section class="card">
+      <h2 data-i18n="hud.settings.appearance">Appearance &amp; Viewport</h2>
+      <div class="sub-label" data-i18n="theme.label">Theme</div>
+      <div id="theme-grid" class="theme-grid" role="group"></div>
+      <div class="sub-label" data-i18n="viewport.label">Viewport Mode</div>
+      <div id="viewport-seg" class="seg" role="group"></div>
+      <p class="hint" data-i18n="viewport.shortcutHint">Shortcut: Alt+V to cycle Desktop / Tablet / Mobile</p>
+    </section>
+
+    <section class="card">
+      <h2 data-i18n="popup.features">Features</h2>
+      <label class="toggle"><input type="checkbox" data-flag="hudVisible" /><span data-i18n="popup.feat.hudVisible">Floating HUD Window</span></label>
+      <button id="restore-hud" class="btn primary restore-btn" type="button" data-i18n="hud.restore" hidden>Restore Floating HUD</button>
+      <label class="toggle"><input type="checkbox" data-flag="translationEnabled" /><span data-i18n="popup.feat.translation">UI Translation</span></label>
+      <label class="toggle"><input type="checkbox" data-flag="newsTranslateEnabled" /><span data-i18n="popup.feat.newsTranslate">Announcement / News Translator</span></label>
+      <div id="news-translate-box" class="sub-box">
+        <label class="field">
+          <span data-i18n="nt.engine">Translation engine</span>
+          <select id="newsTranslateEngine" class="select"></select>
+        </label>
+        <label id="deepl-key-field" class="field" hidden>
+          <span data-i18n="nt.deeplKey">DeepL Free API Key (stored locally only)</span>
+          <input id="deeplApiKey" class="input" type="password" autocomplete="off" />
+        </label>
+        <div id="nt-perm-row" class="row" hidden>
+          <button id="grant-translate-perm" class="btn" type="button" data-i18n="nt.grantPerm">Grant Optional Host Permission</button>
+        </div>
+        <p class="hint" data-i18n="nt.optInNote"></p>
+      </div>
+      <label class="toggle"><input type="checkbox" data-flag="redFolderEnabled" /><span data-i18n="popup.feat.redFolder">Red Folder Banner</span></label>
+      <label class="toggle"><input type="checkbox" data-flag="watchlistEnabled" /><span data-i18n="popup.feat.watchlist">Watchlist Presets</span></label>
+      <label class="toggle">
+        <input type="checkbox" data-flag="copyMonitorEnabled" />
+        <span data-i18n="popup.feat.copyMonitor">Trade Copy Monitor Window</span>
+        <em class="badge dry">Dry-Run / 模擬</em>
+      </label>
+      <label class="toggle">
+        <input type="checkbox" data-flag="autoBeEnabled" />
+        <span data-i18n="popup.feat.autoBe">Auto-BE</span>
+        <em class="badge" data-i18n="app.beta">Beta</em><em class="badge dry">Dry-Run / 模擬</em>
+      </label>
+      <label class="toggle">
+        <input type="checkbox" data-flag="tradeCopierEnabled" />
+        <span data-i18n="popup.feat.copier">Trade Copier</span>
+        <em class="badge" data-i18n="app.beta">Beta</em><em class="badge dry">Dry-Run / 模擬</em>
+      </label>
+      <p class="hint"><span data-i18n="popup.dryRunNote"></span> <span data-i18n="popup.configureInHud"></span></p>
+      <label class="toggle support">
+        <input type="checkbox" data-flag="couponSwapEnabled" />
+        <span id="coupon-label"></span>
+      </label>
+      <p class="hint" id="coupon-hint"></p>
+    </section>
+
+    <section class="card">
+      <h2 data-i18n="popup.account">Risk Calculator account</h2>
+      <div class="grid">
+        <label class="field"><span data-i18n="popup.balance">Account balance ($)</span><input id="balance" class="input" type="text" inputmode="decimal" /></label>
+        <label class="field"><span data-i18n="popup.accountType">Account mode</span>
+          <select id="isFunded" class="select"><option value="primary"></option><option value="funded"></option></select>
+        </label>
+        <label class="field"><span data-i18n="popup.alertWindow">Red Folder alert window (± min)</span><input id="alertMinutes" class="input" type="text" inputmode="numeric" /></label>
+      </div>
+      <label class="toggle"><input type="checkbox" data-flag="redFolderWarnBadge" /><span data-i18n="popup.warnBadge">Show warning badge near order area</span></label>
+      <label class="toggle"><input type="checkbox" data-flag="redFolderNotify" /><span data-i18n="popup.notify">Desktop notification before news</span></label>
+    </section>
+
+    <section class="card">
+      <h2 data-i18n="report.title">Privacy-First Issue Reporting</h2>
+      <div class="row">
+        <button id="report-github" class="btn primary" type="button" data-i18n="report.github">Report on GitHub</button>
+        <button id="copy-diagnostics" class="btn" type="button" data-i18n="report.copy">Copy Anonymous Diagnostics</button>
+      </div>
+      <p class="hint" data-i18n="report.privacyHint"></p>
+    </section>
+
+    <section class="card">
+      <div class="row">
+        <button id="review-terms" class="btn" type="button" data-i18n="popup.reviewTerms">Review Terms &amp; Privacy</button>
+        <button id="refresh" class="btn" type="button" data-i18n="popup.refresh">Refresh data</button>
+      </div>
+      <p class="hint" id="data-status"></p>
+      <p class="hint" id="message" role="status"></p>
+      <div id="terms-panel" class="terms" hidden>
+        <div id="terms-body"></div>
+        <p class="hint" id="terms-meta"></p>
+        <button id="withdraw" class="btn danger" type="button" data-i18n="popup.withdraw">Withdraw consent (disable all)</button>
+      </div>
+    </section>
+
+    <footer>
+      <div data-i18n="popup.privacyNote"></div>
+      <div data-i18n="legal.hkCompliance"></div>
+      <div data-i18n="legal.mtCompact"></div>
+      <div class="ver">v1.0.0 · MIT</div>
+    </footer>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

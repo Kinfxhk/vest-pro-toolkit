@@ -1,0 +1,156 @@
+// Red Folder banner: slim top bar with live countdown + optional warning badge near the order area.
+// Read-only overlay: never hard-locks the user, never touches Vest's React tree.
+import { t } from '../shared/i18n.js';
+import {
+  normalizeEvents,
+  selectRedFolderEvents,
+  pickPrimaryEvent,
+  getEventStatus,
+  formatCountdown,
+  formatLocalTime,
+  localizedEventName,
+} from '../shared/econ-calendar.js';
+import { DEFAULT_THEME } from '../shared/constants.js';
+import { h } from './dom-utils.js';
+import { findOrderInputs } from './page-readers.js';
+
+export function createRedFolder() {
+  let settings = null;
+  let events = [];
+  let timer = null;
+  let bar = null;
+  let badge = null;
+  let refs = null;
+  let dismissed = null; // { id, danger }
+  let anchorEl = null;
+  let anchorAt = 0;
+
+  const alertOpts = () => ({ beforeMin: settings.redFolderAlertMinutes, afterMin: settings.redFolderAlertMinutes });
+
+  function buildBar() {
+    refs = {
+      badge: h('span', { class: 'vpt-rf-badge-label' }),
+      name: h('span', { class: 'vpt-rf-name' }),
+      sub: h('span', { class: 'vpt-rf-sub' }),
+      time: h('span', { class: 'vpt-rf-time' }),
+      countdown: h('span', { class: 'vpt-rf-countdown' }),
+      more: h('span', { class: 'vpt-rf-more' }),
+      close: h('button', { type: 'button', class: 'vpt-rf-close', onClick: onDismiss }, '×'),
+    };
+    bar = h('div', { class: 'vpt-rf-bar', 'data-vpt-ui': '1', 'data-vpt-theme': settings?.theme || DEFAULT_THEME, role: 'status' }, refs.badge, refs.name, refs.sub, h('span', { class: 'vpt-rf-spacer' }), refs.time, refs.countdown, refs.more, refs.close);
+    document.documentElement.append(bar);
+  }
+
+  let current = null;
+  function onDismiss() {
+    if (!current) return;
+    dismissed = { id: current.event.id, danger: current.status.inDanger };
+    render();
+  }
+
+  function locateAnchor() {
+    const now = Date.now();
+    if (anchorEl?.isConnected && now - anchorAt < 3000) return anchorEl;
+    const inputs = findOrderInputs(document);
+    anchorEl = inputs.qty || inputs.price || null;
+    anchorAt = now;
+    return anchorEl;
+  }
+
+  function placeBadge() {
+    const el = locateAnchor();
+    if (el) {
+      const r = el.getBoundingClientRect();
+      badge.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - 280))}px`;
+      badge.style.top = `${Math.max(36, r.top - 34)}px`;
+      badge.style.right = 'auto';
+      badge.style.bottom = 'auto';
+    } else {
+      badge.style.left = 'auto';
+      badge.style.top = 'auto';
+      badge.style.right = '16px';
+      badge.style.bottom = '70px';
+    }
+  }
+
+  function render() {
+    if (!settings) return;
+    const now = Date.now();
+    const opts = alertOpts();
+    const list = selectRedFolderEvents(events, now, { windowHours: 24, ...opts });
+    const primary = pickPrimaryEvent(list, now, opts);
+    if (!primary) {
+      current = null;
+      bar?.remove();
+      bar = null;
+      badge?.remove();
+      badge = null;
+      document.documentElement.classList.remove('vpt-has-rf');
+      return;
+    }
+    const status = getEventStatus(primary, now, opts);
+    current = { event: primary, status };
+    const loc = settings.locale;
+
+    const hidden = dismissed && dismissed.id === primary.id && dismissed.danger === status.inDanger;
+    if (hidden) {
+      bar?.remove();
+      bar = null;
+      document.documentElement.classList.remove('vpt-has-rf');
+    } else {
+      if (!bar || !bar.isConnected) buildBar();
+      document.documentElement.classList.add('vpt-has-rf');
+      bar.dataset.vptTheme = settings.theme || DEFAULT_THEME;
+      const name = localizedEventName(primary, loc);
+      refs.badge.textContent = t(loc, 'rf.badge');
+      refs.name.textContent = name.primary;
+      refs.sub.textContent = name.secondary;
+      refs.time.textContent = formatLocalTime(primary.startMs, loc);
+      refs.time.title = t(loc, 'rf.local');
+      const ms = status.msUntilStart;
+      refs.countdown.textContent =
+        status.phase === 'active'
+          ? t(loc, 'rf.live', { time: formatCountdown(status.msSinceStart) })
+          : status.phase === 'alert_after'
+            ? t(loc, 'rf.after', { time: formatCountdown(status.msSinceStart) })
+            : t(loc, 'rf.in', { time: formatCountdown(ms) });
+      refs.more.textContent = list.length > 1 ? t(loc, 'rf.more', { n: list.length - 1 }) : '';
+      refs.close.title = t(loc, 'rf.dismiss');
+      bar.classList.toggle('vpt-rf-danger', status.inDanger);
+    }
+
+    // soft warning badge near the order area (informational only)
+    if (status.inDanger && settings.redFolderWarnBadge) {
+      if (!badge || !badge.isConnected) {
+        badge = h('div', { class: 'vpt-rf-warn', 'data-vpt-ui': '1', 'data-vpt-theme': settings.theme || DEFAULT_THEME });
+        document.documentElement.append(badge);
+      }
+      badge.dataset.vptTheme = settings.theme || DEFAULT_THEME;
+      const name = localizedEventName(primary, loc).primary;
+      badge.textContent = `⚠ ${t(loc, 'rf.orderWarn')} · ${name}`;
+      placeBadge();
+    } else if (badge) {
+      badge.remove();
+      badge = null;
+    }
+  }
+
+  return {
+    update({ settings: s, econCalendar }) {
+      settings = s;
+      events = econCalendar ? normalizeEvents(econCalendar) : [];
+      if (!timer) timer = setInterval(render, 1000);
+      render();
+    },
+    destroy() {
+      if (timer) clearInterval(timer);
+      timer = null;
+      bar?.remove();
+      badge?.remove();
+      bar = null;
+      badge = null;
+      current = null;
+      document.documentElement.classList.remove('vpt-has-rf');
+    },
+  };
+}

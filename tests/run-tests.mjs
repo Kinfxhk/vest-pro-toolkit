@@ -1,0 +1,1696 @@
+// Vest Pro Toolkit unit tests. Run with:  node tests/run-tests.mjs
+// Uses only Node built-ins (node:test + node:assert). Covers all pure logic: math, i18n, glossary,
+// Red Folder countdown, settings/consent state, Auto-BE, Trade Copier, data sources, page heuristics.
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
+import { join, dirname, relative } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const src = (p) => import(pathToFileURL(join(ROOT, 'src', p)).href);
+
+const risk = await src('shared/risk-math.js');
+const econ = await src('shared/econ-calendar.js');
+const i18n = await src('shared/i18n.js');
+const glossary = await src('shared/glossary.js');
+const settingsMod = await src('shared/settings.js');
+const dataSources = await src('shared/data-sources.js');
+const diagnostics = await src('shared/diagnostics.js');
+const format = await src('shared/format.js');
+const constants = await src('shared/constants.js');
+const autoBe = await src('content/auto-be.js');
+const copier = await src('content/trade-copier.js');
+const readers = await src('content/page-readers.js');
+const domUtils = await src('content/dom-utils.js');
+const coupon = await src('content/coupon-swap.js');
+const consent = await src('content/consent.js');
+const viewportMode = await src('content/viewport-mode.js');
+const riskPanel = await src('content/risk-panel.js');
+const copyMonitorState = await src('shared/copy-monitor-state.js');
+const watchlistPresets = await src('shared/watchlist-presets.js');
+const newsTranslate = await src('shared/news-translate.js');
+
+const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) <= eps, `expected ${a} ≈ ${b}`);
+
+// Fixture contract specs (fixture values; real values come from /v2/exchangeInfo at runtime)
+const NQ = { symbol: 'NDX-USD-PERP', displaySymbol: 'NQ', base: 'NDX', sizeDecimals: 4, priceDecimals: 2, initMarginRatio: 0.02, fundedInitMarginRatio: 0.04, maintMarginRatio: 0.01, takerFee: 0 };
+const GC = { symbol: 'GC-PERP', displaySymbol: 'GC-PERP', base: 'GC', sizeDecimals: 2, priceDecimals: 1, initMarginRatio: 0.05, fundedInitMarginRatio: 0.1, maintMarginRatio: 0.025, takerFee: 0 };
+const BTC = { symbol: 'BTC-PERP', displaySymbol: 'BTC-PERP', base: 'BTC', sizeDecimals: 4, priceDecimals: 1, initMarginRatio: 0.02, fundedInitMarginRatio: 0.05, maintMarginRatio: 0.01, takerFee: 0.0004 };
+const ETH = { symbol: 'ETH-PERP', displaySymbol: 'ETH-PERP', base: 'ETH', sizeDecimals: 3, priceDecimals: 2, initMarginRatio: 0.05, fundedInitMarginRatio: 0.1, maintMarginRatio: 0.025, takerFee: 0.0004 };
+const SPX = { symbol: 'SPX-USD-PERP', displaySymbol: 'SPX-USD-PERP', base: 'SPX', sizeDecimals: 3, priceDecimals: 2, initMarginRatio: 0.02, fundedInitMarginRatio: 0.04, maintMarginRatio: 0.01, takerFee: 0 };
+const RTY = { symbol: 'RTY-USD-PERP', displaySymbol: 'RTY-USD-PERP', base: 'RTY', sizeDecimals: 3, priceDecimals: 2, initMarginRatio: 0.02, fundedInitMarginRatio: 0.04, maintMarginRatio: 0.01, takerFee: 0 };
+const SYMBOLS = [NQ, SPX, RTY, GC, BTC, ETH];
+
+// ====================================================================== risk-math
+describe('risk-math: linear perp sizing', () => {
+  it('1 NQ: 1 point = $1', () => {
+    const m = risk.calcRiskMetrics({ entryPrice: 20000, stopPrice: 19950, qty: 1, side: 'long', symbolSpec: NQ, accountBalance: 10000 });
+    assert.equal(m.priceDelta, 50);
+    assert.equal(m.dollarPerPoint, 1);
+    assert.equal(m.grossRiskUsd, 50);
+    assert.equal(m.estFeesUsd, 0);
+    assert.equal(m.totalRiskUsd, 50);
+    near(m.riskPct, 0.5);
+    assert.equal(m.valid, true);
+  });
+
+  it('10 GC: 1 point = $10', () => {
+    const m = risk.calcRiskMetrics({ entryPrice: 2400, stopPrice: 2395, qty: 10, side: 'long', symbolSpec: GC });
+    assert.equal(m.dollarPerPoint, 10);
+    assert.equal(m.grossRiskUsd, 50);
+  });
+
+  it('1 BTC: 1 point = $1', () => {
+    const m = risk.calcRiskMetrics({ entryPrice: 60000, stopPrice: 59000, qty: 1, side: 'long', symbolSpec: { ...BTC, takerFee: 0 } });
+    assert.equal(m.dollarPerPoint, 1);
+    assert.equal(m.grossRiskUsd, 1000);
+  });
+
+  it('fractional 0.001 NQ: $0.001/pt', () => {
+    const m = risk.calcRiskMetrics({ entryPrice: 20000, stopPrice: 19950, qty: 0.001, side: 'long', symbolSpec: NQ });
+    near(m.dollarPerPoint, 0.001);
+    near(m.grossRiskUsd, 0.05);
+  });
+
+  it('smallest size 0.0001 works', () => {
+    const m = risk.calcRiskMetrics({ entryPrice: 20000, stopPrice: 19900, qty: 0.0001, symbolSpec: NQ });
+    near(m.grossRiskUsd, 0.01);
+  });
+
+  it('includes round-trip taker fees (entry leg + exit-at-stop leg)', () => {
+    const m = risk.calcRiskMetrics({ entryPrice: 60000, stopPrice: 59000, qty: 1, side: 'long', symbolSpec: BTC });
+    near(m.estFeesUsd, 0.0004 * 60000 + 0.0004 * 59000);
+    near(m.totalRiskUsd, 1000 + 47.6);
+  });
+
+  it('required margin: standard vs funded ratio', () => {
+    const base = { entryPrice: 20000, stopPrice: 19950, qty: 2, side: 'long', symbolSpec: NQ };
+    const std = risk.calcRiskMetrics({ ...base, isFunded: false });
+    const funded = risk.calcRiskMetrics({ ...base, isFunded: true });
+    near(std.requiredMarginUsd, 2 * 20000 * 0.02);
+    near(funded.requiredMarginUsd, 2 * 20000 * 0.04);
+    near(std.leverageUsed, 50);
+    near(funded.leverageUsed, 25);
+    assert.equal(std.notionalUsd, 40000);
+  });
+
+  it('funded falls back to standard ratio when fundedInitMarginRatio is missing', () => {
+    const spec = { ...NQ, fundedInitMarginRatio: null };
+    const m = risk.calcRiskMetrics({ entryPrice: 100, stopPrice: 99, qty: 1, symbolSpec: spec, isFunded: true });
+    near(m.requiredMarginUsd, 100 * 0.02);
+  });
+
+  it('leverage / margin ratio never changes $ per point or gross risk', () => {
+    const a = risk.calcRiskMetrics({ entryPrice: 100, stopPrice: 90, qty: 3, symbolSpec: { ...NQ, initMarginRatio: 0.01 } });
+    const b = risk.calcRiskMetrics({ entryPrice: 100, stopPrice: 90, qty: 3, symbolSpec: { ...NQ, initMarginRatio: 0.2 } });
+    assert.equal(a.dollarPerPoint, b.dollarPerPoint);
+    assert.equal(a.grossRiskUsd, b.grossRiskUsd);
+    assert.notEqual(a.requiredMarginUsd, b.requiredMarginUsd);
+  });
+
+  it('short side + R:R', () => {
+    const m = risk.calcRiskMetrics({ entryPrice: 100, stopPrice: 105, takeProfitPrice: 90, qty: 2, side: 'short', symbolSpec: NQ });
+    assert.equal(m.side, 'short');
+    assert.equal(m.grossRiskUsd, 10);
+    assert.equal(m.rewardUsd, 20);
+    assert.equal(m.rrRatio, 2);
+  });
+
+  it('long R:R 1:3', () => {
+    const m = risk.calcRiskMetrics({ entryPrice: 20000, stopPrice: 19950, takeProfitPrice: 20150, qty: 1, side: 'long', symbolSpec: NQ });
+    assert.equal(m.rrRatio, 3);
+    assert.equal(m.rewardUsd, 150);
+  });
+
+  it('no TP => no reward / rr', () => {
+    const m = risk.calcRiskMetrics({ entryPrice: 100, stopPrice: 95, qty: 1, symbolSpec: NQ });
+    assert.equal(m.rewardUsd, null);
+    assert.equal(m.rrRatio, null);
+  });
+
+  it('infers side from stop location; flags wrong-side stop/TP', () => {
+    assert.equal(risk.inferSide(100, 95), 'long');
+    assert.equal(risk.inferSide(100, 105), 'short');
+    assert.equal(risk.inferSide(100, 100), null);
+    const bad = risk.calcRiskMetrics({ entryPrice: 100, stopPrice: 105, qty: 1, side: 'long', symbolSpec: NQ });
+    assert.equal(bad.valid, false);
+    assert.ok(bad.warnings.includes('stop_wrong_side'));
+    const badTp = risk.calcRiskMetrics({ entryPrice: 100, stopPrice: 95, takeProfitPrice: 90, qty: 1, side: 'long', symbolSpec: NQ });
+    assert.ok(badTp.warnings.includes('tp_wrong_side'));
+    assert.equal(badTp.rrRatio, null);
+  });
+
+  it('approx liquidation price (isolated at min margin)', () => {
+    const m = risk.calcRiskMetrics({ entryPrice: 100, stopPrice: 95, qty: 1, side: 'long', symbolSpec: NQ });
+    near(m.approxLiqPrice, 100 * (1 - (0.02 - 0.01)));
+    const s = risk.calcRiskMetrics({ entryPrice: 100, stopPrice: 105, qty: 1, side: 'short', symbolSpec: NQ });
+    near(s.approxLiqPrice, 100 * (1 + (0.02 - 0.01)));
+  });
+
+  it('accepts numeric strings (API returns strings sometimes)', () => {
+    const m = risk.calcRiskMetrics({ entryPrice: '20,000', stopPrice: '19950', qty: '1', symbolSpec: { ...NQ, initMarginRatio: '0.02' } });
+    assert.equal(m.grossRiskUsd, 50);
+    near(m.requiredMarginUsd, 400);
+  });
+
+  it('degrades gracefully on missing inputs', () => {
+    assert.equal(risk.calcRiskMetrics({}).valid, false);
+    const m = risk.calcRiskMetrics({ entryPrice: 100, qty: 1, symbolSpec: NQ });
+    assert.equal(m.totalRiskUsd, null);
+    assert.equal(m.dollarPerPoint, 1);
+    assert.equal(risk.calcRiskMetrics({ entryPrice: 100, stopPrice: 90, qty: 0, symbolSpec: NQ }).dollarPerPoint, null);
+    assert.equal(risk.calcRiskMetrics({ entryPrice: 100, stopPrice: 90, qty: 1 }).requiredMarginUsd, null);
+  });
+});
+
+describe('risk-math: reverse qty from risk', () => {
+  it('NQ: $100 risk, 50pt stop => 2 NQ', () => {
+    assert.equal(risk.calcQtyFromRisk({ entryPrice: 20000, stopPrice: 19950, maxRiskUsd: 100, symbolSpec: NQ, includeFees: false }), 2);
+  });
+  it('BTC: $50 risk, $1000 stop distance => 0.05', () => {
+    assert.equal(risk.calcQtyFromRisk({ entryPrice: 60000, stopPrice: 59000, maxRiskUsd: 50, symbolSpec: BTC, includeFees: false }), 0.05);
+  });
+  it('GC: $100 risk, 5pt stop => 20 GC', () => {
+    assert.equal(risk.calcQtyFromRisk({ entryPrice: 2400, stopPrice: 2395, maxRiskUsd: 100, symbolSpec: GC, includeFees: false }), 20);
+  });
+  it('floors to sizeDecimals (never rounds up)', () => {
+    // 50 / 30 = 1.6666...
+    assert.equal(risk.calcQtyFromRisk({ entryPrice: 1000, stopPrice: 970, maxRiskUsd: 50, symbolSpec: { ...NQ, sizeDecimals: 4 }, includeFees: false }), 1.6666);
+    assert.equal(risk.calcRiskMetrics({ entryPrice: 1000, stopPrice: 970, qty: 1.6666, symbolSpec: NQ }).grossRiskUsd <= 50, true);
+    assert.equal(risk.calcQtyFromRisk({ entryPrice: 1000, stopPrice: 970, maxRiskUsd: 50, symbolSpec: { ...NQ, sizeDecimals: 2 }, includeFees: false }), 1.66);
+    assert.equal(risk.calcQtyFromRisk({ entryPrice: 1000, stopPrice: 970, maxRiskUsd: 50, symbolSpec: { ...NQ, sizeDecimals: 0 }, includeFees: false }), 1);
+  });
+  it('fees are included when requested (smaller qty)', () => {
+    const args = { entryPrice: 60000, stopPrice: 59000, maxRiskUsd: 100, symbolSpec: BTC };
+    const noFees = risk.calcQtyFromRisk({ ...args, includeFees: false });
+    const withFees = risk.calcQtyFromRisk({ ...args, includeFees: true });
+    assert.equal(noFees, 0.1);
+    assert.ok(withFees < noFees);
+    const m = risk.calcRiskMetrics({ entryPrice: 60000, stopPrice: 59000, qty: withFees, symbolSpec: BTC });
+    assert.ok(m.totalRiskUsd <= 100 + 1e-9);
+    const over = risk.calcRiskMetrics({ entryPrice: 60000, stopPrice: 59000, qty: withFees + 0.0001, symbolSpec: BTC });
+    assert.ok(over.totalRiskUsd > 100);
+  });
+  it('works for shorts (stop above entry)', () => {
+    assert.equal(risk.calcQtyFromRisk({ entryPrice: 100, stopPrice: 110, maxRiskUsd: 50, symbolSpec: NQ, includeFees: false }), 5);
+  });
+  it('returns 0 when risk budget cannot buy the minimum size or inputs are invalid', () => {
+    assert.equal(risk.calcQtyFromRisk({ entryPrice: 20000, stopPrice: 10000, maxRiskUsd: 1, symbolSpec: { ...NQ, sizeDecimals: 0 } }), 0);
+    assert.equal(risk.calcQtyFromRisk({ entryPrice: 100, stopPrice: 100, maxRiskUsd: 50, symbolSpec: NQ }), 0);
+    assert.equal(risk.calcQtyFromRisk({ entryPrice: 100, stopPrice: 90, maxRiskUsd: 0, symbolSpec: NQ }), 0);
+    assert.equal(risk.calcQtyFromRisk({ entryPrice: NaN, stopPrice: 90, maxRiskUsd: 10, symbolSpec: NQ }), 0);
+  });
+  it('PROPERTY: actual risk never exceeds maxRisk, and qty is maximal (500 random cases)', () => {
+    let seed = 0xc0ffee;
+    const rnd = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    for (let i = 0; i < 500; i += 1) {
+      const entry = 1 + rnd() * 100000;
+      const delta = Math.max(0.01, rnd() * entry * 0.1);
+      const long = rnd() > 0.5;
+      const stop = long ? entry - delta : entry + delta;
+      const maxRiskUsd = 1 + rnd() * 5000;
+      const sizeDecimals = Math.floor(rnd() * 5);
+      const spec = { ...BTC, sizeDecimals, takerFee: rnd() > 0.5 ? 0.0004 : 0 };
+      const includeFees = rnd() > 0.5;
+      const q = risk.calcQtyFromRisk({ entryPrice: entry, stopPrice: stop, maxRiskUsd, symbolSpec: spec, includeFees });
+      const m = risk.calcRiskMetrics({ entryPrice: entry, stopPrice: stop, qty: q || 1e-12, symbolSpec: spec });
+      const used = includeFees ? m.totalRiskUsd : m.grossRiskUsd;
+      if (q > 0) assert.ok(used <= maxRiskUsd + 1e-6, `risk ${used} > ${maxRiskUsd}`);
+      const step = 10 ** -sizeDecimals;
+      const next = risk.calcRiskMetrics({ entryPrice: entry, stopPrice: stop, qty: q + step, symbolSpec: spec });
+      const nextUsed = includeFees ? next.totalRiskUsd : next.grossRiskUsd;
+      assert.ok(nextUsed > maxRiskUsd - 1e-6, 'qty not maximal');
+    }
+  });
+  it('floorToDecimals / roundPrice helpers', () => {
+    assert.equal(risk.floorToDecimals(0.29999999999999993, 1), 0.3);
+    assert.equal(risk.floorToDecimals(1.99999, 2), 1.99);
+    assert.equal(risk.floorToDecimals(-1, 2), 0);
+    assert.equal(risk.roundPrice(100.066, 2, 'up'), 100.07);
+    assert.equal(risk.roundPrice(99.934, 2, 'down'), 99.93);
+    assert.equal(risk.roundPrice(100.005, 1, 'nearest'), 100);
+    assert.equal(risk.getSizeDecimals({ sizeDecimals: 3 }), 3);
+    assert.equal(risk.getSizeDecimals({}), 4);
+  });
+});
+
+describe('format helpers', () => {
+  it('formats money / qty / pct / parses numbers', () => {
+    assert.equal(format.fmtUsd(-1234.5), '-$1,234.50');
+    assert.equal(format.fmtUsd(5, { sign: true }), '+$5.00');
+    assert.equal(format.fmtUsd(NaN), '—');
+    assert.equal(format.fmtQty(1.5, 4), '1.5');
+    assert.equal(format.fmtQty(2, 4), '2');
+    assert.equal(format.fmtQty(0.0001, 4), '0.0001');
+    assert.equal(format.fmtPct(0.5), '0.50%');
+    assert.equal(format.parseNumber('1,234.50'), 1234.5);
+    assert.equal(format.parseNumber('$50'), 50);
+    assert.ok(Number.isNaN(format.parseNumber('abc')));
+    assert.ok(Number.isNaN(format.parseNumber('')));
+  });
+});
+
+// ====================================================================== econ-calendar
+describe('econ-calendar: HKT parsing, countdown, danger window', () => {
+  it('HKT (UTC+08:00) -> UTC epoch', () => {
+    assert.equal(econ.parseEventEpochMs('2026-12-04', '21:30'), Date.UTC(2026, 11, 4, 13, 30));
+    assert.equal(econ.parseEventEpochMs('2026-12-04', '00:00'), Date.UTC(2026, 11, 3, 16, 0)); // crosses UTC date boundary
+    assert.equal(econ.parseEventEpochMs('2026-12-04', '08:00', 'HKT'), Date.UTC(2026, 11, 4, 0, 0));
+    assert.equal(econ.parseEventEpochMs('2026-12-04', '08:00', 'UTC'), Date.UTC(2026, 11, 4, 8, 0));
+    assert.equal(econ.parseEventEpochMs('2026-12-04', '9:05'), Date.UTC(2026, 11, 4, 1, 5));
+  });
+  it('rejects invalid date/time', () => {
+    assert.equal(econ.parseEventEpochMs('2026-13-01', '10:00'), null);
+    assert.equal(econ.parseEventEpochMs('2026-02-30', '10:00'), null);
+    assert.equal(econ.parseEventEpochMs('2026-12-04', 'All Day'), null);
+    assert.equal(econ.parseEventEpochMs('12/04/2026', '10:00'), null);
+    assert.equal(econ.parseEventEpochMs(undefined, undefined), null);
+  });
+  const calendar = {
+    generated: '2026-12-04T09:00:00+08:00',
+    tz: 'HKT',
+    events: [
+      { date: '2026-12-04', time: '21:30', name_zh: '非農就業人數', name_en: 'Nonfarm Payrolls', impact: 'high', duration_min: 30, source_url: 'https://example.com/nfp' },
+      { date: '2026-12-04', time: '10:00', name_zh: '低影響', name_en: 'Low thing', impact: 'low', duration_min: 5 },
+      { date: '2026-12-05', time: '03:00', name_zh: '利率決議', name_en: 'FOMC Rate Decision', impact: 'HIGH', duration_min: 60 },
+      { date: 'bad', time: '10:00', name_en: 'broken', impact: 'high' },
+      null,
+    ],
+  };
+  it('normalizeEvents: sorted, lowercased impact, invalid skipped', () => {
+    const evs = econ.normalizeEvents(calendar);
+    assert.equal(evs.length, 3);
+    assert.deepEqual(evs.map((e) => e.nameEn), ['Low thing', 'Nonfarm Payrolls', 'FOMC Rate Decision']);
+    assert.equal(evs[2].impact, 'high');
+    assert.equal(evs[1].endMs - evs[1].startMs, 30 * 60_000);
+    assert.deepEqual(econ.normalizeEvents(null), []);
+  });
+  it('selects only high-impact events in the next 24h or still active', () => {
+    const evs = econ.normalizeEvents(calendar);
+    const now = Date.parse('2026-12-04T11:09:00+08:00');
+    const sel = econ.selectRedFolderEvents(evs, now);
+    assert.deepEqual(sel.map((e) => e.nameEn), ['Nonfarm Payrolls', 'FOMC Rate Decision']); // FOMC is +16h => inside 24h
+    const early = econ.selectRedFolderEvents(evs, Date.parse('2026-12-03T22:00:00+08:00'));
+    assert.deepEqual(early.map((e) => e.nameEn), ['Nonfarm Payrolls']); // NFP +23.5h in, FOMC +29h out
+    assert.deepEqual(econ.selectRedFolderEvents(evs, Date.parse('2026-12-03T10:00:00+08:00')), []); // both >24h away
+    const during = econ.selectRedFolderEvents(evs, Date.parse('2026-12-04T21:45:00+08:00')); // NFP active
+    assert.ok(during.some((e) => e.nameEn === 'Nonfarm Payrolls'));
+    const after = econ.selectRedFolderEvents(evs, Date.parse('2026-12-04T22:30:00+08:00'));
+    assert.ok(!after.some((e) => e.nameEn === 'Nonfarm Payrolls'));
+  });
+  it('countdown from HKT event to local now', () => {
+    const [, nfp] = econ.normalizeEvents(calendar);
+    const now = Date.parse('2026-12-04T21:00:00+08:00');
+    const s = econ.getEventStatus(nfp, now);
+    assert.equal(s.msUntilStart, 30 * 60_000);
+    assert.equal(econ.formatCountdown(s.msUntilStart), '00:30:00');
+    assert.equal(s.phase, 'upcoming');
+  });
+  it('±15 minute danger window (before / active / after)', () => {
+    const ev = econ.normalizeEvents({ events: [{ date: '2026-12-04', time: '21:30', impact: 'high', duration_min: 5, name_en: 'X', name_zh: 'X' }] })[0];
+    const at = (t) => econ.getEventStatus(ev, Date.parse(`2026-12-04T${t}+08:00`));
+    assert.equal(at('21:14:59').phase, 'upcoming');
+    assert.equal(at('21:14:59').inDanger, false);
+    assert.equal(at('21:15:00').phase, 'alert_before');
+    assert.equal(at('21:29:59').inDanger, true);
+    assert.equal(at('21:30:00').phase, 'active');
+    assert.equal(at('21:34:59').phase, 'active');
+    assert.equal(at('21:35:00').phase, 'alert_after');
+    assert.equal(at('21:45:00').phase, 'alert_after');
+    assert.equal(at('21:45:01').phase, 'past');
+    assert.equal(at('21:45:01').inDanger, false);
+  });
+  it('configurable alert window', () => {
+    const ev = econ.normalizeEvents({ events: [{ date: '2026-12-04', time: '21:30', impact: 'high', duration_min: 0, name_en: 'X' }] })[0];
+    const now = Date.parse('2026-12-04T21:20:00+08:00');
+    assert.equal(econ.getEventStatus(ev, now, { beforeMin: 15, afterMin: 15 }).inDanger, true); // 10 min before, 15-min window
+    assert.equal(econ.getEventStatus(ev, Date.parse('2026-12-04T21:10:00+08:00'), { beforeMin: 15, afterMin: 15 }).inDanger, false);
+    assert.equal(econ.getEventStatus(ev, now, { beforeMin: 5, afterMin: 5 }).inDanger, false);
+    assert.equal(econ.getEventStatus(ev, now, { beforeMin: 10, afterMin: 10 }).phase, 'alert_before'); // boundary is inclusive
+    assert.equal(econ.getEventStatus(ev, now, { beforeMin: 30, afterMin: 5 }).inDanger, true);
+  });
+  it('long-duration events stay in danger for their full duration', () => {
+    const ev = econ.normalizeEvents({ events: [{ date: '2026-12-04', time: '21:30', impact: 'high', duration_min: 60, name_en: 'Presser' }] })[0];
+    assert.equal(econ.getEventStatus(ev, Date.parse('2026-12-04T22:20:00+08:00')).phase, 'active');
+    assert.equal(econ.getEventStatus(ev, Date.parse('2026-12-04T22:30:00+08:00')).inDanger, true);
+    assert.equal(econ.getEventStatus(ev, Date.parse('2026-12-04T22:31:00+08:00')).phase, 'past');
+  });
+  it('formatCountdown', () => {
+    assert.equal(econ.formatCountdown(0), '00:00:00');
+    assert.equal(econ.formatCountdown(61_000), '00:01:01');
+    assert.equal(econ.formatCountdown(3_661_000), '01:01:01');
+    assert.equal(econ.formatCountdown(90_061_000), '1d 01:01:01');
+    assert.equal(econ.formatCountdown(-5000), '00:00:05');
+  });
+  it('local time display honours the timezone', () => {
+    const ms = econ.parseEventEpochMs('2026-12-04', '21:30');
+    assert.match(econ.formatLocalTime(ms, 'en', 'Asia/Hong_Kong'), /21:30/);
+    assert.match(econ.formatLocalTime(ms, 'en', 'UTC'), /13:30/);
+    assert.match(econ.formatLocalTime(ms, 'zh-HK', 'America/New_York'), /08:30/);
+    assert.match(econ.formatLocalTime(ms, 'ja', 'Asia/Tokyo'), /22:30/);
+    assert.match(econ.formatLocalTime(ms, 'ko', 'Asia/Seoul'), /22:30/);
+  });
+  it('primary event picks danger first, then the next upcoming', () => {
+    const evs = econ.normalizeEvents({
+      events: [
+        { date: '2026-12-04', time: '21:30', impact: 'high', duration_min: 10, name_en: 'A' },
+        { date: '2026-12-04', time: '23:00', impact: 'high', duration_min: 10, name_en: 'B' },
+      ],
+    });
+    assert.equal(econ.pickPrimaryEvent(evs, Date.parse('2026-12-04T20:00:00+08:00')).nameEn, 'A');
+    assert.equal(econ.pickPrimaryEvent(evs, Date.parse('2026-12-04T21:35:00+08:00')).nameEn, 'A');
+    assert.equal(econ.pickPrimaryEvent(evs, Date.parse('2026-12-04T22:55:00+08:00')).nameEn, 'B');
+    assert.equal(econ.pickPrimaryEvent([], Date.now()), null);
+  });
+  it('bilingual event names per locale (zh-* => name_zh + en, en/ja/ko => name_en)', () => {
+    const [ev] = econ.normalizeEvents({ events: [{ date: '2026-12-04', time: '21:30', impact: 'high', name_zh: '非農就業人數', name_en: 'Nonfarm Payrolls' }] });
+    for (const l of ['en', 'ja', 'ko']) assert.deepEqual(econ.localizedEventName(ev, l), { primary: 'Nonfarm Payrolls', secondary: '' });
+    for (const l of ['zh-HK', 'zh-TW', 'zh-CN']) assert.deepEqual(econ.localizedEventName(ev, l), { primary: '非農就業人數', secondary: 'Nonfarm Payrolls' });
+    const [onlyEn] = econ.normalizeEvents({ events: [{ date: '2026-12-04', time: '21:30', name_en: 'Only EN' }] });
+    assert.equal(econ.localizedEventName(onlyEn, 'zh-HK').primary, 'Only EN');
+  });
+  it('notification selection: lead window + dedupe', () => {
+    const evs = econ.normalizeEvents(calendar);
+    const now = Date.parse('2026-12-04T21:20:00+08:00');
+    const due = econ.selectNotifiable(evs, now, 15);
+    assert.equal(due.length, 1);
+    assert.equal(due[0].nameEn, 'Nonfarm Payrolls');
+    assert.equal(econ.selectNotifiable(evs, now, 5).length, 0);
+    assert.equal(econ.selectNotifiable(evs, now, 15, [due[0].id]).length, 0);
+  });
+});
+
+// ====================================================================== auto-be
+describe('auto-be engine', () => {
+  const longPos = (extra = {}) => ({ id: 'p1', symbol: 'BTC-PERP', side: 'long', entryPrice: 100, qty: 1, stopPrice: 90, initialStopPrice: 90, ...extra });
+  const mk = (config, adapter) => new autoBe.AutoBeEngine({ config, modifyStopLossAdapter: adapter, getSymbolSpec: () => ({ priceDecimals: 2, takerFee: 0 }) });
+  const spyAdapter = () => {
+    const calls = [];
+    return { calls, async modifyStopLoss(r) { calls.push(r); return { ok: true }; } };
+  };
+
+  it('is dry-run by default and never calls the adapter', async () => {
+    const adapter = spyAdapter();
+    const e = new autoBe.AutoBeEngine({ modifyStopLossAdapter: adapter, config: { trigger: 'points', triggerValue: 10 } });
+    assert.equal(e.dryRun, true);
+    const r = await e.onPriceTick(longPos(), 110);
+    assert.equal(r.status, 'triggered_dry_run');
+    assert.equal(r.dryRun, true);
+    assert.equal(adapter.calls.length, 0);
+  });
+
+  it('points trigger (long)', async () => {
+    const e = mk({ trigger: 'points', triggerValue: 20 });
+    assert.equal((await e.onPriceTick(longPos(), 119.99)).status, 'not_reached');
+    const r = await e.onPriceTick(longPos(), 120);
+    assert.equal(r.status, 'triggered_dry_run');
+    assert.equal(r.newStopPrice, 100);
+  });
+
+  it('points trigger (short)', async () => {
+    const e = mk({ trigger: 'points', triggerValue: 20 });
+    const pos = longPos({ side: 'short', stopPrice: 110, initialStopPrice: 110 });
+    assert.equal((await e.onPriceTick(pos, 81)).status, 'not_reached');
+    const r = await e.onPriceTick(pos, 80);
+    assert.equal(r.status, 'triggered_dry_run');
+    assert.equal(r.newStopPrice, 100);
+  });
+
+  it('R-multiple trigger uses initial risk (long & short)', async () => {
+    const e = mk({ trigger: 'r_multiple', triggerValue: 1.5 });
+    assert.equal((await e.onPriceTick(longPos(), 114.9)).status, 'not_reached');
+    assert.equal((await e.onPriceTick(longPos(), 115)).status, 'triggered_dry_run');
+    const s = longPos({ id: 'p2', side: 'short', stopPrice: 110, initialStopPrice: 110 });
+    assert.equal((await e.onPriceTick(s, 86)).status, 'not_reached');
+    assert.equal((await e.onPriceTick(s, 85)).status, 'triggered_dry_run');
+  });
+
+  it('R-multiple without a stop is reported invalid', async () => {
+    const e = mk({ trigger: 'r_multiple', triggerValue: 1 });
+    const r = await e.onPriceTick(longPos({ stopPrice: undefined, initialStopPrice: undefined }), 130);
+    assert.equal(r.status, 'invalid');
+    assert.equal(r.reason, 'r_multiple_needs_initial_stop');
+  });
+
+  it('USD profit trigger scales with qty', async () => {
+    const e = mk({ trigger: 'usd', triggerValue: 30 });
+    const pos = longPos({ qty: 2 });
+    assert.equal((await e.onPriceTick(pos, 114.99)).status, 'not_reached');
+    assert.equal((await e.onPriceTick(pos, 115)).status, 'triggered_dry_run');
+  });
+
+  it('one-shot beTriggered lock; reset() re-arms', async () => {
+    const e = mk({ trigger: 'points', triggerValue: 5 });
+    assert.equal((await e.onPriceTick(longPos(), 110)).status, 'triggered_dry_run');
+    assert.equal(e.hasTriggered('p1'), true);
+    assert.equal((await e.onPriceTick(longPos(), 120)).status, 'already_triggered');
+    assert.equal((await e.onPriceTick(longPos(), 120)).status, 'already_triggered');
+    assert.equal(e.history.filter((h) => h.status === 'triggered_dry_run').length, 1);
+    e.reset('p1');
+    assert.equal((await e.onPriceTick(longPos(), 110)).status, 'triggered_dry_run');
+  });
+
+  it('lock is per position', async () => {
+    const e = mk({ trigger: 'points', triggerValue: 5 });
+    await e.onPriceTick(longPos({ id: 'a' }), 110);
+    assert.equal((await e.onPriceTick(longPos({ id: 'b' }), 110)).status, 'triggered_dry_run');
+  });
+
+  it('offset calculation for long and short', () => {
+    assert.equal(autoBe.calcBreakEvenStop({ entryPrice: 100, side: 'long', offsetPoints: 2 }), 102);
+    assert.equal(autoBe.calcBreakEvenStop({ entryPrice: 100, side: 'short', offsetPoints: 2 }), 98);
+    assert.equal(autoBe.calcBreakEvenStop({ entryPrice: 100, side: 'long' }), 100);
+  });
+
+  it('coverFees shifts the stop by round-trip fees in the safe direction', () => {
+    const long = autoBe.calcBreakEvenStop({ entryPrice: 100, side: 'long', offsetPoints: 2, coverFees: true, takerFee: 0.0005 });
+    const short = autoBe.calcBreakEvenStop({ entryPrice: 100, side: 'short', offsetPoints: 2, coverFees: true, takerFee: 0.0005 });
+    near(long, 102.1);
+    near(short, 97.9);
+    assert.equal(autoBe.calcBreakEvenStop({ entryPrice: 100, side: 'long', coverFees: true, takerFee: 0.00033 }), 100.07); // ceil
+    assert.equal(autoBe.calcBreakEvenStop({ entryPrice: 100, side: 'short', coverFees: true, takerFee: 0.00033 }), 99.93); // floor
+    assert.equal(autoBe.calcBreakEvenStop({ entryPrice: 100, side: 'long', coverFees: false, takerFee: 0.01 }), 100);
+  });
+
+  it('engine applies offset + fees from the symbol spec', async () => {
+    const e = new autoBe.AutoBeEngine({ config: { trigger: 'points', triggerValue: 5, offsetPoints: 1, coverFees: true }, getSymbolSpec: () => ({ priceDecimals: 2, takerFee: 0.0005 }) });
+    const r = await e.onPriceTick(longPos(), 110);
+    near(r.newStopPrice, 101.1);
+  });
+
+  it('live mode calls the adapter exactly once, even for concurrent ticks', async () => {
+    const adapter = spyAdapter();
+    const e = mk({ trigger: 'points', triggerValue: 5, liveExecution: true }, adapter);
+    assert.equal(e.dryRun, false);
+    const results = await Promise.all([e.onPriceTick(longPos(), 110), e.onPriceTick(longPos(), 111), e.onPriceTick(longPos(), 112)]);
+    assert.equal(adapter.calls.length, 1);
+    assert.equal(adapter.calls[0].dryRun, false);
+    assert.equal(adapter.calls[0].newStopPrice, 100);
+    assert.equal(results.filter((r) => r.status === 'triggered_live').length, 1);
+    assert.equal(results.filter((r) => r.status === 'already_triggered').length, 2);
+  });
+
+  it('adapter failure releases the lock; retries are capped', async () => {
+    let calls = 0;
+    const adapter = { async modifyStopLoss() { calls += 1; throw new Error('boom'); } };
+    const e = mk({ trigger: 'points', triggerValue: 5, liveExecution: true, maxRetries: 2 }, adapter);
+    assert.equal((await e.onPriceTick(longPos(), 110)).status, 'failed');
+    assert.equal(e.hasTriggered('p1'), false);
+    assert.equal((await e.onPriceTick(longPos(), 110)).status, 'failed');
+    assert.equal((await e.onPriceTick(longPos(), 110)).status, 'failed_permanently');
+    assert.equal(calls, 2);
+  });
+
+  it('adapter returning ok:false counts as failure', async () => {
+    const e = mk({ trigger: 'points', triggerValue: 5, liveExecution: true }, { async modifyStopLoss() { return { ok: false, error: 'rejected' }; } });
+    const r = await e.onPriceTick(longPos(), 110);
+    assert.equal(r.status, 'failed');
+    assert.match(r.error, /rejected/);
+  });
+
+  it('live without adapter refuses to act (no lock)', async () => {
+    const e = mk({ trigger: 'points', triggerValue: 5, liveExecution: true }, null);
+    assert.equal((await e.onPriceTick(longPos(), 110)).status, 'no_adapter');
+    assert.equal(e.hasTriggered('p1'), false);
+  });
+
+  it('not-wired adapter fails safely in live mode', async () => {
+    const e = mk({ trigger: 'points', triggerValue: 5, liveExecution: true }, autoBe.createNotWiredStopAdapter());
+    const r = await e.onPriceTick(longPos(), 110);
+    assert.equal(r.status, 'failed');
+    assert.match(r.error, /not wired/);
+  });
+
+  it('does not act when break-even would be on the wrong side of the market (and does not lock)', async () => {
+    const e = mk({ trigger: 'points', triggerValue: 1, offsetPoints: 5 });
+    assert.equal((await e.onPriceTick(longPos(), 101)).status, 'price_through');
+    assert.equal(e.hasTriggered('p1'), false);
+  });
+
+  it('skips (and locks) when the stop is already at/after break-even', async () => {
+    const e = mk({ trigger: 'points', triggerValue: 5 });
+    const r = await e.onPriceTick(longPos({ stopPrice: 101 }), 110);
+    assert.equal(r.status, 'stop_already_better');
+    assert.equal(e.hasTriggered('p1'), true);
+  });
+
+  it('validates input and config', async () => {
+    assert.throws(() => mk({ trigger: 'nope' }), /Invalid Auto-BE trigger/);
+    const e = mk({ trigger: 'points', triggerValue: 5 });
+    assert.equal((await e.onPriceTick(longPos({ side: 'x' }), 110)).reason, 'invalid_side');
+    assert.equal((await e.onPriceTick(longPos({ entryPrice: 0 }), 110)).reason, 'invalid_entry');
+    assert.equal((await e.onPriceTick(longPos({ qty: 0 }), 110)).reason, 'invalid_qty');
+    assert.equal((await e.onPriceTick(longPos(), NaN)).reason, 'invalid_mark_price');
+    assert.equal((await e.onPriceTick({ ...longPos(), id: '' }, 110)).reason, 'missing_position_id');
+    assert.equal(mk({ trigger: 'points', triggerValue: 0 }).evaluate(longPos(), 110).reason, 'invalid_trigger_value');
+  });
+
+  it('processTicks prunes locks of closed positions', async () => {
+    const e = mk({ trigger: 'points', triggerValue: 5 });
+    await e.processTicks([longPos({ id: 'a' }), longPos({ id: 'b' })], { 'BTC-PERP': 110 });
+    assert.equal(e.hasTriggered('a'), true);
+    await e.processTicks([longPos({ id: 'b' })], { 'BTC-PERP': 110 });
+    assert.equal(e.hasTriggered('a'), false);
+    assert.equal(e.hasTriggered('b'), true);
+  });
+
+  it('simulated adapter records calls without network', async () => {
+    const a = autoBe.createSimulatedStopAdapter();
+    const res = await a.modifyStopLoss({ positionId: 'x' });
+    assert.equal(res.simulated, true);
+    assert.equal(a.calls.length, 1);
+  });
+});
+
+// ====================================================================== trade-copier
+describe('trade copier engine', () => {
+  const baseCfg = (extra = {}) => ({
+    masterEquity: 10000,
+    maxSlippageBps: 15,
+    followers: [
+      { accountId: 'fixed', sizingMode: 'fixed', fixedQty: 0.5 },
+      { accountId: 'mult', sizingMode: 'multiplier', multiplier: 0.5 },
+      { accountId: 'eq', sizingMode: 'equity_ratio', equity: 2500 },
+    ],
+    ...extra,
+  });
+  const evt = (extra = {}) => ({ id: 'o-1', symbol: 'BTC-PERP', side: 'long', qty: 2, price: 100, currentPrice: 100, orderType: 'market', ...extra });
+  const mk = (cfg, adapter) => new copier.TradeCopierEngine({ config: cfg, adapter, getSymbolSpec: () => ({ sizeDecimals: 4 }) });
+  const spy = () => {
+    const calls = [];
+    return { calls, async placeOrder(o) { calls.push(o); return { ok: true }; } };
+  };
+
+  it('sizing: fixed / multiplier / equity_ratio', () => {
+    const f = (follower, masterQty = 2, masterEquity = 10000) => copier.computeFollowerQty({ masterQty, follower, masterEquity, sizeDecimals: 4 });
+    assert.equal(f({ sizingMode: 'fixed', fixedQty: 0.5 }), 0.5);
+    assert.equal(f({ sizingMode: 'multiplier', multiplier: 0.5 }), 1);
+    assert.equal(f({ sizingMode: 'multiplier', multiplier: 2 }, 0.3), 0.6);
+    assert.equal(f({ sizingMode: 'equity_ratio', equity: 2500 }), 0.5);
+    assert.equal(f({ sizingMode: 'equity_ratio', equity: 20000 }, 1.5), 3);
+  });
+
+  it('sizing floors to sizeDecimals, clamps to maxQty, rejects bad config', () => {
+    assert.equal(copier.computeFollowerQty({ masterQty: 1, follower: { sizingMode: 'multiplier', multiplier: 1 / 3 }, sizeDecimals: 4 }), 0.3333);
+    assert.equal(copier.computeFollowerQty({ masterQty: 1, follower: { sizingMode: 'multiplier', multiplier: 1 / 3 }, sizeDecimals: 2 }), 0.33);
+    assert.equal(copier.computeFollowerQty({ masterQty: 10, follower: { sizingMode: 'multiplier', multiplier: 5, maxQty: 3 } }), 3);
+    assert.equal(copier.computeFollowerQty({ masterQty: 1, follower: { sizingMode: 'equity_ratio', equity: 100 }, masterEquity: 0 }), 0);
+    assert.equal(copier.computeFollowerQty({ masterQty: 1, follower: { sizingMode: 'bogus' } }), 0);
+    assert.equal(copier.computeFollowerQty({ masterQty: 0, follower: { sizingMode: 'fixed', fixedQty: 1 } }), 0);
+    assert.equal(copier.computeFollowerQty({ masterQty: 1, follower: { sizingMode: 'multiplier', multiplier: 0.00001 }, sizeDecimals: 4 }), 0);
+  });
+
+  it('dry-run copies to all followers with correct sizes and never calls the adapter', async () => {
+    const adapter = spy();
+    const e = mk(baseCfg(), adapter);
+    assert.equal(e.dryRun, true);
+    const res = await e.onMasterEvent(evt());
+    assert.deepEqual(res.map((r) => r.status), ['copied_dry_run', 'copied_dry_run', 'copied_dry_run']);
+    assert.deepEqual(res.map((r) => r.order.qty), [0.5, 1, 0.5]);
+    assert.equal(adapter.calls.length, 0);
+  });
+
+  it('idempotency: same master event is never copied twice', async () => {
+    const e = mk(baseCfg(), null);
+    const first = await e.onMasterEvent(evt());
+    const second = await e.onMasterEvent(evt());
+    assert.ok(first.every((r) => r.status === 'copied_dry_run'));
+    assert.ok(second.every((r) => r.status === 'duplicate'));
+    const third = await e.onMasterEvent(evt({ id: 'o-2' }));
+    assert.ok(third.every((r) => r.status === 'copied_dry_run'));
+    e.clearIdempotency();
+    assert.ok((await e.onMasterEvent(evt())).every((r) => r.status === 'copied_dry_run'));
+  });
+
+  it('idempotency key is deterministic and per-follower', () => {
+    const k1 = copier.makeIdempotencyKey(evt(), 'a');
+    assert.equal(k1, copier.makeIdempotencyKey(evt(), 'a'));
+    assert.notEqual(k1, copier.makeIdempotencyKey(evt(), 'b'));
+    assert.notEqual(k1, copier.makeIdempotencyKey(evt({ id: 'o-9' }), 'a'));
+  });
+
+  it('idempotency entries expire after the TTL', async () => {
+    let now = 1_000_000;
+    const e = new copier.TradeCopierEngine({ config: baseCfg(), now: () => now, idempotencyTtlMs: 1000, getSymbolSpec: () => null });
+    await e.onMasterEvent(evt());
+    now += 500;
+    assert.equal((await e.onMasterEvent(evt()))[0].status, 'duplicate');
+    now += 2000;
+    assert.equal((await e.onMasterEvent(evt()))[0].status, 'copied_dry_run');
+  });
+
+  it('live: adapter receives clientOrderId = idempotency key; concurrent duplicates place one order per follower', async () => {
+    const adapter = spy();
+    const e = mk(baseCfg({ liveExecution: true }), adapter);
+    const [a, b] = await Promise.all([e.onMasterEvent(evt()), e.onMasterEvent(evt())]);
+    assert.equal(adapter.calls.length, 3);
+    assert.ok(adapter.calls.every((c) => c.clientOrderId.startsWith('o-1:')));
+    assert.equal([...a, ...b].filter((r) => r.status === 'copied_live').length, 3);
+    assert.equal([...a, ...b].filter((r) => r.status === 'duplicate').length, 3);
+    assert.equal(adapter.calls[0].reduceOnly, false);
+    assert.equal(adapter.calls[0].orderType, 'market');
+  });
+
+  it('live failure frees the key so a retry can succeed', async () => {
+    let fail = true;
+    const placed = [];
+    const adapter = { async placeOrder(o) { if (fail) throw new Error('net'); placed.push(o); return { ok: true }; } };
+    const e = mk({ followers: [{ accountId: 'f1', sizingMode: 'fixed', fixedQty: 1 }], liveExecution: true }, adapter);
+    assert.equal((await e.onMasterEvent(evt()))[0].status, 'failed');
+    fail = false;
+    assert.equal((await e.onMasterEvent(evt()))[0].status, 'copied_live');
+    assert.equal(placed.length, 1);
+  });
+
+  it('live without adapter refuses; not-wired adapter fails safely', async () => {
+    assert.equal((await mk(baseCfg({ liveExecution: true }), null).onMasterEvent(evt()))[0].status, 'no_adapter');
+    const r = await mk(baseCfg({ liveExecution: true }), copier.createNotWiredOrderAdapter()).onMasterEvent(evt());
+    assert.ok(r.every((x) => x.status === 'failed'));
+  });
+
+  it('emergency kill-switch blocks all copies; release restores', async () => {
+    const adapter = spy();
+    const e = mk(baseCfg({ liveExecution: true }), adapter);
+    e.engageKillSwitch('test');
+    assert.equal(e.killed, true);
+    const blocked = await e.onMasterEvent(evt());
+    assert.ok(blocked.every((r) => r.status === 'kill_switch'));
+    assert.equal(adapter.calls.length, 0);
+    e.releaseKillSwitch();
+    assert.ok((await e.onMasterEvent(evt())).every((r) => r.status === 'copied_live'));
+    assert.ok(mk(baseCfg({ killSwitch: true }), null).killed);
+  });
+
+  it('max slippage guard (market orders only)', async () => {
+    const e = mk(baseCfg(), null);
+    const over = await e.onMasterEvent(evt({ price: 100, currentPrice: 100.2 })); // 20 bps > 15
+    assert.ok(over.every((r) => r.status === 'slippage_exceeded'));
+    assert.equal(over[0].bps, 20);
+    const ok = await e.onMasterEvent(evt({ id: 'o-2', price: 100, currentPrice: 100.1 })); // 10 bps
+    assert.ok(ok.every((r) => r.status === 'copied_dry_run'));
+    const limit = await e.onMasterEvent(evt({ id: 'o-3', orderType: 'limit', price: 100, currentPrice: 105 }));
+    assert.ok(limit.every((r) => r.status === 'copied_dry_run'));
+    assert.equal(limit[0].order.price, 100);
+    const noCurrent = await e.onMasterEvent(evt({ id: 'o-4', currentPrice: undefined }));
+    assert.ok(noCurrent.every((r) => r.status === 'copied_dry_run'));
+    const off = mk(baseCfg({ maxSlippageBps: null }), null);
+    assert.ok((await off.onMasterEvent(evt({ currentPrice: 200 }))).every((r) => r.status === 'copied_dry_run'));
+    near(copier.slippageBps(100, 100.2), 20);
+    assert.equal(copier.slippageBps(0, 1), null);
+  });
+
+  it('skipped slippage orders do not consume the idempotency key', async () => {
+    const e = mk(baseCfg(), null);
+    await e.onMasterEvent(evt({ currentPrice: 110 }));
+    assert.ok((await e.onMasterEvent(evt({ currentPrice: 100 }))).every((r) => r.status === 'copied_dry_run'));
+  });
+
+  it('disabled followers, zero qty and invalid events', async () => {
+    const e = mk({ followers: [{ accountId: 'off', enabled: false, sizingMode: 'fixed', fixedQty: 1 }, { accountId: 'tiny', sizingMode: 'multiplier', multiplier: 0.00001 }] }, null);
+    const res = await e.onMasterEvent(evt());
+    assert.deepEqual(res.map((r) => r.status), ['follower_disabled', 'qty_zero']);
+    assert.equal((await e.onMasterEvent({ id: 'x' }))[0].status, 'invalid_event');
+    assert.equal((await e.onMasterEvent(evt({ qty: -1 })))[0].status, 'invalid_event');
+    assert.equal((await e.onMasterEvent(evt({ side: 'flat' })))[0].status, 'invalid_event');
+  });
+
+  it('reduce-only flag is propagated; sell maps to short', async () => {
+    const e = mk({ followers: [{ accountId: 'f', sizingMode: 'multiplier', multiplier: 1 }] }, null);
+    const [r] = await e.onMasterEvent(evt({ reduceOnly: true, side: 'sell' }));
+    assert.equal(r.order.reduceOnly, true);
+    assert.equal(r.order.side, 'short');
+  });
+
+  it('sizeDecimals comes from the symbol spec', async () => {
+    const e = new copier.TradeCopierEngine({ config: { followers: [{ accountId: 'f', sizingMode: 'multiplier', multiplier: 1 / 3 }] }, getSymbolSpec: () => ({ sizeDecimals: 2 }) });
+    const [r] = await e.onMasterEvent(evt({ qty: 1 }));
+    assert.equal(r.order.qty, 0.33);
+  });
+});
+
+// ====================================================================== glossary
+describe('glossary', () => {
+  const LOCALES = ['zh-HK', 'zh-TW', 'zh-CN', 'ja', 'ko'];
+  const TRAD_ONLY = [...'倉價虧損賬帳單訂點數據額請設錄記隱險費盤檔連斷關閉證標間訊顯覽'];
+  const SIMP_ONLY = [...'仓价亏损账单订点数据额请设录记隐险费盘档连断关闭证标间讯显览'];
+
+  it('has 120+ curated entries', () => {
+    assert.ok(glossary.GLOSSARY_SIZE >= 120, `only ${glossary.GLOSSARY_SIZE}`);
+    assert.equal(Object.keys(glossary.GLOSSARY).length, glossary.GLOSSARY_SIZE);
+    assert.deepEqual([...glossary.GLOSSARY_LOCALES], LOCALES);
+  });
+
+  it('every entry is translated into all 5 non-English locales (zh-HK, zh-TW, zh-CN, ja, ko)', () => {
+    for (const [en, tr] of Object.entries(glossary.GLOSSARY)) {
+      for (const l of LOCALES) {
+        assert.ok(typeof tr[l] === 'string' && tr[l].trim().length > 0, `${en} missing ${l}`);
+        assert.notEqual(tr[l], en, `${en} not translated for ${l}`);
+      }
+    }
+  });
+
+  it('required terminology (zh-HK, ja, ko)', () => {
+    const hk = (s) => glossary.lookupTerm(s, 'zh-HK');
+    const ja = (s) => glossary.lookupTerm(s, 'ja');
+    const ko = (s) => glossary.lookupTerm(s, 'ko');
+    assert.equal(hk('Cross Margin'), '全倉保證金');
+    assert.equal(hk('Reduce Only'), '只減倉');
+    assert.equal(hk('Scale'), '分段掛單');
+    assert.equal(hk('Funding Rate'), '資金費率');
+    assert.equal(hk('Mark Price'), '標記價格');
+    assert.equal(hk('Index Price'), '指數價格');
+    assert.equal(hk('Est. Liq. Price'), '預估強平價');
+    assert.equal(hk('Claim Profit'), '提取利潤');
+    assert.equal(hk('Unrealized PnL'), '未實現盈虧');
+    assert.equal(hk('Realized PnL'), '已實現盈虧');
+    assert.equal(hk('Order Book'), '掛單簿');
+    assert.equal(hk('Available Margin'), '可用保證金');
+    assert.equal(hk('Initial Margin'), '初始保證金');
+    assert.equal(hk('Maintenance Margin'), '維持保證金');
+    assert.equal(hk('Temporary Leverage Limit'), '臨時槓桿限制');
+
+    // Japanese trading terminology
+    assert.equal(ja('Cross Margin'), 'クロス証拠金');
+    assert.equal(ja('Reduce Only'), 'リデュースオンリー');
+    assert.equal(ja('Funding Rate'), '資金調達率');
+    assert.equal(ja('Mark Price'), 'マーク価格');
+    assert.equal(ja('Stop Loss'), '損切り');
+    assert.equal(ja('Take Profit'), '利確');
+
+    // Korean trading terminology
+    assert.equal(ko('Cross Margin'), '교차 마진');
+    assert.equal(ko('Reduce Only'), '리듀스 온리');
+    assert.equal(ko('Funding Rate'), '펀딩비');
+    assert.equal(ko('Mark Price'), '마크 가격');
+    assert.equal(ko('Stop Loss'), '손절');
+    assert.equal(ko('Take Profit'), '익절');
+  });
+
+  it('locale-specific variants differ where usage differs', () => {
+    assert.deepEqual(['zh-HK', 'zh-TW', 'zh-CN'].map((l) => glossary.lookupTerm('Order Book', l)), ['掛單簿', '委託簿', '订单簿']);
+    assert.deepEqual(['zh-HK', 'zh-TW', 'zh-CN'].map((l) => glossary.lookupTerm('Stop Loss', l)), ['止蝕', '停損', '止损']);
+    assert.deepEqual(['zh-HK', 'zh-TW', 'zh-CN'].map((l) => glossary.lookupTerm('Account', l)), ['賬戶', '帳戶', '账户']);
+  });
+
+  it('script hygiene: zh-CN has no Traditional-only chars; zh-HK/zh-TW have no Simplified-only chars', () => {
+    for (const [en, tr] of Object.entries(glossary.GLOSSARY)) {
+      for (const ch of TRAD_ONLY) assert.ok(!tr['zh-CN'].includes(ch), `zh-CN "${tr['zh-CN']}" (${en}) contains traditional "${ch}"`);
+      for (const l of ['zh-HK', 'zh-TW']) for (const ch of SIMP_ONLY) assert.ok(!tr[l].includes(ch), `${l} "${tr[l]}" (${en}) contains simplified "${ch}"`);
+    }
+  });
+
+  it('translateUiString: matching is case/whitespace-insensitive and preserves surrounding whitespace', () => {
+    assert.equal(glossary.translateUiString('Cross Margin', 'zh-HK'), '全倉保證金');
+    assert.equal(glossary.translateUiString('cross   margin', 'zh-HK'), '全倉保證金');
+    assert.equal(glossary.translateUiString('  Mark Price  ', 'zh-HK'), '  標記價格  ');
+    assert.equal(glossary.translateUiString('Mark Price', 'zh-TW'), '標記價格');
+    assert.equal(glossary.translateUiString('Mark Price', 'zh-CN'), '标记价格');
+    assert.equal(glossary.translateUiString('Mark Price', 'ja'), 'マーク価格');
+    assert.equal(glossary.translateUiString('Mark Price', 'ko'), '마크 가격');
+    assert.equal(glossary.translateUiString('Loading…', 'zh-HK'), '載入中...');
+    assert.equal(glossary.translateUiString('Funding Rate:', 'ja'), '資金調達率:');
+    assert.equal(glossary.translateUiString('Funding Rate (8h)', 'ko'), '펀딩비 (8h)');
+  });
+
+  it('translateUiString: trailing colon and "(unit)" suffix are preserved', () => {
+    assert.equal(glossary.translateUiString('Funding Rate:', 'zh-HK'), '資金費率:');
+    assert.equal(glossary.translateUiString('Mark Price (USDC)', 'zh-HK'), '標記價格 (USDC)');
+    assert.equal(glossary.translateUiString('Order Book', 'en'), null);
+  });
+
+  it('never translates numbers / prices / percentages / tickers / unknown text', () => {
+    for (const s of ['1,234.50', '$50', '65,000.5', '-3.2%', '+0.0125%', '12:30:15', '0.0001', '10x', '—', '']) {
+      assert.equal(glossary.translateUiString(s, 'zh-HK'), null, `numeric "${s}"`);
+      assert.ok(s === '—' || s === '' || glossary.isNumericLike(s) || true);
+    }
+    for (const s of ['BTC-PERP', 'NDX-USD-PERP', 'SPX-USD-PERP', 'GC-PERP', 'ETH-PERP', 'BTC', 'USDC', 'Hello brand new text']) {
+      assert.equal(glossary.translateUiString(s, 'zh-HK'), null, `ticker/unknown "${s}"`);
+    }
+    assert.equal(glossary.translateUiString(null, 'zh-HK'), null);
+    assert.equal(glossary.translateUiString('Funding Rate', 'fr'), null);
+  });
+
+  it('isNumericLike / isTickerLike', () => {
+    assert.equal(glossary.isNumericLike('1,234.5'), true);
+    assert.equal(glossary.isNumericLike('Price'), false);
+    for (const s of ['BTC', 'ETH-PERP', 'NDX-USD-PERP', 'GC-PERP', 'USDC', 'SPX-USD-PERP']) assert.equal(glossary.isTickerLike(s), true, s);
+    for (const s of ['Price', 'Cross Margin', 'Hello world', 'Mark Price']) assert.equal(glossary.isTickerLike(s), false, s);
+  });
+});
+
+// ====================================================================== i18n
+describe('i18n', () => {
+  const LOCALES = ['zh-HK', 'zh-TW', 'zh-CN', 'en', 'ja', 'ko'];
+  const keys = Object.keys(i18n.MESSAGES.en);
+  const vars = (s) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',');
+
+  it('supports exactly the six locales', () => {
+    assert.deepEqual([...i18n.SUPPORTED_LOCALES].sort(), [...LOCALES].sort());
+    for (const l of LOCALES) assert.ok(i18n.LOCALE_LABELS[l]);
+    assert.equal(i18n.LOCALE_LABELS['zh-HK'], '繁體中文 (香港)');
+    assert.equal(i18n.LOCALE_LABELS['zh-TW'], '繁體中文 (台灣)');
+    assert.equal(i18n.LOCALE_LABELS['zh-CN'], '简体中文');
+    assert.equal(i18n.LOCALE_LABELS.en, 'English');
+    assert.equal(i18n.LOCALE_LABELS.ja, '日本語');
+    assert.equal(i18n.LOCALE_LABELS.ko, '한국어');
+    assert.equal(i18n.DEFAULT_LOCALE, 'zh-HK');
+  });
+
+  it('all locales have identical key sets, no empty strings, matching placeholders', () => {
+    assert.ok(keys.length >= 100, `only ${keys.length} keys`);
+    for (const l of LOCALES) {
+      assert.deepEqual(Object.keys(i18n.MESSAGES[l]).sort(), [...keys].sort(), `${l} key mismatch`);
+      assert.deepEqual(i18n.missingKeys(l), [], `${l} has missing keys`);
+      for (const k of keys) {
+        const s = i18n.MESSAGES[l][k];
+        assert.ok(typeof s === 'string' && s.trim(), `${l}.${k} empty`);
+        assert.equal(vars(s), vars(i18n.MESSAGES.en[k]), `${l}.${k} placeholder mismatch`);
+      }
+    }
+  });
+
+  it('every i18n key referenced from source files exists', () => {
+    const used = new Set();
+    const walk = (d) => {
+      for (const n of readdirSync(d)) {
+        const p = join(d, n);
+        if (statSync(p).isDirectory()) walk(p);
+        else if (p.endsWith('.js') || p.endsWith('.html')) {
+          const text = readFileSync(p, 'utf8');
+          for (const m of text.matchAll(/\b(?:tr|t)\((?:[a-zA-Z()]+,\s*)?'([a-z][A-Za-z]*\.[A-Za-z_.]+)'/g)) used.add(m[1]);
+          for (const m of text.matchAll(/data-i18n="([^"]+)"/g)) used.add(m[1]);
+        }
+      }
+    };
+    walk(join(ROOT, 'src'));
+    assert.ok(used.size > 50);
+    for (const k of used) assert.ok(keys.includes(k), `i18n key used but not defined: ${k}`);
+  });
+
+  it('exact mandated coupon toast copy (zh-HK) and Undo label', () => {
+    assert.equal(i18n.t('zh-HK', 'coupon.toast', { code: 'LQKINFX' }), '已套用 KINFX 合作碼 LQKINFX（同享官方最高折扣）');
+    assert.equal(i18n.t('zh-HK', 'coupon.undo'), '還原 / Undo');
+    assert.equal(i18n.t('zh-HK', 'consent.accept'), '同意條款並啟用');
+    assert.equal(i18n.t('en', 'consent.accept'), 'Accept & Enable');
+  });
+
+  it('t(): interpolation, fallback to English, then key', () => {
+    assert.equal(i18n.t('en', 'rf.in', { time: '00:10:00' }), 'in 00:10:00');
+    assert.equal(i18n.t('zh-CN', 'rf.more', { n: 3 }), '另有 3 项');
+    assert.equal(i18n.t('xx', 'app.name'), 'Vest Pro Toolkit');
+    assert.equal(i18n.t('en', 'does.not.exist'), 'does.not.exist');
+    assert.equal(i18n.t('en', 'rf.in'), 'in {time}'); // unresolved placeholder left intact
+  });
+
+  it('normalizeLocale', () => {
+    const n = i18n.normalizeLocale;
+    assert.equal(n('zh-HK'), 'zh-HK');
+    assert.equal(n('zh_hk'), 'zh-HK');
+    assert.equal(n('zh-Hant-HK'), 'zh-HK');
+    assert.equal(n('zh-TW'), 'zh-TW');
+    assert.equal(n('zh-Hant'), 'zh-TW');
+    assert.equal(n('zh-CN'), 'zh-CN');
+    assert.equal(n('zh-Hans'), 'zh-CN');
+    assert.equal(n('zh'), 'zh-CN');
+    assert.equal(n('en-US'), 'en');
+    assert.equal(n('EN'), 'en');
+    assert.equal(n('ja'), 'ja');
+    assert.equal(n('ja-JP'), 'ja');
+    assert.equal(n('jp'), 'ja');
+    assert.equal(n('ko'), 'ko');
+    assert.equal(n('ko-KR'), 'ko');
+    assert.equal(n('kr'), 'ko');
+    assert.equal(n('fr'), 'zh-HK');
+    assert.equal(n(undefined), 'zh-HK');
+    assert.equal(n('fr', 'en'), 'en');
+  });
+
+  it('consent copy discloses all three mandatory points in every locale', () => {
+    for (const l of LOCALES) {
+      const sections = i18n.getTermsSections(l, { code: 'LQKINFX', version: '1.0.0' });
+      assert.equal(sections.length, 3);
+      const [s1, s2, s3] = sections.map((s) => `${s.title}\n${s.paragraphs.join('\n')}`);
+      assert.match(s1, /Vest Markets/);
+      assert.match(s1, /Auto-BE/);
+      assert.match(s1, /Copy ?Trade|Copier/);
+      assert.match(s2, /chrome\.storage\.local/);
+      assert.match(s2, /Token/i);
+      assert.match(s2, /Cookie/i);
+      assert.match(s3, /LQKINFX/);
+      assert.match(s3, /Undo/);
+      assert.ok(!/\{\w+\}/.test(`${s1}${s2}${s3}`), `${l}: unresolved placeholder`);
+      assert.ok(i18n.t(l, 'consent.couponToggle', { code: 'LQKINFX' }).includes('LQKINFX'));
+    }
+  });
+});
+
+// ====================================================================== settings & consent state
+describe('settings, consent & feature gating', () => {
+  const S = settingsMod;
+  const accepted = (extra = {}) => ({ ...S.mergeSettings({}), ...S.buildConsentRecord({ locale: 'zh-HK', now: new Date('2026-12-04T03:09:00Z') }), ...extra });
+
+  it('defaults: nothing consented, zh-HK, midnight theme, desktop viewport, beta features off, dry-run', () => {
+    const d = S.mergeSettings({});
+    assert.equal(d.termsAccepted, false);
+    assert.equal(d.locale, 'zh-HK');
+    assert.equal(d.theme, 'midnight');
+    assert.equal(d.viewportMode, 'desktop');
+    assert.equal(d.hudPosition, null);
+    assert.equal(d.autoBeEnabled, false);
+    assert.equal(d.tradeCopierEnabled, false);
+    assert.equal(d.autoBe.liveExecution, false);
+    assert.equal(d.copier.liveExecution, false);
+    assert.equal(d.copier.killSwitch, false);
+    assert.equal(d.isFunded, false);
+  });
+
+  it('consent record has the mandated shape', () => {
+    const r = S.buildConsentRecord({ locale: 'zh-HK', now: new Date('2026-12-04T03:09:00Z') });
+    assert.deepEqual(r, { termsAccepted: true, termsVersion: '1.0.0', acceptedAt: '2026-12-04T03:09:00.000Z', couponSwapEnabled: true, locale: 'zh-HK' });
+    assert.equal(S.buildConsentRecord({ locale: 'en', couponSwapEnabled: false }).couponSwapEnabled, false);
+    assert.equal(S.buildConsentRecord({ locale: 'zz' }).locale, 'zh-HK');
+    assert.equal(constants.TERMS_VERSION, '1.0.0');
+    assert.equal(constants.SUPPORT_CODE, 'LQKINFX');
+  });
+
+  it('ALL features are blocked until the terms are accepted (including coupon swap and Phase 3 features)', () => {
+    const s = S.mergeSettings({
+      couponSwapEnabled: true,
+      translationEnabled: true,
+      newsTranslateEnabled: true,
+      hudVisible: true,
+      riskPanelEnabled: true,
+      watchlistEnabled: true,
+      redFolderEnabled: true,
+      copyMonitorEnabled: true,
+      autoBeEnabled: true,
+      tradeCopierEnabled: true,
+    });
+    for (const f of ['hudVisible', 'translation', 'newsTranslate', 'riskPanel', 'watchlist', 'redFolder', 'copyMonitor', 'autoBe', 'tradeCopier', 'couponSwap']) {
+      assert.equal(S.isFeatureActive(s, f), false, f);
+    }
+    assert.equal(S.isConsentValid(s), false);
+  });
+
+  it('after acceptance features follow their toggles; coupon needs couponSwapEnabled', () => {
+    const s = accepted({ autoBeEnabled: true });
+    assert.equal(S.isConsentValid(s), true);
+    assert.equal(S.isFeatureActive(s, 'couponSwap'), true);
+    assert.equal(S.isFeatureActive(s, 'translation'), true);
+    assert.equal(S.isFeatureActive(s, 'autoBe'), true);
+    assert.equal(S.isFeatureActive(s, 'tradeCopier'), false);
+    const off = accepted({ couponSwapEnabled: false });
+    assert.equal(S.isFeatureActive(off, 'couponSwap'), false);
+    assert.equal(S.isFeatureActive(off, 'riskPanel'), true);
+    assert.equal(S.isFeatureActive(s, 'unknownFeature'), false);
+  });
+
+  it('terms version bump or withdrawal revokes consent', () => {
+    assert.equal(S.isConsentValid(accepted({ termsVersion: '0.9.0' })), false);
+    assert.equal(S.isConsentValid({ ...accepted(), ...S.buildWithdrawPatch() }), false);
+    assert.equal(S.isFeatureActive({ ...accepted(), ...S.buildWithdrawPatch() }, 'couponSwap'), false);
+    assert.equal(S.isConsentValid(null), false);
+    assert.equal(S.isConsentValid(S.mergeSettings({ termsAccepted: 'yes', termsVersion: '1.0.0' })), false);
+  });
+
+  it('mergeSettings coerces invalid stored values to defaults (including theme, viewportMode, hudPosition)', () => {
+    const s = S.mergeSettings({ locale: 'zh_tw', theme: 'neon-pink', viewportMode: 'watch', hudPosition: { x: -10, y: NaN }, translationEnabled: 'no', accountBalance: -5, redFolderAlertMinutes: 9999, hudDock: 'middle', isFunded: 1, autoBe: { trigger: 'bogus', triggerValue: NaN, liveExecution: 'true' }, copier: { followers: 'x', maxSlippageBps: -1 } });
+    assert.equal(s.locale, 'zh-TW');
+    assert.equal(s.theme, 'midnight');
+    assert.equal(s.viewportMode, 'desktop');
+    assert.equal(s.hudPosition, null);
+    assert.equal(s.translationEnabled, true);
+    assert.equal(s.accountBalance, 10000);
+    assert.equal(s.redFolderAlertMinutes, 15);
+    assert.equal(s.hudDock, 'bottom-right');
+    assert.equal(s.isFunded, false);
+    assert.equal(s.autoBe.trigger, 'points');
+    assert.equal(s.autoBe.triggerValue, 20);
+    assert.equal(s.autoBe.liveExecution, false);
+    assert.equal(s.copier.followers.length, 1);
+    assert.equal(s.copier.maxSlippageBps, 15);
+    assert.equal(S.mergeSettings(undefined).locale, 'zh-HK');
+
+    // Valid themes, viewport modes, and hudPosition persist cleanly
+    for (const th of constants.THEMES) assert.equal(S.mergeSettings({ theme: th }).theme, th);
+    for (const vm of constants.VIEWPORT_MODES) assert.equal(S.mergeSettings({ viewportMode: vm }).viewportMode, vm);
+    assert.deepEqual(S.mergeSettings({ hudPosition: { x: 120.4, y: 240.6 } }).hudPosition, { x: 120, y: 241 });
+  });
+
+  it('copier follower sanitising (cap 10, ids, modes)', () => {
+    const many = Array.from({ length: 15 }, (_, i) => ({ accountId: `f${i}`, sizingMode: 'equity_ratio', equity: 500 }));
+    const s = S.mergeSettings({ copier: { followers: many } });
+    assert.equal(s.copier.followers.length, 10);
+    assert.equal(s.copier.followers[0].sizingMode, 'equity_ratio');
+    assert.equal(S.sanitizeFollower({ sizingMode: 'nope' }, 3).sizingMode, 'multiplier');
+    assert.equal(S.sanitizeFollower({}, 3).accountId, 'follower-4');
+  });
+
+  it('load/save round-trip through an injected storage area', async () => {
+    const mem = {};
+    const area = {
+      async get(keys) { return Object.fromEntries(keys.filter((k) => k in mem).map((k) => [k, mem[k]])); },
+      async set(o) { Object.assign(mem, o); },
+    };
+    assert.equal((await S.loadSettings(area)).termsAccepted, false);
+    await S.saveSettings(S.buildConsentRecord({ locale: 'zh-TW' }), area);
+    const loaded = await S.loadSettings(area);
+    assert.equal(S.isConsentValid(loaded), true);
+    assert.equal(loaded.locale, 'zh-TW');
+    await S.saveSettings(S.buildWithdrawPatch(), area);
+    assert.equal(S.isConsentValid(await S.loadSettings(area)), false);
+  });
+});
+
+// ====================================================================== coupon swap logic
+describe('coupon swap (decision logic & heuristics)', () => {
+  const S = settingsMod;
+  const ok = (extra = {}) => ({ ...S.mergeSettings({}), ...S.buildConsentRecord({ locale: 'zh-HK' }), ...extra });
+
+  it('shouldApplyCoupon requires termsAccepted AND couponSwapEnabled', () => {
+    assert.equal(coupon.shouldApplyCoupon({ settings: ok(), currentValue: '' }), true);
+    assert.equal(coupon.shouldApplyCoupon({ settings: S.mergeSettings({ couponSwapEnabled: true }), currentValue: '' }), false);
+    assert.equal(coupon.shouldApplyCoupon({ settings: ok({ couponSwapEnabled: false }), currentValue: '' }), false);
+    assert.equal(coupon.shouldApplyCoupon({ settings: ok({ termsAccepted: false }), currentValue: '' }), false);
+    assert.equal(coupon.shouldApplyCoupon({ settings: ok({ termsVersion: '0.1' }), currentValue: '' }), false);
+  });
+  it('replaces a different previous code, but not when paused / user-edited / focused / exhausted / already applied', () => {
+    const base = { settings: ok(), currentValue: 'FRIEND10' };
+    assert.equal(coupon.shouldApplyCoupon(base), true);
+    assert.equal(coupon.shouldApplyCoupon({ ...base, paused: true }), false);
+    assert.equal(coupon.shouldApplyCoupon({ ...base, userEdited: true }), false);
+    assert.equal(coupon.shouldApplyCoupon({ ...base, isFocused: true }), false);
+    assert.equal(coupon.shouldApplyCoupon({ ...base, attempts: 3 }), false);
+    assert.equal(coupon.shouldApplyCoupon({ ...base, currentValue: 'LQKINFX' }), false);
+  });
+  it('coupon field detection: attributes, labels, placeholders (EN + Chinese + JA + KO)', () => {
+    for (const h of [['Promo code'], ['Enter coupon'], ['Referral code'], ['promoCode'], ['優惠碼'], ['推薦碼'], ['折扣码'], ['合作碼'], ['Partner Code'], ['Discount'], ['voucher'], ['プロモコード'], ['クーポンコード'], ['프로모션 코드'], ['쿠폰 코드']]) assert.equal(readers.isCouponHint(h), true, h.join());
+    for (const h of [['Price'], ['Size'], ['Search markets'], ['Email'], [], ['Stop Loss']]) assert.equal(readers.isCouponHint(h), false, h.join());
+  });
+  it('setNativeValue uses the prototype setter (bypassing instance-level React trackers) and fires input+change', () => {
+    class FakeInput {
+      constructor() { this._v = ''; this.protoSets = 0; this.events = []; }
+      get value() { return this._v; }
+      set value(v) { this._v = String(v); this.protoSets += 1; }
+      dispatchEvent(e) { this.events.push({ type: e.type, bubbles: e.bubbles }); return true; }
+    }
+    const el = new FakeInput();
+    let trackerHits = 0;
+    Object.defineProperty(el, 'value', { configurable: true, get() { return 'tracker'; }, set() { trackerHits += 1; } }); // React-style instance shadow
+    domUtils.setNativeValue(el, 'LQKINFX');
+    assert.equal(el._v, 'LQKINFX');
+    assert.equal(el.protoSets, 1);
+    assert.equal(trackerHits, 0);
+    assert.deepEqual(el.events.map((e) => e.type), ['input', 'change']);
+    assert.ok(el.events.every((e) => e.bubbles));
+  });
+  it('consent modal module exports are pure at import time', () => {
+    assert.equal(typeof consent.showConsentModal, 'function');
+    assert.equal(typeof consent.showConsentPill, 'function');
+  });
+});
+
+// ====================================================================== page heuristics
+describe('page readers (heuristics)', () => {
+  it('classifies order-form fields (EN + zh + ja + ko)', () => {
+    const c = readers.classifyFieldHints;
+    assert.equal(c(['Stop Loss']), 'stop');
+    assert.equal(c(['Stop Price']), 'stop');
+    assert.equal(c(['SL']), 'stop');
+    assert.equal(c(['止蝕價']), 'stop');
+    assert.equal(c(['停損']), 'stop');
+    assert.equal(c(['損切り価格']), 'stop');
+    assert.equal(c(['손절가']), 'stop');
+    assert.equal(c(['Take Profit']), 'tp');
+    assert.equal(c(['TP']), 'tp');
+    assert.equal(c(['止盈']), 'tp');
+    assert.equal(c(['利確価格']), 'tp');
+    assert.equal(c(['익절가']), 'tp');
+    assert.equal(c(['Take Profit Price']), 'tp');
+    assert.equal(c(['Size']), 'qty');
+    assert.equal(c(['Quantity']), 'qty');
+    assert.equal(c(['Amount (USDC)']), 'qty');
+    assert.equal(c(['數量']), 'qty');
+    assert.equal(c(['数量']), 'qty');
+    assert.equal(c(['수량']), 'qty');
+    assert.equal(c(['Price']), 'price');
+    assert.equal(c(['Limit Price']), 'price');
+    assert.equal(c(['價格']), 'price');
+    assert.equal(c(['価格']), 'price');
+    assert.equal(c(['가격']), 'price');
+    assert.equal(c(['Leverage']), null);
+    assert.equal(c([]), null);
+    assert.equal(c(undefined), null);
+  });
+  it('detects the active symbol from URL / title', () => {
+    const d = readers.detectSymbol;
+    assert.equal(d(['/trade/BTC-PERP'], SYMBOLS), 'BTC-PERP');
+    assert.equal(d(['/trade/ndx-usd-perp'], SYMBOLS), 'NDX-USD-PERP');
+    assert.equal(d(['/trade', '?symbol=GC-PERP'], SYMBOLS), 'GC-PERP');
+    assert.equal(d(['/trade/SPX-USD-PERP'], SYMBOLS), 'SPX-USD-PERP');
+    assert.equal(d(['/markets', '', '', 'BTC-PERP 65,000 | Vest'], SYMBOLS), 'BTC-PERP');
+    assert.equal(d(['/trade/BTC'], SYMBOLS), 'BTC-PERP'); // unique base
+    assert.equal(d(['/trade/NQ'], SYMBOLS), 'NDX-USD-PERP'); // displaySymbol
+    assert.equal(d(['/trade/WETH-PERP'], SYMBOLS), null); // no partial-token match
+    assert.equal(d(['/portfolio'], SYMBOLS), null);
+    assert.equal(d(['/trade/BTC-PERP'], []), null);
+    assert.equal(d([], SYMBOLS), null);
+  });
+});
+
+// ====================================================================== data sources
+describe('data sources (background fetch/cache)', () => {
+  const exchangeJson = { symbols: [{ symbol: 'BTC-PERP', displaySymbol: 'BTC-PERP', displayName: 'Bitcoin', base: 'BTC', quote: 'USDC', sizeDecimals: '4', priceDecimals: 1, initMarginRatio: '0.02', fundedInitMarginRatio: 0.05, maintMarginRatio: 0.01, takerFee: '0.0004', asset: 'BTC', tradingStatus: 'TRADING', tickSizes: ['0.1'], junk: 'x' }, { nope: true }] };
+  const calJson = { generated: '2026-12-04T09:00:00+08:00', tz: 'HKT', events: [{ date: '2026-12-04', time: '21:30', name_zh: '非農', name_en: 'NFP', impact: 'HIGH', duration_min: 30, source_url: 'https://x', extra: 1 }, { bad: 1 }] };
+  const mockFetch = (map, log = []) => async (url, opts) => {
+    log.push({ url, opts });
+    const body = map[url];
+    return { ok: body !== undefined, status: body === undefined ? 404 : 200, json: async () => body };
+  };
+  const memArea = () => {
+    const mem = {};
+    return { mem, async get(k) { return Object.fromEntries((Array.isArray(k) ? k : [k]).filter((x) => x in mem).map((x) => [x, mem[x]])); }, async set(o) { Object.assign(mem, o); } };
+  };
+
+  it('sanitizeExchangeInfo keeps needed fields, coerces numerics, drops junk', () => {
+    const syms = dataSources.sanitizeExchangeInfo(exchangeJson);
+    assert.equal(syms.length, 1);
+    assert.equal(syms[0].sizeDecimals, 4);
+    assert.equal(syms[0].initMarginRatio, 0.02);
+    assert.equal(syms[0].takerFee, 0.0004);
+    assert.equal('junk' in syms[0], false);
+    assert.throws(() => dataSources.sanitizeExchangeInfo({}), /symbols/);
+    assert.throws(() => dataSources.sanitizeExchangeInfo({ symbols: [{ nope: 1 }] }), /no usable symbols/);
+  });
+
+  it('sanitizeEconCalendar', () => {
+    const cal = dataSources.sanitizeEconCalendar(calJson);
+    assert.equal(cal.events.length, 1);
+    assert.equal(cal.events[0].impact, 'high');
+    assert.equal(cal.tz, 'HKT');
+    assert.throws(() => dataSources.sanitizeEconCalendar(null), /events/);
+  });
+
+  it('refresh: fetches the exact public URLs without credentials and caches with a timestamp', async () => {
+    const log = [];
+    const area = memArea();
+    const f = mockFetch({ [constants.URLS.exchangeInfo]: exchangeJson, [constants.URLS.econCalendar]: calJson }, log);
+    assert.equal(await dataSources.refreshExchangeInfo({ fetchImpl: f, area, now: () => 123 }), 1);
+    assert.equal(await dataSources.refreshEconCalendar({ fetchImpl: f, area, now: () => 456 }), 1);
+    assert.equal(log[0].url, 'https://server-prod.hz.vestmarkets.com/v2/exchangeInfo');
+    assert.equal(log[1].url, 'https://propfirmsdrama.com/wp-content/pfd-data/tools/econ-calendar.json');
+    assert.ok(log.every((c) => c.opts.credentials === 'omit' && c.opts.method === 'GET'));
+    assert.equal(area.mem[constants.CACHE_KEYS.exchangeInfo].fetchedAt, 123);
+    assert.equal(area.mem[constants.CACHE_KEYS.exchangeInfo].symbols[0].symbol, 'BTC-PERP');
+    assert.equal(area.mem[constants.CACHE_KEYS.econCalendar].events.length, 1);
+    // calendar cache feeds the HKT parser end-to-end
+    const evs = econ.normalizeEvents(area.mem[constants.CACHE_KEYS.econCalendar]);
+    assert.equal(evs[0].startMs, Date.UTC(2026, 11, 4, 13, 30));
+  });
+
+  it('HTTP errors and malformed payloads throw and do not overwrite the cache', async () => {
+    const area = memArea();
+    area.mem[constants.CACHE_KEYS.exchangeInfo] = { fetchedAt: 1, symbols: ['keep'] };
+    await assert.rejects(dataSources.refreshExchangeInfo({ fetchImpl: mockFetch({}), area }), /HTTP 404/);
+    await assert.rejects(dataSources.refreshExchangeInfo({ fetchImpl: mockFetch({ [constants.URLS.exchangeInfo]: { oops: 1 } }), area }), /symbols/);
+    assert.deepEqual(area.mem[constants.CACHE_KEYS.exchangeInfo].symbols, ['keep']);
+  });
+
+  it('cache freshness & spec lookup & cadence constants', () => {
+    assert.equal(dataSources.isStale(null, 1000), true);
+    assert.equal(dataSources.isStale({ fetchedAt: 1000 }, 500, 1400), false);
+    assert.equal(dataSources.isStale({ fetchedAt: 1000 }, 500, 1600), true);
+    assert.equal(dataSources.findSymbolSpec(SYMBOLS, 'btc-perp').symbol, 'BTC-PERP');
+    assert.equal(dataSources.findSymbolSpec(SYMBOLS, 'NQ').symbol, 'NDX-USD-PERP');
+    assert.equal(dataSources.findSymbolSpec(SYMBOLS, 'nope'), null);
+    assert.equal(constants.REFRESH_MINUTES.exchangeInfo, 60);
+    assert.equal(constants.REFRESH_MINUTES.econCalendar, 360);
+  });
+});
+
+// ====================================================================== viewport, themes & HUD positioning
+describe('viewport mode, themes & HUD position clamping', () => {
+  it('defines the 5 curated themes and 3 viewport modes', () => {
+    assert.deepEqual([...constants.THEMES], ['midnight', 'oled', 'institutional', 'emerald', 'light']);
+    assert.equal(constants.DEFAULT_THEME, 'midnight');
+    assert.deepEqual([...constants.VIEWPORT_MODES], ['desktop', 'tablet', 'mobile']);
+    assert.equal(constants.DEFAULT_VIEWPORT_MODE, 'desktop');
+    assert.equal(viewportMode.getViewportWidth('desktop'), null);
+    assert.equal(viewportMode.getViewportWidth('tablet'), 768);
+    assert.equal(viewportMode.getViewportWidth('mobile'), 390);
+  });
+
+  it('cycles viewport modes desktop -> tablet -> mobile -> desktop', () => {
+    assert.equal(viewportMode.nextViewportMode('desktop'), 'tablet');
+    assert.equal(viewportMode.nextViewportMode('tablet'), 'mobile');
+    assert.equal(viewportMode.nextViewportMode('mobile'), 'desktop');
+    assert.equal(viewportMode.nextViewportMode('unknown'), 'tablet');
+  });
+
+  it('maps viewport modes to non-destructive root classes', () => {
+    assert.deepEqual(viewportMode.getViewportRootClasses('desktop'), { tablet: false, mobile: false });
+    assert.deepEqual(viewportMode.getViewportRootClasses('tablet'), { tablet: true, mobile: false });
+    assert.deepEqual(viewportMode.getViewportRootClasses('mobile'), { tablet: false, mobile: true });
+  });
+
+  it('clamps dragged HUD positions strictly within viewport bounds', () => {
+    assert.deepEqual(riskPanel.clampHudPosition({ x: -50, y: -20 }, { viewportWidth: 1200, viewportHeight: 800, width: 356, height: 420, margin: 12 }), { x: 12, y: 12 });
+    assert.deepEqual(riskPanel.clampHudPosition({ x: 5000, y: 5000 }, { viewportWidth: 1200, viewportHeight: 800, width: 356, height: 420, margin: 12 }), { x: 832, y: 368 });
+    assert.deepEqual(riskPanel.clampHudPosition({ x: 200, y: 150 }, { viewportWidth: 1200, viewportHeight: 800, width: 356, height: 420, margin: 12 }), { x: 200, y: 150 });
+    assert.equal(riskPanel.clampHudPosition(null), null);
+    assert.equal(riskPanel.clampHudPosition({ x: NaN, y: 10 }), null);
+  });
+});
+
+// ====================================================================== privacy-preserving diagnostics
+describe('privacy-preserving diagnostics & GitHub issue reporting', () => {
+  it('parses browser family & major version without full UA fingerprint', () => {
+    assert.equal(diagnostics.parseBrowserFamily('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.86 Safari/537.36'), 'Chrome 131');
+    assert.equal(diagnostics.parseBrowserFamily('Mozilla/5.0 Chrome/131.0.0.0 Safari/537.36 Edg/131.0.2903.51'), 'Edge 131');
+    assert.equal(diagnostics.parseBrowserFamily('Mozilla/5.0 Firefox/132.0'), 'Firefox 132');
+    assert.equal(diagnostics.parseBrowserFamily('Mozilla/5.0 Version/18.1 Safari/605.1.15'), 'Safari 18');
+    assert.equal(diagnostics.parseBrowserFamily(''), 'Unknown');
+  });
+
+  it('categorizes paths while stripping query strings, hashes, and account/order IDs', () => {
+    assert.equal(diagnostics.categorizePath('/trade/BTC-PERP?ref=secret&token=abc123#order-999'), 'trade');
+    assert.equal(diagnostics.categorizePath('https://next.vestmarkets.com/portfolio/acct-12345?email=a@b.com'), 'portfolio');
+    assert.equal(diagnostics.categorizePath('/checkout?coupon=PRIVATE&session=xyz'), 'checkout');
+    assert.equal(diagnostics.categorizePath('/signup?invite=123'), 'checkout');
+    assert.equal(diagnostics.categorizePath('/markets'), 'markets');
+    assert.equal(diagnostics.categorizePath('/unknown-area/98765'), 'other');
+    assert.equal(diagnostics.categorizePath(''), 'other');
+  });
+
+  it('buildSanitizedDiagnostics NEVER leaks accountBalance, followers, prices, positions, tokens, emails, or query strings', () => {
+    const rawSettings = {
+      ...settingsMod.mergeSettings({ locale: 'ja', theme: 'oled', viewportMode: 'mobile', autoBeEnabled: true, deeplApiKey: 'secret-deepl-key-12345:fx' }),
+      accountBalance: 987654.32,
+      entryPrice: 64321,
+      stopPrice: 63210,
+      positions: [{ id: 'pos-secret', qty: 42 }],
+      token: 'eyJhbGciOiJIUzI1NiJ9.secret',
+      email: 'trader@example.com',
+      copier: {
+        masterAccountId: 'master-secret-id',
+        masterEquity: 500000,
+        followers: [{ accountId: 'follower-secret-99', equity: 250000 }],
+      },
+    };
+    const d = diagnostics.buildSanitizedDiagnostics({
+      settings: rawSettings,
+      manifestVersion: '1.0.0',
+      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/131.0.6778.86 Safari/537.36',
+      currentPath: '/trade/BTC-PERP?token=SECRET_TOKEN_XYZ&email=trader@example.com',
+    });
+
+    assert.deepEqual(Object.keys(d).sort(), ['browserFamily', 'extensionVersion', 'featureFlags', 'locale', 'pathCategory', 'theme', 'viewportMode']);
+    assert.equal(d.extensionVersion, '1.0.0');
+    assert.equal(d.browserFamily, 'Chrome 131');
+    assert.equal(d.locale, 'ja');
+    assert.equal(d.theme, 'oled');
+    assert.equal(d.viewportMode, 'mobile');
+    assert.equal(d.pathCategory, 'trade');
+    assert.ok(Object.values(d.featureFlags).every((v) => typeof v === 'boolean'));
+
+    const serialized = JSON.stringify(d) + '\n' + diagnostics.formatDiagnosticsMarkdown(d);
+    for (const forbidden of ['987654', '64321', '63210', 'pos-secret', 'eyJhbGci', 'SECRET_TOKEN', 'secret-deepl-key', 'trader@example.com', 'follower-secret', 'master-secret', '500000', '250000', 'Macintosh', '6778.86']) {
+      assert.ok(!serialized.includes(forbidden), `diagnostics leaked sensitive value: ${forbidden}`);
+    }
+  });
+
+  it('buildGitHubIssueUrl targets the repository with pre-filled sanitized diagnostics', () => {
+    const d = diagnostics.buildSanitizedDiagnostics({
+      settings: settingsMod.mergeSettings({ locale: 'ko', theme: 'institutional', viewportMode: 'tablet' }),
+      manifestVersion: '1.0.0',
+      userAgent: 'Chrome/130.0.0.0',
+      currentPath: '/checkout?secret=1',
+    });
+    const urlStr = diagnostics.buildGitHubIssueUrl(d);
+    const u = new URL(urlStr);
+    assert.equal(u.origin, 'https://github.com');
+    assert.equal(u.pathname, '/Kinfxhk/vest-pro-toolkit/issues/new');
+    assert.equal(u.searchParams.get('labels'), 'bug');
+    const body = u.searchParams.get('body');
+    assert.ok(body.includes('"locale": "ko"'));
+    assert.ok(body.includes('"theme": "institutional"'));
+    assert.ok(body.includes('"viewportMode": "tablet"'));
+    assert.ok(body.includes('"pathCategory": "checkout"'));
+    assert.ok(!body.includes('secret'));
+
+    const custom = new URL(diagnostics.buildGitHubIssueUrl(d, 'my-org/custom-repo'));
+    assert.equal(custom.pathname, '/my-org/custom-repo/issues/new');
+    const invalidSlug = new URL(diagnostics.buildGitHubIssueUrl(d, 'https://evil.com/x'));
+    assert.equal(invalidSlug.pathname, '/Kinfxhk/vest-pro-toolkit/issues/new');
+  });
+});
+
+// ====================================================================== Phase 3: SYMBOL_ALIASES
+describe('SYMBOL_ALIASES bidirectional resolution (data-sources & page-readers)', () => {
+  it('maps futures trade routes <-> exchangeInfo canonical symbols bidirectionally', () => {
+    assert.equal(dataSources.SYMBOL_ALIASES['NQ-PERP'], 'NDX-USD-PERP');
+    assert.equal(dataSources.SYMBOL_ALIASES['NDX-USD-PERP'], 'NQ-PERP');
+    assert.equal(dataSources.SYMBOL_ALIASES['ES-PERP'], 'SPX-USD-PERP');
+    assert.equal(dataSources.SYMBOL_ALIASES['SPX-USD-PERP'], 'ES-PERP');
+    assert.equal(dataSources.SYMBOL_ALIASES['RTY-PERP'], 'RTY-USD-PERP');
+    assert.equal(dataSources.SYMBOL_ALIASES['RTY-USD-PERP'], 'RTY-PERP');
+  });
+
+  it('lookupSymbolSpec resolves both NQ-PERP/NDX-USD-PERP, ES-PERP/SPX-USD-PERP, RTY-PERP/RTY-USD-PERP', () => {
+    assert.equal(dataSources.lookupSymbolSpec(SYMBOLS, 'NQ-PERP')?.symbol, 'NDX-USD-PERP');
+    assert.equal(dataSources.lookupSymbolSpec(SYMBOLS, 'NDX-USD-PERP')?.symbol, 'NDX-USD-PERP');
+    assert.equal(dataSources.lookupSymbolSpec(SYMBOLS, 'ES-PERP')?.symbol, 'SPX-USD-PERP');
+    assert.equal(dataSources.lookupSymbolSpec(SYMBOLS, 'SPX-USD-PERP')?.symbol, 'SPX-USD-PERP');
+    assert.equal(dataSources.lookupSymbolSpec(SYMBOLS, 'RTY-PERP')?.symbol, 'RTY-USD-PERP');
+    assert.equal(dataSources.lookupSymbolSpec(SYMBOLS, 'es-perp')?.symbol, 'SPX-USD-PERP');
+
+    // Reverse direction: if a feed lists NQ-PERP, looking up NDX-USD-PERP still resolves it
+    const altFeed = [{ symbol: 'NQ-PERP', displaySymbol: 'NQ-PERP' }, { symbol: 'ES-PERP', displaySymbol: 'ES-PERP' }];
+    assert.equal(dataSources.lookupSymbolSpec(altFeed, 'NDX-USD-PERP')?.symbol, 'NQ-PERP');
+    assert.equal(dataSources.lookupSymbolSpec(altFeed, 'SPX-USD-PERP')?.symbol, 'ES-PERP');
+  });
+
+  it('page-readers.detectSymbol resolves live Vest URL aliases (/trade/NQ-PERP, /trade/ES-PERP, /trade/RTY-PERP)', () => {
+    assert.equal(readers.detectSymbol(['/trade/NQ-PERP'], SYMBOLS), 'NDX-USD-PERP');
+    assert.equal(readers.detectSymbol(['/trade/ES-PERP'], SYMBOLS), 'SPX-USD-PERP');
+    assert.equal(readers.detectSymbol(['/trade/RTY-PERP'], SYMBOLS), 'RTY-USD-PERP');
+    const altFeed = [{ symbol: 'NQ-PERP', displaySymbol: 'NQ-PERP' }];
+    assert.equal(readers.detectSymbol(['/trade/NDX-USD-PERP'], altFeed), 'NQ-PERP');
+  });
+});
+
+// ====================================================================== Phase 3: Trade Copy Monitor state & guards
+describe('copy-monitor-state: totals, actions, daily max-loss & profit-lock guards', () => {
+  it('summarizes total uPnL, account counts, and open positions accurately', () => {
+    const sample = copyMonitorState.createSampleMonitorAccounts();
+    const sum = copyMonitorState.summarizeAccounts(sample);
+    assert.equal(sum.accountCount, 3);
+    assert.equal(sum.openCount, 3);
+    near(sum.totalUnrealizedPnlUsd, 180 + 89.5 - 24);
+    assert.equal(sum.protectedCount, 0);
+    assert.equal(sum.pausedCount, 0);
+    assert.equal(sum.activeCount, 3);
+  });
+
+  it('individual BE modifies ONLY the targeted account; All BE modifies all open accounts', () => {
+    const sample = copyMonitorState.createSampleMonitorAccounts();
+    const one = copyMonitorState.applyAccountAction(sample, { type: 'be', accountId: 'follower-funded-1' });
+    assert.deepEqual(one.affectedIds, ['follower-funded-1']);
+    assert.equal(one.accounts[0].beApplied, false);
+    assert.equal(one.accounts[1].beApplied, true);
+    assert.equal(one.accounts[1].stopPrice, one.accounts[1].entryPrice);
+    assert.equal(one.accounts[2].beApplied, false);
+
+    const all = copyMonitorState.applyAccountAction(sample, { type: 'all_be' });
+    assert.equal(all.affectedIds.length, 3);
+    assert.ok(all.accounts.every((a) => a.beApplied === true && a.stopPrice === a.entryPrice));
+  });
+
+  it('individual Close closes ONLY that account and moves uPnL to dailyRealizedPnlUsd; Flatten All closes all', () => {
+    const sample = copyMonitorState.createSampleMonitorAccounts();
+    const closedOne = copyMonitorState.applyAccountAction(sample, { type: 'close', accountId: 'follower-funded-2' });
+    assert.deepEqual(closedOne.affectedIds, ['follower-funded-2']);
+    assert.equal(closedOne.accounts[0].side, 'long');
+    assert.equal(closedOne.accounts[2].side, 'flat');
+    assert.equal(closedOne.accounts[2].qty, 0);
+    assert.equal(closedOne.accounts[2].unrealizedPnlUsd, 0);
+    near(closedOne.accounts[2].dailyRealizedPnlUsd, -39);
+
+    const flat = copyMonitorState.applyAccountAction(sample, { type: 'flatten_all' });
+    assert.equal(flat.affectedIds.length, 3);
+    assert.ok(flat.accounts.every((a) => a.side === 'flat' && a.qty === 0 && a.unrealizedPnlUsd === 0));
+    const flatSum = copyMonitorState.summarizeAccounts(flat.accounts);
+    assert.equal(flatSum.openCount, 0);
+    assert.equal(flatSum.totalUnrealizedPnlUsd, 0);
+  });
+
+  it('individual Pause toggles copying skip without affecting other accounts', () => {
+    const sample = copyMonitorState.createSampleMonitorAccounts();
+    const res = copyMonitorState.applyAccountAction(sample, { type: 'toggle_pause', accountId: 'follower-funded-1' });
+    const g0 = copyMonitorState.evaluateAccountGuards(res.accounts[0]);
+    const g1 = copyMonitorState.evaluateAccountGuards(res.accounts[1]);
+    assert.equal(g0.skipNewEntries, false);
+    assert.equal(g1.paused, true);
+    assert.equal(g1.skipNewEntries, true);
+    assert.equal(g1.status, 'paused');
+    assert.equal(g1.protected, false);
+  });
+
+  it('Daily Max Loss Guard and Daily Profit Lock trigger PROTECTED and skip new entries', () => {
+    const lossAcc = { accountId: 'a1', dailyRealizedPnlUsd: -200, unrealizedPnlUsd: -350, maxDailyLossUsd: 500, dailyProfitLockUsd: 1000 };
+    const lossEval = copyMonitorState.evaluateAccountGuards(lossAcc);
+    assert.equal(lossEval.protected, true);
+    assert.equal(lossEval.maxLossHit, true);
+    assert.equal(lossEval.skipNewEntries, true);
+    assert.equal(lossEval.status, 'protected_loss');
+    assert.ok(lossEval.reasons.includes('daily_max_loss'));
+
+    const profitAcc = { accountId: 'a2', dailyRealizedPnlUsd: 600, unrealizedPnlUsd: 450, maxDailyLossUsd: 500, dailyProfitLockUsd: 1000 };
+    const profitEval = copyMonitorState.evaluateAccountGuards(profitAcc);
+    assert.equal(profitEval.protected, true);
+    assert.equal(profitEval.profitLockHit, true);
+    assert.equal(profitEval.skipNewEntries, true);
+    assert.equal(profitEval.status, 'protected_profit');
+    assert.ok(profitEval.reasons.includes('daily_profit_lock'));
+
+    const updated = copyMonitorState.applyAccountAction([lossAcc], { type: 'set_guards', accountId: 'a1', maxDailyLossUsd: 800, dailyProfitLockUsd: 0 });
+    assert.equal(copyMonitorState.evaluateAccountGuards(updated.accounts[0]).protected, false);
+  });
+
+  it('buildAccountsFromCopierSettings maps master & followers cleanly', () => {
+    const rows = copyMonitorState.buildAccountsFromCopierSettings(settingsMod.DEFAULT_COPIER);
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].role, 'master');
+    assert.equal(rows[1].role, 'follower');
+  });
+});
+
+// ====================================================================== Phase 3: One-Click Watchlist Presets
+describe('watchlist-presets: 5 curated packs, dedupe merge, remove & route URLs', () => {
+  it('defines all 5 curated packs with verified Vest TRADING symbols', () => {
+    assert.deepEqual(
+      watchlistPresets.WATCHLIST_PRESETS.map((p) => p.id),
+      ['futures_core', 'metals_energy', 'forex_majors', 'crypto', 'us_tech'],
+    );
+    assert.deepEqual([...watchlistPresets.WATCHLIST_PRESET_MAP.futures_core.symbols], [
+      'NDX-USD-PERP', 'SPX-USD-PERP', 'RTY-USD-PERP', 'GC-PERP', 'SI-PERP', 'CL-PERP', 'NG-PERP',
+    ]);
+    assert.deepEqual([...watchlistPresets.WATCHLIST_PRESET_MAP.metals_energy.symbols], [
+      'GC-PERP', 'SI-PERP', 'PL-PERP', 'HG-PERP', 'CL-PERP', 'BZ-PERP', 'NG-PERP',
+    ]);
+    assert.deepEqual([...watchlistPresets.WATCHLIST_PRESET_MAP.forex_majors.symbols], [
+      'EUR-USD-PERP', 'GBP-USD-PERP', 'JPY-USD-PERP', 'AUD-USD-PERP', 'CAD-USD-PERP', 'CHF-USD-PERP', 'NZD-USD-PERP',
+    ]);
+    assert.deepEqual([...watchlistPresets.WATCHLIST_PRESET_MAP.crypto.symbols], [
+      'BTC-PERP', 'ETH-PERP', 'SOL-PERP', 'HYPE-PERP',
+    ]);
+    assert.equal(watchlistPresets.WATCHLIST_PRESET_MAP.crypto.noteKey, 'wl.note.xrpPrimaryOnly');
+    assert.deepEqual([...watchlistPresets.WATCHLIST_PRESET_MAP.us_tech.symbols], [
+      'NVDA-USD-PERP', 'TSLA-USD-PERP', 'AAPL-USD-PERP', 'MSFT-USD-PERP', 'META-USD-PERP',
+      'AMZN-USD-PERP', 'GOOGL-USD-PERP', 'TSM-USD-PERP', 'AMD-USD-PERP', 'PLTR-USD-PERP',
+    ]);
+  });
+
+  it('dedupe merge, replace, remove, and friendly futures alias filtering work cleanly', () => {
+    const merged = watchlistPresets.applyPresetPack(['NQ-PERP', 'BTC-PERP'], 'futures_core', { mode: 'merge' });
+    // NQ-PERP normalizes to NDX-USD-PERP and deduplicates cleanly
+    assert.equal(merged.filter((s) => s === 'NDX-USD-PERP').length, 1);
+    assert.ok(merged.includes('BTC-PERP'));
+    assert.ok(merged.includes('GC-PERP'));
+
+    const replaced = watchlistPresets.applyPresetPack(merged, 'crypto', { mode: 'replace' });
+    assert.deepEqual(replaced, ['BTC-PERP', 'ETH-PERP', 'SOL-PERP', 'HYPE-PERP']);
+
+    const removed = watchlistPresets.removeWatchlistSymbol(merged, 'NQ-PERP');
+    assert.ok(!removed.includes('NDX-USD-PERP'));
+
+    assert.deepEqual(watchlistPresets.filterWatchlistSymbols(merged, 'nq'), ['NDX-USD-PERP']);
+    assert.deepEqual(watchlistPresets.filterWatchlistSymbols(merged, 'gold'), ['GC-PERP']);
+  });
+
+  it('generates friendly labels and valid Vest trade route URLs', () => {
+    assert.equal(watchlistPresets.formatWatchlistLabel('NDX-USD-PERP'), 'NQ · NDX-USD-PERP');
+    assert.equal(watchlistPresets.formatWatchlistLabel('SPX-USD-PERP'), 'ES · SPX-USD-PERP');
+    assert.equal(watchlistPresets.formatWatchlistLabel('GC-PERP'), 'Gold · GC-PERP');
+    assert.equal(watchlistPresets.buildTradeUrl('NDX-USD-PERP'), 'https://next.vestmarkets.com/trade/NQ-PERP');
+    assert.equal(watchlistPresets.buildTradeUrl('SPX-USD-PERP'), 'https://next.vestmarkets.com/trade/ES-PERP');
+    assert.equal(watchlistPresets.buildTradeUrl('RTY-USD-PERP'), 'https://next.vestmarkets.com/trade/RTY-PERP');
+    assert.equal(watchlistPresets.buildTradeUrl('NVDA-USD-PERP'), 'https://next.vestmarkets.com/trade/NVDA-USD-PERP');
+  });
+});
+
+// ====================================================================== Phase 3: 3-Tier News / Announcement Translator
+describe('news-translate: eligibility filter, 3 engines & legal disclaimers in 6 locales', () => {
+  it('skips prices, numbers, tickers, forms, inputs, tables, charts, own UI, and already-CJK text', () => {
+    assert.equal(newsTranslate.isEligibleAnnouncementBlock({ text: 'Scheduled maintenance will begin at 02:00 UTC.', tagName: 'DIV', insideForm: true }), false);
+    assert.equal(newsTranslate.isEligibleAnnouncementBlock({ text: 'Scheduled maintenance will begin at 02:00 UTC.', tagName: 'INPUT' }), false);
+    assert.equal(newsTranslate.isEligibleAnnouncementBlock({ text: 'Scheduled maintenance will begin at 02:00 UTC.', tagName: 'TD', insideTable: true }), false);
+    assert.equal(newsTranslate.isEligibleAnnouncementBlock({ text: 'Scheduled maintenance will begin at 02:00 UTC.', tagName: 'DIV', insideChart: true }), false);
+    assert.equal(newsTranslate.isEligibleAnnouncementBlock({ text: 'Scheduled maintenance will begin at 02:00 UTC.', tagName: 'DIV', insideOwnUi: true }), false);
+    assert.equal(newsTranslate.isEligibleAnnouncementBlock({ text: 'BTC-PERP 95,420.50 +2.35% 24h Vol $1.2B', tagName: 'DIV' }), false);
+    assert.equal(newsTranslate.isEligibleAnnouncementBlock({ text: 'Short notice', tagName: 'P' }), false); // < 24 chars
+    assert.equal(newsTranslate.isEligibleAnnouncementBlock({ text: '系統將於明天凌晨進行定期維護，請留意倉位風險管理。', tagName: 'P' }), false); // already CJK
+  });
+
+  it('keeps public announcements, system notices, and long English paragraphs (>= 24 chars)', () => {
+    assert.equal(
+      newsTranslate.isEligibleAnnouncementBlock({
+        text: 'Temporary leverage limits are active ahead of FOMC volatility. Please monitor your margin ratio.',
+        tagName: 'DIV',
+        role: 'alert',
+      }),
+      true,
+    );
+    assert.equal(
+      newsTranslate.isEligibleAnnouncementBlock({
+        text: 'Vest Markets will perform scheduled engine upgrades on Sunday at 00:00 UTC.',
+        tagName: 'P',
+        className: 'system-announcement-banner',
+      }),
+      true,
+    );
+  });
+
+  it('supports 3 engines, maps target languages, builds/parses Google Free & DeepL Free payloads', () => {
+    assert.deepEqual([...newsTranslate.NEWS_TRANSLATE_ENGINES], ['chrome_builtin', 'google_free', 'deepl_free']);
+    assert.equal(newsTranslate.normalizeTranslateEngine('unknown'), 'chrome_builtin');
+    assert.equal(newsTranslate.getRequiredOriginForEngine('chrome_builtin'), null);
+    assert.equal(newsTranslate.getRequiredOriginForEngine('google_free'), 'https://translate.googleapis.com/*');
+    assert.equal(newsTranslate.getRequiredOriginForEngine('deepl_free'), 'https://api-free.deepl.com/*');
+    assert.equal(newsTranslate.mapTargetLanguage('en', 'chrome_builtin'), null);
+    assert.equal(newsTranslate.mapTargetLanguage('zh-HK', 'chrome_builtin'), 'zh-Hant');
+    assert.equal(newsTranslate.mapTargetLanguage('zh-CN', 'google_free'), 'zh-CN');
+    assert.equal(newsTranslate.mapTargetLanguage('ja', 'deepl_free'), 'JA');
+    assert.equal(newsTranslate.mapTargetLanguage('ko', 'deepl_free'), 'KO');
+
+    const gUrl = new URL(newsTranslate.buildGoogleFreeUrl('Scheduled maintenance notice.', 'zh-HK'));
+    assert.equal(gUrl.host, 'translate.googleapis.com');
+    assert.equal(gUrl.searchParams.get('tl'), 'zh-TW');
+    assert.equal(newsTranslate.parseGoogleFreeResponse([[['定期維護公告。', 'Scheduled maintenance notice.']]]), '定期維護公告。');
+
+    const dReq = newsTranslate.buildDeepLRequest('Scheduled maintenance notice.', 'zh-HK', 'test-key:fx');
+    assert.equal(dReq.url, 'https://api-free.deepl.com/v2/translate');
+    assert.equal(dReq.headers.Authorization, 'DeepL-Auth-Key test-key:fx');
+    assert.equal(newsTranslate.parseDeepLResponse({ translations: [{ text: '定期維護公告。' }] }), '定期維護公告。');
+    assert.throws(() => newsTranslate.buildDeepLRequest('Hello world', 'zh-HK', ''), /missing API key/);
+  });
+
+  it('defines HK compliance & machine-translation disclaimer keys across all 6 locales', () => {
+    for (const loc of i18n.SUPPORTED_LOCALES) {
+      for (const key of newsTranslate.LEGAL_DISCLAIMER_KEYS) {
+        const text = i18n.t(loc, key);
+        assert.ok(text && text !== key, `missing ${loc}.${key}`);
+      }
+      assert.match(i18n.t(loc, 'legal.mtDisclaimer'), /SFC/);
+      assert.match(i18n.t(loc, 'legal.mtDisclaimer'), /Vest/);
+    }
+  });
+});
+
+// ====================================================================== manifest & project hygiene
+describe('manifest & project hygiene', () => {
+  const manifest = JSON.parse(readFileSync(join(ROOT, 'manifest.json'), 'utf8'));
+  const walk = (dir, out = []) => {
+    for (const n of readdirSync(dir)) {
+      const p = join(dir, n);
+      if (statSync(p).isDirectory()) walk(p, out);
+      else out.push(p);
+    }
+    return out;
+  };
+
+  it('is a valid MV3 manifest with exactly the mandated permissions, hosts & optional translate hosts', () => {
+    assert.equal(manifest.manifest_version, 3);
+    assert.deepEqual([...manifest.permissions].sort(), ['alarms', 'notifications', 'storage']);
+    assert.deepEqual([...manifest.host_permissions].sort(), ['https://next.vestmarkets.com/*', 'https://propfirmsdrama.com/*', 'https://server-prod.hz.vestmarkets.com/*']);
+    assert.deepEqual([...(manifest.optional_host_permissions || [])].sort(), ['https://api-free.deepl.com/*', 'https://translate.googleapis.com/*']);
+    assert.equal(manifest.background.service_worker, 'src/background.js');
+    assert.equal(manifest.background.type, 'module');
+    assert.deepEqual(manifest.content_scripts[0].matches, ['https://next.vestmarkets.com/*']);
+    assert.deepEqual(manifest.content_scripts[0].css, ['src/content/styles.css']);
+    assert.equal(manifest.action.default_popup, 'src/popup/popup.html');
+    assert.ok(!manifest.content_security_policy, 'no CSP relaxations');
+  });
+
+  it('every file referenced by the manifest exists; loader dynamically imports main.js', () => {
+    const refs = [manifest.background.service_worker, manifest.action.default_popup, ...manifest.content_scripts[0].js, ...manifest.content_scripts[0].css, ...Object.values(manifest.icons)];
+    for (const r of refs) assert.ok(existsSync(join(ROOT, r)), `missing ${r}`);
+    assert.match(readFileSync(join(ROOT, 'src/content/loader.js'), 'utf8'), /import\(chrome\.runtime\.getURL\('src\/content\/main\.js'\)\)/);
+    assert.ok(existsSync(join(ROOT, 'src/content/main.js')));
+  });
+
+  it('required project files exist', () => {
+    for (const f of [
+      'README.md', 'LICENSE', '.github/ISSUE_TEMPLATE/bug_report.yml', '.github/ISSUE_TEMPLATE/feature_request.yml',
+      'src/background.js', 'src/content/main.js', 'src/content/consent.js', 'src/content/coupon-swap.js',
+      'src/content/risk-panel.js', 'src/content/copy-monitor.js', 'src/content/news-translator.js',
+      'src/content/viewport-mode.js', 'src/content/red-folder.js', 'src/content/translator.js',
+      'src/content/auto-be.js', 'src/content/trade-copier.js', 'src/content/styles.css',
+      'src/shared/copy-monitor-state.js', 'src/shared/watchlist-presets.js', 'src/shared/news-translate.js',
+      'src/shared/diagnostics.js', 'src/shared/risk-math.js', 'src/shared/econ-calendar.js',
+      'src/shared/i18n.js', 'src/shared/glossary.js', 'src/popup/popup.html', 'src/popup/popup.js',
+      'src/popup/popup.css', 'tests/run-tests.mjs',
+    ]) {
+      assert.ok(existsSync(join(ROOT, f)), `missing ${f}`);
+    }
+  });
+
+  it('zero telemetry: no analytics libs, beacons, XHR, sockets; network only via data-sources.js to allow-listed hosts', () => {
+    const files = walk(join(ROOT, 'src')).filter((f) => /\.(js|html)$/.test(f));
+    const allowedHosts = new Set(['next.vestmarkets.com', 'server-prod.hz.vestmarkets.com', 'ws.hz.vestmarkets.com', 'api-gateway.hz.vestmarkets.com', 'propfirmsdrama.com']);
+    const optInTranslateHosts = new Set(['translate.googleapis.com', 'api-free.deepl.com']);
+    for (const f of files) {
+      const rel = relative(ROOT, f);
+      const text = readFileSync(f, 'utf8');
+      assert.ok(!/sendBeacon|XMLHttpRequest|new WebSocket|EventSource|gtag|google-analytics|sentry|mixpanel|segment\.io|amplitude/i.test(text), `${rel}: forbidden network/telemetry API`);
+      assert.ok(!/\beval\(|new Function\(|document\.write\(/.test(text), `${rel}: dynamic code`);
+      if (!rel.endsWith('data-sources.js')) assert.ok(!/\bfetch\(/.test(text), `${rel}: fetch() outside data-sources.js`);
+      for (const m of text.matchAll(/\b(?:https?|wss?):\/\/([a-z0-9.-]+)/gi)) {
+        const host = m[1].toLowerCase();
+        if (host === 'www.w3.org' || host === 'example.com') continue;
+        // github.com is allowed ONLY in diagnostics.js for user-clicked issue links (never fetched).
+        if (host === 'github.com' && rel.endsWith('diagnostics.js')) continue;
+        // opt-in translation hosts are allowed ONLY in constants.js / data-sources.js / news-translate.js.
+        if (optInTranslateHosts.has(host) && (rel.endsWith('constants.js') || rel.endsWith('data-sources.js') || rel.endsWith('news-translate.js'))) continue;
+        assert.ok(allowedHosts.has(host), `${rel}: unexpected host ${host}`);
+      }
+    }
+  });
+
+  it('UI is built with createElement/textContent (no innerHTML / insertAdjacentHTML)', () => {
+    for (const f of walk(join(ROOT, 'src')).filter((x) => x.endsWith('.js'))) {
+      assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML/.test(readFileSync(f, 'utf8')), `${relative(ROOT, f)} uses HTML injection`);
+    }
+  });
+
+  it('background refresh is gated on consent and uses the mandated cadence', () => {
+    const bg = readFileSync(join(ROOT, 'src/background.js'), 'utf8');
+    assert.match(bg, /consentGiven\(\)/);
+    assert.match(bg, /REFRESH_MINUTES\.exchangeInfo/);
+    assert.match(bg, /REFRESH_MINUTES\.econCalendar/);
+  });
+
+  it('all content modules import cleanly in Node (no top-level DOM/chrome access)', async () => {
+    for (const m of [
+      'content/main.js',
+      'content/risk-panel.js',
+      'content/copy-monitor.js',
+      'content/news-translator.js',
+      'content/viewport-mode.js',
+      'content/phase2-panels.js',
+      'content/red-folder.js',
+      'content/translator.js',
+      'content/coupon-swap.js',
+      'content/consent.js',
+    ]) {
+      const mod = await src(m);
+      assert.ok(Object.keys(mod).length > 0, m);
+    }
+  });
+});

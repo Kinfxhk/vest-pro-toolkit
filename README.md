@@ -1,0 +1,114 @@
+# Vest Pro Toolkit — Public Beta 公測版 (by KINFX / Propfirms Drama)
+
+> **🧪 公測版本聲明（Public Beta · 非正式版）**
+> 本版本為 **v0.9.0-beta.1 公測版（非正式發行版）**。核心計算、繁中／多語系翻譯、Red Folder 橫幅、主題與視窗切換、自選組合與跟單監控 UI 已開放測試；Auto-BE 與 Trade Copier 預設為 **Dry-Run 模擬測試模式**，實盤串接仍在測試階段。歡迎試用並透過 GitHub Issues 回報建議，任何實盤交易操作均須由使用者自行核對並承擔風險。
+
+專為 [Vest Markets](https://next.vestmarkets.com/) 交易者打造的開源 Chrome 擴充功能（Manifest V3，開發代號 *Project Usurper*）。
+100% 原生 Vanilla ES Module 架構：**無需打包（No bundler）、零執行期依賴、零遙測（Zero Telemetry）。**
+
+An open-source Chrome extension (Manifest V3) for [Vest Markets](https://next.vestmarkets.com/) traders.
+100% original vanilla ES-module code: **no bundler, no runtime dependencies, zero telemetry.**
+
+> **免責聲明 / Disclaimer（香港非持牌教育工具及機器翻譯聲明）**
+> 本工具由 **KINFX / Propfirms Drama** 開發，屬獨立開源本機瀏覽器社群及教育性質工具，**與 Vest Markets 並無任何隸屬、認可或營運關係**。
+> KINFX / Propfirms Drama **並非香港證監會（SFC）或其他司法管轄區之持牌金融機構或投資顧問**。本擴充功能內的所有風險計算、數據展示、介面翻譯及模擬工具僅供教育及交易流程輔助參考，**絕不構成任何投資建議、要約或招攬**。
+> **機器翻譯聲明**：公告／新聞翻譯功能僅供閱讀便利參考；一切合約規則、臨時槓桿限制、系統維護及出金條款均以 **Vest 官方英文原文** 為準。永續合約槓桿交易涉及極高虧損風險，落單前請務必於 Vest 官方介面自行核對。
+>
+> *Independent open-source local browser tool by KINFX / Propfirms Drama — not affiliated with, endorsed by, or operated by Vest Markets. KINFX / Propfirms Drama is not an SFC-licensed service or investment adviser, and nothing in this toolkit constitutes investment advice or solicitation. Machine translation is for reading convenience only; the official Vest English text governs all contract rules, temporary leverage limits, maintenance, and payouts. Leveraged perpetual futures trading carries a high risk of loss.*
+
+---
+
+## 核心功能一覽 / Key Features
+
+| 功能 / Feature | 檔案 / Files | 說明 / Details |
+|---|---|---|
+| **可拖曳浮動膠囊 + 快捷設定分頁**<br>Draggable Floating Capsule & Settings Tab | `src/content/risk-panel.js`, `src/content/styles.css` | 收合時顯示精緻可拖曳膠囊（`KINFX · Vest`、即時狀態燈、風險徽章），一鍵展開／收合並於 `chrome.storage.local` 記住拖曳座標（自動視窗邊界限制）。展開面板內建 **設定 / Settings** 分頁，免離開交易畫面即時切換語言、主題、視窗模式、功能開關、賬戶結餘及問題回報。 |
+| **5 款精選視覺主題**<br>5 Curated Visual Themes | `src/shared/constants.js`, `src/content/styles.css`, `src/popup/popup.css` | 支援 `midnight`（午夜青藍，預設）、`oled`（純黑終端）、`institutional`（機構金藍）、`emerald`（翡翠夜幕）、`light`（高對比淺色）。透過 `data-vpt-theme` 同步套用於 HUD、紅色新聞橫幅、同意彈窗、Toast 及 Popup，不破壞 Vest 圖表可讀性。 |
+| **桌面 ↔ 平板 / 手機介面切換**<br>Desktop / Tablet / Mobile Switcher | `src/content/viewport-mode.js` | 支援 `desktop`（預設）、`tablet`（`768px`）、`mobile`（`390px`）三段切換，支援面板／彈窗按鈕及快捷鍵 **`Alt+V`** 循環切換。純非破壞性根節點 CSS 樣式（`vpt-viewport-tablet` / `vpt-viewport-mobile`），附頂部「退出平板／手機模式」藥丸按鈕，手機模式下 HUD 自動化為精巧底部抽屜（Bottom Sheet），**完全不破壞 React 狀態或節點樹**。 |
+| **6 語言專業交易介面翻譯**<br>6-Language Trading i18n & Glossary | `src/shared/i18n.js`, `src/shared/glossary.js`, `src/content/translator.js` | 支援 **繁體中文（香港 `zh-HK`，預設）、繁體中文（台灣 `zh-TW`）、简体中文（`zh-CN`）、English（`en`）、日本語（`ja`）、한국어（`ko`）**。內建 190+ 永續合約專業術語對照表（如 Cross Margin → 全倉保證金 / クロス証拠金 / 교차 마진，Funding Rate → 資金費率 / 資金調達率 / 펀딩비）。只修改純文字節點，自動跳過數字、價格、合約代碼與輸入框。 |
+| **止蝕風險計算器與反向倉位計算**<br>Risk Calculator & Position Sizer | `src/shared/risk-math.js`, `src/content/risk-panel.js` | 線性永續合約演算法：1 點變動 = `qty × $1`；槓桿僅改變所需保證金與強平價。支援 `$50 / $100 / $200 / 自訂` 反向計算倉位（向下無條件捨去至 `sizeDecimals`），並透過 React 原生 Setter 一鍵填入落單表單。 |
+| **紅色新聞財經日曆橫幅**<br>Red Folder Economic Calendar | `src/shared/econ-calendar.js`, `src/content/red-folder.js` | 將 HKT（UTC+08:00）數據轉換為使用者本地時間並提供即時倒數。可自訂 ± 警示窗口（預設 ±15 分鐘）紅燈脈動提醒與落單區軟警示，絕不強行鎖倉；中文介面顯示中英雙語，`en`/`ja`/`ko` 顯示英文事件名稱。可選桌面通知。 |
+| **Auto-BE & Trade Copier（模擬測試版）**<br>Auto Break-Even & Trade Copier (Dry-Run) | `src/content/auto-be.js`, `src/content/trade-copier.js`, `src/content/phase2-panels.js` | `AutoBeEngine`（點數／R 倍數／美元觸發、手續費補償、單次鎖定）與 `TradeCopierEngine`（固定／倍數／淨值比例、冪等去重鍵、最大滑價保護、緊急停止開關）。**預設 Dry-Run 模擬模式，本版本不接駁實盤下單 API，絕不向 Vest 發送實盤指令。** |
+| **獨立浮動「跟單實時監控台」**<br>Floating Trade Copy Monitor | `src/shared/copy-monitor-state.js`, `src/content/copy-monitor.js` | 獨立開關（`copyMonitorEnabled`），可拖曳並記住座標，支援 **展開表格 / 迷你摘要條（Mini Pill）/ 隱藏** 三模式。頂部顯示跨賬戶總 uPnL、`All BE` 及 2 次點擊 4 秒確認 `Flatten All`；每賬戶獨立 `BE`、2 次點擊 `平倉 / Close`、`暫停` 及 **日最大虧損保護 (`maxDailyLossUsd`) + 日止盈鎖定 (`dailyProfitLockUsd`)**（觸發即顯示 `PROTECTED` 並自動跳過新跟單入場）。內建 Dry-Run 模擬範例預覽。 |
+| **一鍵自選合約預設組合**<br>One-Click Watchlist Presets | `src/shared/watchlist-presets.js`, `src/content/risk-panel.js` | 獨立開關（`watchlistEnabled`），內建 5 套已核實 Vest 合約組合：**期指核心**（NQ/ES/RTY/Gold/Silver/WTI/NatGas）、**貴金屬與能源**、**外匯主流**、**加密貨幣**（註明 `XRP-PERP` 僅限主賬戶）、**美股科技晶片**。支援一鍵合併／覆蓋、關鍵字篩選、友好期指別名顯示（如 `NQ · NDX-USD-PERP`）及一鍵跳轉交易頁。 |
+| **3 層免費公告／新聞機器翻譯**<br>3-Tier Announcement Translator | `src/shared/news-translate.js`, `src/content/news-translator.js` | 預設關閉（`newsTranslateEnabled` 手動啟用）。提供 3 種免費引擎：`chrome_builtin`（預設，100% 本機零網絡）、`google_free`（手動啟用，採用 `optional_host_permissions`，僅傳送公開公告文字）、`deepl_free`（自備免費 API Key，僅存於本機）。僅掃描公開公告與長英文段落（≥24字），絕不改動表單、價位、表格與圖表，每段附 `[原文 / 譯文]` 一鍵切換與免責提示。 |
+| **全模組獨立開關與非遮擋佈局**<br>Universal Toggles & Layout Safety | `src/popup/*`, `src/content/styles.css`, `src/shared/data-sources.js` | 每個視窗與功能（HUD、介面翻譯、公告翻譯、紅色新聞、自選組合、跟單監控、Auto-BE、Copier、支持碼 `LQKINFX`）皆可於 Popup 與 HUD 獨立開關。內建雙向合約別名映射（`NQ-PERP` ↔ `NDX-USD-PERP`、`ES-PERP` ↔ `SPX-USD-PERP`、`RTY-PERP` ↔ `RTY-USD-PERP`），預設停靠避開 Vest 圖表與右側下單區。 |
+| **透明支持碼機制 (`LQKINFX`)**<br>Transparent Support Code Toggle | `src/content/consent.js`, `src/content/coupon-swap.js` | 首次使用須閱讀並捲動同意條款後才啟用所有功能。結帳／註冊頁套用 `LQKINFX`（同享官方最高折扣）前皆清楚披露，隨時可一鍵關閉；每次套用必彈出含即時 **還原 / Undo** 按鈕的提示，絕不代點「套用」或付款。 |
+| **私隱優先 GitHub 問題回報**<br>Privacy-First GitHub Issue Reporting | `src/shared/diagnostics.js`, `.github/ISSUE_TEMPLATE/*` | 內建「前往 GitHub 回報」與「複製匿名診斷資料」按鈕。診斷資料僅包含版本號、粗略瀏覽器系列、語言、主題、視窗模式、頁面類別及布林開關；**嚴格排除任何賬戶結餘、跟隨賬戶、價位、持倉、Token、電郵或 URL 查詢參數**。 |
+
+---
+
+## 安裝方式 / Install (Unpacked in Chrome)
+
+1. 開啟 Chrome 並前往 `chrome://extensions`
+2. 開啟右上角 **開發人員模式（Developer mode）**
+3. 點擊 **載入未封裝項目（Load unpacked）**，選擇包含 `manifest.json` 的專案資料夾
+4. 開啟 <https://next.vestmarkets.com/>，先閱讀 **條款、私隱及支持方式披露**，捲動至底部並點擊 **同意條款並啟用 / Accept & Enable**
+5. 固定擴充功能圖示於工具列，或直接使用頁面上的可拖曳浮動膠囊（`KINFX · Vest`）及 **`Alt+V`** 快捷鍵
+
+Requires Chrome 110+. After modifying source files, click the reload button on `chrome://extensions` and refresh the Vest tab.
+
+---
+
+## 私隱與安全保證 / Privacy & Security Guarantees
+
+- **零遙測（Zero Telemetry）**：無分析 SDK、無追蹤像素、無後端接收伺服器、無 `sendBeacon` / `XMLHttpRequest` / `WebSocket` 遙測。自動化測試會靜態掃描所有 `src/` 檔案以確保持續合規。
+- **唯讀公開資料請求**：預設僅透過 `src/shared/data-sources.js` 以 `credentials: "omit"`（不帶 Cookie）進行兩個公開 GET 請求：
+  - `https://server-prod.hz.vestmarkets.com/v2/exchangeInfo`（每 60 分鐘快取一次）
+  - `https://propfirmsdrama.com/wp-content/pfd-data/tools/econ-calendar.json`（每 6 小時快取一次）
+- **可選網域權限（Optional Host Permissions）**：`https://translate.googleapis.com/*` 與 `https://api-free.deepl.com/*` 僅列於 `optional_host_permissions`，安裝時**不會**要求額外權限，僅在使用者明確開啟公告翻譯、選擇對應引擎並手動授權後才會用於翻譯公開公告文字。
+- **零 HTML 注入**：所有 UI 皆使用 `document.createElement` 與 `textContent` 建構，全專案零 `innerHTML` / `insertAdjacentHTML`。
+- **使用者點擊才開啟 GitHub**：問題回報功能不會自動連網，僅於使用者主動點擊「前往 GitHub 回報」時於新分頁開啟預填匿名診斷資料的 `github.com` 連結。
+- **Token 永不外洩**：Vest 登入階段或賬戶 Token 絕不被讀取、儲存、記錄或傳送。所有設定僅存放於本機 `chrome.storage.local`。
+
+---
+
+## 專案架構 / Architecture
+
+```text
+manifest.json                         MV3; storage/alarms/notifications; allow-listed hosts
+src/background.js                     Service worker: alarms -> cache exchangeInfo (60m) & econ calendar (6h)
+src/shared/                           Pure ES modules (Node unit-testable, zero top-level DOM/chrome)
+  constants.js                        URLs, themes (5), viewport modes (3), versions, support code
+  settings.js                         Schema, consent record, feature gating, HUD position sanitization
+  diagnostics.js                      Privacy-preserving diagnostics sanitizer & GitHub issue URL builder
+  risk-math.js / format.js            Linear perp risk math & reverse position sizing
+  econ-calendar.js                    HKT parsing, countdown, ± danger window, locale-aware titles
+  i18n.js / glossary.js               6-locale UI strings + 190+ trading glossary (zh-HK/TW/CN/en/ja/ko)
+  data-sources.js                     Public read-only fetch + sanitize + cache
+src/content/
+  loader.js                           Classic content script -> dynamic import() of main.js
+  main.js                             Consent-gated orchestrator + theme/viewport/HUD lifecycle
+  viewport-mode.js                    Non-destructive Desktop/Tablet/Mobile switcher + Alt+V shortcut
+  risk-panel.js                       Draggable floating capsule, Risk tab, and Quick Settings tab
+  phase2-panels.js                    Auto-BE & Trade Copier dry-run sandbox UI tabs
+  auto-be.js / trade-copier.js        Pure Phase 2 engines (dry-run by default)
+  consent.js / coupon-swap.js         First-run consent modal & transparent LQKINFX support toggle
+  red-folder.js / translator.js       Red Folder banner & React-safe text-node translator
+  page-readers.js / dom-utils.js      Passive DOM heuristics, React-safe setter, themed toast helpers
+  styles.css                          5 visual themes, capsule/HUD, viewport frame & mobile bottom sheet
+src/popup/                            Popup UI (6 languages, 5 themes, viewport switch, diagnostics, terms)
+.github/ISSUE_TEMPLATE/               Privacy-first bug report & feature request YAML templates
+tests/run-tests.mjs                   Zero-dependency Node unit & static hygiene test suite
+tools/check-syntax.mjs                JSON parse + `node --check` + manifest reference verification
+```
+
+---
+
+## 開發與驗證 / Develop & Verify
+
+```bash
+node tools/check-syntax.mjs && node tests/run-tests.mjs
+```
+
+Requires Node 20+. An optional jsdom end-to-end smoke test is also available:
+
+```bash
+npm i --no-save jsdom && node tests/dom-smoke.mjs
+```
+
+---
+
+## 授權條款 / License
+
+MIT License — Copyright (c) 2026 KINFX / Propfirms Drama. See [LICENSE](LICENSE).

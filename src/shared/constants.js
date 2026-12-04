@@ -1,0 +1,62 @@
+// Shared constants. No DOM / chrome.* access at module top level (unit-testable in Node).
+
+export const EXT_NAME = 'Vest Pro Toolkit';
+export const TERMS_VERSION = '1.0.0';
+export const SUPPORT_CODE = 'LQKINFX';
+export const GITHUB_REPO = 'Kinfxhk/vest-pro-toolkit';
+
+export const THEMES = Object.freeze(['midnight', 'oled', 'institutional', 'emerald', 'light']);
+export const DEFAULT_THEME = 'midnight';
+
+export const VIEWPORT_MODES = Object.freeze(['desktop', 'tablet', 'mobile']);
+export const DEFAULT_VIEWPORT_MODE = 'desktop';
+export const VIEWPORT_WIDTHS = Object.freeze({
+  tablet: 768,
+  mobile: 390,
+});
+
+export const URLS = Object.freeze({
+  vestApp: 'https://next.vestmarkets.com/',
+  vestTradeBase: 'https://next.vestmarkets.com/trade/',
+  exchangeInfo: 'https://server-prod.hz.vestmarkets.com/v2/exchangeInfo',
+  econCalendar: 'https://propfirmsdrama.com/wp-content/pfd-data/tools/econ-calendar.json',
+  // Opt-in translation endpoints (only used when user explicitly selects engine & grants optional host permission):
+  googleTranslateFree: 'https://translate.googleapis.com/translate_a/single',
+  deeplFreeApi: 'https://api-free.deepl.com/v2/translate',
+  // Reserved for Phase 2 wiring (not contacted by Phase 1 code):
+  publicWs: 'wss://ws.hz.vestmarkets.com',
+  apiGateway: 'https://api-gateway.hz.vestmarkets.com',
+});
+
+export const OPTIONAL_TRANSLATE_ORIGINS = Object.freeze({
+  google_free: 'https://translate.googleapis.com/*',
+  deepl_free: 'https://api-free.deepl.com/*',
+});
+
+export const NEWS_TRANSLATE_ENGINES = Object.freeze(['chrome_builtin', 'google_free', 'deepl_free']);
+export const DEFAULT_NEWS_TRANSLATE_ENGINE = 'chrome_builtin';
+
+export const COPY_MONITOR_MODES = Object.freeze(['expanded', 'mini', 'hidden']);
+export const DEFAULT_COPY_MONITOR_MODE = 'expanded';
+
+export const REFRESH_MINUTES = Object.freeze({
+  exchangeInfo: 60,
+  econCalendar: 360,
+});
+
+export const CACHE_KEYS = Object.freeze({
+  exchangeInfo: 'cache_exchangeInfo',
+  econCalendar: 'cache_econCalendar',
+  notifiedEvents: 'cache_notifiedEvents',
+});
+
+export const ALARMS = Object.freeze({
+  exchangeInfo: 'vpt-refresh-exchange-info',
+  econCalendar: 'vpt-refresh-econ-calendar',
+  notifyTick: 'vpt-econ-notify-tick',
+});
+
+export const MSG = Object.freeze({
+  refresh: 'vpt:refresh',
+  translateNews: 'vpt:translate-news',
+});

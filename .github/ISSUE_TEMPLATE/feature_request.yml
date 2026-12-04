@@ -1,0 +1,37 @@
+name: Feature Request
+description: Suggest an improvement, new translation term, theme, or trading workflow enhancement.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Share an idea for **Vest Pro Toolkit** (zero-telemetry, open-source community extension for Vest Markets).
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Risk Calculator / Position Sizer
+        - Red Folder Economic Calendar
+        - UI Translation / Glossary (zh-HK / zh-TW / zh-CN / en / ja / ko)
+        - Themes & Draggable HUD UX
+        - Desktop / Tablet / Mobile Viewport Switcher
+        - Auto-BE / Trade Copier
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: Describe the trading or UX workflow you want to improve.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How should it work? Any edge cases or privacy considerations?
+    validations:
+      required: false

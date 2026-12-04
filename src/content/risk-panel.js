@@ -1,0 +1,1049 @@
+// Floating glassmorphic HUD: Draggable Capsule + Risk Calculator, Auto-BE, Copier, and Quick Settings tabs.
+// Passive by design: reads Vest's order form through ordinary DOM queries and never mutates Vest's React tree.
+// The only write into the page is the explicit "Fill Qty" button, via React's native value setter.
+import {
+  SUPPORT_CODE,
+  THEMES,
+  DEFAULT_THEME,
+  VIEWPORT_MODES,
+  DEFAULT_VIEWPORT_MODE,
+  NEWS_TRANSLATE_ENGINES,
+  DEFAULT_NEWS_TRANSLATE_ENGINE,
+} from '../shared/constants.js';
+import { t, SUPPORTED_LOCALES, LOCALE_LABELS, normalizeLocale } from '../shared/i18n.js';
+import { calcRiskMetrics, calcQtyFromRisk, getSizeDecimals, getPriceDecimals } from '../shared/risk-math.js';
+import { fmtUsd, fmtNum, fmtPct, fmtQty, parseNumber } from '../shared/format.js';
+import { findSymbolSpec } from '../shared/data-sources.js';
+import { isFeatureActive, DOCK_POSITIONS } from '../shared/settings.js';
+import { buildSanitizedDiagnostics, formatDiagnosticsMarkdown, buildGitHubIssueUrl } from '../shared/diagnostics.js';
+import {
+  WATCHLIST_PRESETS,
+  applyPresetPack,
+  mergeWatchlistSymbols,
+  removeWatchlistSymbol,
+  filterWatchlistSymbols,
+  formatWatchlistLabel,
+  buildTradeUrl,
+  normalizeWatchlistSymbol,
+} from '../shared/watchlist-presets.js';
+import { h, setNativeValue, debounce, showToast } from './dom-utils.js';
+import { findOrderInputs, detectSymbolFromPage } from './page-readers.js';
+import { buildAutoBeTab, buildCopierTab } from './phase2-panels.js';
+
+const FIELDS = [
+  ['entry', 'price', 'risk.entry'],
+  ['stop', 'stop', 'risk.stop'],
+  ['tp', 'tp', 'risk.tp'],
+  ['qty', 'qty', 'risk.qty'],
+];
+const PRESETS = [50, 100, 200];
+const DRAG_THRESHOLD_PX = 4;
+
+const THEME_SWATCHES = Object.freeze({
+  midnight: 'linear-gradient(135deg, #0d121e 45%, #22d3ee 45%)',
+  oled: 'linear-gradient(135deg, #000000 45%, #f59e0b 45%)',
+  institutional: 'linear-gradient(135deg, #0a1226 45%, #d4af37 45%)',
+  emerald: 'linear-gradient(135deg, #071714 45%, #34d399 45%)',
+  light: 'linear-gradient(135deg, #f8fafc 45%, #0f766e 45%)',
+});
+
+/**
+ * Clamp a saved or dragged HUD position { x, y } within viewport bounds.
+ * Pure helper (unit-testable in Node).
+ */
+export function clampHudPosition(pos, { viewportWidth = 1280, viewportHeight = 800, width = 356, height = 420, margin = 12 } = {}) {
+  if (!pos || typeof pos.x !== 'number' || typeof pos.y !== 'number' || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)) {
+    return null;
+  }
+  const m = Math.max(0, margin);
+  const maxX = Math.max(m, viewportWidth - Math.max(40, width) - m);
+  const maxY = Math.max(m, viewportHeight - Math.max(32, height) - m);
+  return {
+    x: Math.round(Math.min(Math.max(m, pos.x), maxX)),
+    y: Math.round(Math.min(Math.max(m, pos.y), maxY)),
+  };
+}
+
+function getManifestVersion() {
+  try {
+    return globalThis.chrome?.runtime?.getManifest?.()?.version || '1.0.0';
+  } catch {
+    return '1.0.0';
+  }
+}
+
+async function copyTextToClipboard(text) {
+  if (globalThis.navigator?.clipboard?.writeText) {
+    await globalThis.navigator.clipboard.writeText(text);
+    return true;
+  }
+  return false;
+}
+
+/**
+ * @param {{ saveSettings:(patch:object)=>Promise<void> }} deps
+ */
+export function createHud({ saveSettings }) {
+  let ctx = { settings: null, symbols: [] };
+  let root = null;
+  let uiKey = '';
+  let activeTab = 'risk';
+  let collapsed = false;
+  let timer = null;
+  let riskApi = null;
+  let watchlistApi = null;
+  let settingsApi = null;
+  let capsuleRiskEl = null;
+  let localPosition = null; // { x, y } | null
+
+  const state = {
+    symbol: null,
+    symbolOverride: false,
+    side: 'auto',
+    vals: { entry: '', stop: '', tp: '', qty: '' },
+    manual: { entry: false, stop: false, tp: false, qty: false },
+    riskUsd: '100',
+    includeFees: true,
+    lastRiskBadge: '',
+    lastRiskNeg: false,
+  };
+
+  const getSymbolSpec = (s) => findSymbolSpec(ctx.symbols, s);
+  const loc = () => ctx.settings.locale;
+  const tr = (k, v) => t(loc(), k, v);
+
+  function updateCapsuleBadge() {
+    if (!capsuleRiskEl) return;
+    capsuleRiskEl.textContent = state.lastRiskBadge;
+    capsuleRiskEl.classList.toggle('vpt-neg', state.lastRiskNeg);
+  }
+
+  function applyPosition(pos = localPosition) {
+    if (!root) return;
+    if (!pos) {
+      delete root.dataset.positioned;
+      root.style.left = '';
+      root.style.top = '';
+      root.style.right = '';
+      root.style.bottom = '';
+      return;
+    }
+    const rect = root.getBoundingClientRect?.() || { width: collapsed ? 170 : 356, height: collapsed ? 36 : 420 };
+    const w = rect.width || (collapsed ? 170 : 356);
+    const hVal = rect.height || (collapsed ? 36 : 420);
+    const clamped = clampHudPosition(pos, {
+      viewportWidth: globalThis.window?.innerWidth || 1280,
+      viewportHeight: globalThis.window?.innerHeight || 800,
+      width: w,
+      height: hVal,
+      margin: 10,
+    });
+    if (!clamped) return;
+    localPosition = clamped;
+    root.dataset.positioned = '1';
+    root.style.left = `${clamped.x}px`;
+    root.style.top = `${clamped.y}px`;
+    root.style.right = 'auto';
+    root.style.bottom = 'auto';
+  }
+
+  function attachDrag(handleEl, { onClick } = {}) {
+    let dragging = false;
+    let moved = false;
+    let pointerId = null;
+    let startX = 0;
+    let startY = 0;
+    let origX = 0;
+    let origY = 0;
+
+    const onPointerDown = (e) => {
+      if (e.button !== undefined && e.button !== 0) return;
+      if (e.target?.closest?.('.vpt-icon-btn')) return;
+      const rect = root.getBoundingClientRect();
+      dragging = true;
+      moved = false;
+      pointerId = e.pointerId;
+      startX = e.clientX;
+      startY = e.clientY;
+      origX = rect.left;
+      origY = rect.top;
+      if (typeof handleEl.setPointerCapture === 'function' && pointerId !== undefined) {
+        try {
+          handleEl.setPointerCapture(pointerId);
+        } catch {
+          /* ignore synthetic events */
+        }
+      }
+    };
+
+    const onPointerMove = (e) => {
+      if (!dragging) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) > DRAG_THRESHOLD_PX) {
+        moved = true;
+        root.classList.add('vpt-dragging');
+      }
+      if (!moved) return;
+      applyPosition({ x: origX + dx, y: origY + dy });
+    };
+
+    const finish = (e) => {
+      if (!dragging) return;
+      dragging = false;
+      root.classList.remove('vpt-dragging');
+      if (typeof handleEl.releasePointerCapture === 'function' && pointerId !== undefined) {
+        try {
+          handleEl.releasePointerCapture(pointerId);
+        } catch {
+          /* ignore */
+        }
+      }
+      if (moved) {
+        if (localPosition) saveSettings({ hudPosition: localPosition });
+      } else if (onClick) {
+        onClick(e);
+      }
+    };
+
+    handleEl.addEventListener('pointerdown', onPointerDown);
+    handleEl.addEventListener('pointermove', onPointerMove);
+    handleEl.addEventListener('pointerup', finish);
+    handleEl.addEventListener('pointercancel', finish);
+  }
+
+  // ------------------------------------------------------------------ risk tab
+  function buildRiskTab() {
+    const inputs = {};
+    const autoTags = {};
+    let lastOrderInputs = null;
+    let statusTimer = null;
+
+    const symbolSel = h('select', { class: 'vpt-select', onChange: (e) => { state.symbol = e.target.value; state.symbolOverride = true; compute(); } });
+    const sideSel = h(
+      'select',
+      { class: 'vpt-select', onChange: (e) => { state.side = e.target.value; compute(); } },
+      ...[['auto', 'risk.side.auto'], ['long', 'risk.side.long'], ['short', 'risk.side.short']].map(([v, k]) => h('option', { value: v }, tr(k))),
+    );
+    sideSel.value = state.side;
+
+    const fieldEls = FIELDS.map(([f, , labelKey]) => {
+      const input = h('input', { class: 'vpt-input', type: 'text', inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false', value: state.vals[f] });
+      input.addEventListener('input', () => {
+        state.vals[f] = input.value;
+        state.manual[f] = true;
+        autoTags[f].style.visibility = 'hidden';
+        compute();
+      });
+      inputs[f] = input;
+      autoTags[f] = h('span', { class: 'vpt-auto-tag', style: { visibility: 'hidden' } }, tr('risk.auto'));
+      return h('label', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr(labelKey), autoTags[f]), input);
+    });
+
+    const balanceInput = h('input', { class: 'vpt-input', type: 'text', inputmode: 'decimal', value: String(ctx.settings.accountBalance) });
+    balanceInput.addEventListener('change', () => {
+      const v = parseNumber(balanceInput.value);
+      if (v >= 0) saveSettings({ accountBalance: v });
+    });
+    const typeSel = h('select', { class: 'vpt-select' }, h('option', { value: 'primary' }, tr('risk.primary')), h('option', { value: 'funded' }, tr('risk.funded')));
+    typeSel.value = ctx.settings.isFunded ? 'funded' : 'primary';
+    typeSel.addEventListener('change', () => saveSettings({ isFunded: typeSel.value === 'funded' }));
+
+    const out = {};
+    const rows = [
+      ['perPoint', 'risk.perPoint'],
+      ['slRisk', 'risk.slRisk'],
+      ['margin', 'risk.margin'],
+      ['fees', 'risk.fees'],
+      ['rr', 'risk.rr'],
+      ['reward', 'risk.reward'],
+      ['liq', 'risk.liq'],
+    ].map(([id, key]) => {
+      out[id] = h('span', { class: 'vpt-out-val' }, '—');
+      return h('div', { class: `vpt-out-row vpt-out-${id}` }, h('span', { class: 'vpt-out-label' }, tr(key)), out[id]);
+    });
+    const warnEl = h('ul', { class: 'vpt-warns' });
+
+    // reverse calculator
+    const riskInput = h('input', { class: 'vpt-input', type: 'text', inputmode: 'decimal', value: state.riskUsd });
+    const presetBtns = PRESETS.map((p) =>
+      h('button', { type: 'button', class: 'vpt-chip', onClick: () => { state.riskUsd = String(p); riskInput.value = String(p); compute(); } }, `$${p}`),
+    );
+    riskInput.addEventListener('input', () => { state.riskUsd = riskInput.value; compute(); });
+    const feesBox = h('input', { type: 'checkbox' });
+    feesBox.checked = state.includeFees;
+    feesBox.addEventListener('change', () => { state.includeFees = feesBox.checked; compute(); });
+    const qtyOut = h('span', { class: 'vpt-qty-out' }, '—');
+    const qtyRisk = h('span', { class: 'vpt-qty-risk' }, '');
+    const useBtn = h('button', { type: 'button', class: 'vpt-btn vpt-btn-ghost', onClick: () => useCalculatedQty() }, tr('risk.useQty'));
+    const fillBtn = h('button', { type: 'button', class: 'vpt-btn vpt-btn-primary', onClick: () => fillQty() }, tr('risk.fill'));
+    const statusEl = h('div', { class: 'vpt-status' });
+    let calculatedQty = 0;
+
+    function setStatus(text, tone = 'ok') {
+      statusEl.textContent = text;
+      statusEl.className = `vpt-status vpt-status-${tone}`;
+      if (statusTimer) clearTimeout(statusTimer);
+      statusTimer = setTimeout(() => { statusEl.textContent = ''; }, 5000);
+    }
+
+    function qtyText(q, spec) {
+      return fmtQty(q, getSizeDecimals(spec));
+    }
+
+    function useCalculatedQty() {
+      if (!(calculatedQty > 0)) return;
+      const spec = getSymbolSpec(state.symbol);
+      state.vals.qty = qtyText(calculatedQty, spec);
+      state.manual.qty = true;
+      inputs.qty.value = state.vals.qty;
+      autoTags.qty.style.visibility = 'hidden';
+      compute();
+    }
+
+    function fillQty() {
+      if (!(calculatedQty > 0)) return;
+      const spec = getSymbolSpec(state.symbol);
+      const target = (lastOrderInputs || findOrderInputs(document)).qty;
+      if (!target) return setStatus(tr('risk.noOrderForm'), 'warn');
+      const text = qtyText(calculatedQty, spec);
+      setNativeValue(target, text);
+      useCalculatedQty();
+      setStatus(tr('risk.filled', { qty: text }));
+    }
+
+    function compute() {
+      const spec = getSymbolSpec(state.symbol);
+      const entry = parseNumber(state.vals.entry);
+      const stop = parseNumber(state.vals.stop);
+      const tp = parseNumber(state.vals.tp);
+      const qty = parseNumber(state.vals.qty);
+      const settings = ctx.settings;
+      const sideArg = state.side === 'auto' ? undefined : state.side;
+      const pd = getPriceDecimals(spec);
+
+      const m = calcRiskMetrics({ entryPrice: entry, stopPrice: stop, takeProfitPrice: tp, qty, side: sideArg, symbolSpec: spec, isFunded: settings.isFunded, accountBalance: settings.accountBalance });
+      const dash = '—';
+      out.perPoint.textContent = m.dollarPerPoint ? `${fmtUsd(m.dollarPerPoint, { decimals: m.dollarPerPoint < 0.01 ? 4 : 2 })} / pt` : dash;
+      out.slRisk.textContent = m.totalRiskUsd !== null ? `${fmtUsd(-m.totalRiskUsd)}${m.riskPct !== null ? ` (${fmtPct(m.riskPct)} ${tr('risk.ofBalance')})` : ''}` : dash;
+      out.margin.textContent = m.requiredMarginUsd !== null ? `${fmtUsd(m.requiredMarginUsd)} · ${fmtNum(m.leverageUsed, 1)}x` : dash;
+      out.fees.textContent = m.estFeesUsd !== null ? fmtUsd(m.estFeesUsd) : dash;
+      out.rr.textContent = m.rrRatio !== null ? `1 : ${fmtNum(m.rrRatio, 2)}` : dash;
+      out.reward.textContent = m.rewardUsd !== null ? fmtUsd(m.rewardUsd, { sign: true }) : dash;
+      out.liq.textContent = m.approxLiqPrice !== null ? fmtNum(m.approxLiqPrice, pd) : dash;
+      out.slRisk.classList.toggle('vpt-neg', m.totalRiskUsd !== null);
+      out.reward.classList.toggle('vpt-pos', m.rewardUsd !== null);
+
+      // Compact risk badge for collapsed floating capsule
+      if (m.totalRiskUsd !== null && m.valid) {
+        state.lastRiskBadge = m.riskPct !== null ? `${fmtUsd(-m.totalRiskUsd)} · ${fmtPct(m.riskPct)}` : fmtUsd(-m.totalRiskUsd);
+        state.lastRiskNeg = true;
+      } else {
+        state.lastRiskBadge = '';
+        state.lastRiskNeg = false;
+      }
+      updateCapsuleBadge();
+
+      warnEl.textContent = '';
+      const sideLabel = m.side ? tr(`risk.side.${m.side}`) : '';
+      if (!(qty > 0) || !(entry > 0) || !(stop > 0)) warnEl.append(h('li', { class: 'vpt-warn-info' }, tr('risk.noData')));
+      for (const w of m.warnings) {
+        if (w === 'stop_wrong_side') warnEl.append(h('li', {}, tr('risk.warn.stopSide', { side: sideLabel })));
+        else if (w === 'tp_wrong_side') warnEl.append(h('li', {}, tr('risk.warn.tpSide', { side: sideLabel })));
+        else if (w === 'no_margin_spec') warnEl.append(h('li', {}, tr('risk.warn.noSpec')));
+        else if (w === 'no_fee_spec' && spec) warnEl.append(h('li', {}, tr('risk.warn.feesUnknown')));
+      }
+
+      // reverse calculator
+      calculatedQty = calcQtyFromRisk({ entryPrice: entry, stopPrice: stop, maxRiskUsd: parseNumber(state.riskUsd), symbolSpec: spec, includeFees: state.includeFees });
+      qtyOut.textContent = calculatedQty > 0 ? qtyText(calculatedQty, spec) : dash;
+      if (calculatedQty > 0) {
+        const back = calcRiskMetrics({ entryPrice: entry, stopPrice: stop, qty: calculatedQty, symbolSpec: spec, isFunded: settings.isFunded, accountBalance: settings.accountBalance });
+        const risk = state.includeFees ? back.totalRiskUsd : back.grossRiskUsd;
+        qtyRisk.textContent = `≈ ${fmtUsd(-risk)} · ${fmtUsd(calculatedQty, { decimals: calculatedQty < 0.01 ? 4 : 2 })} / pt`;
+      } else {
+        qtyRisk.textContent = '';
+      }
+      useBtn.disabled = !(calculatedQty > 0);
+      fillBtn.disabled = !(calculatedQty > 0);
+      presetBtns.forEach((b, i) => b.classList.toggle('vpt-chip-on', parseNumber(state.riskUsd) === PRESETS[i]));
+    }
+
+    function refreshSymbolOptions() {
+      const symbols = ctx.symbols || [];
+      const signature = symbols.map((s) => s.symbol).join(',');
+      if (symbolSel.dataset.sig !== signature) {
+        symbolSel.dataset.sig = signature;
+        symbolSel.textContent = '';
+        if (!symbols.length) symbolSel.append(h('option', { value: '' }, '—'));
+        for (const s of symbols) symbolSel.append(h('option', { value: s.symbol }, s.displaySymbol || s.symbol));
+      }
+      if (!state.symbol && symbols.length) state.symbol = symbols[0].symbol;
+      if (state.symbol) symbolSel.value = state.symbol;
+    }
+
+    function sync() {
+      refreshSymbolOptions();
+      if (!state.symbolOverride) {
+        const detected = detectSymbolFromPage(ctx.symbols);
+        if (detected && detected !== state.symbol) {
+          state.symbol = detected;
+          symbolSel.value = detected;
+        }
+      }
+      lastOrderInputs = findOrderInputs(document);
+      for (const [f, role] of FIELDS.map(([a, b]) => [a, b])) {
+        const el = lastOrderInputs[role];
+        autoTags[f].style.visibility = el && !state.manual[f] ? 'visible' : 'hidden';
+        if (el && !state.manual[f] && document.activeElement !== inputs[f] && el.value !== state.vals[f]) {
+          state.vals[f] = el.value;
+          inputs[f].value = el.value;
+        }
+      }
+      if (document.activeElement !== balanceInput) balanceInput.value = String(ctx.settings.accountBalance);
+      typeSel.value = ctx.settings.isFunded ? 'funded' : 'primary';
+      compute();
+    }
+
+    function resync() {
+      state.symbolOverride = false;
+      for (const f of Object.keys(state.manual)) state.manual[f] = false;
+      sync();
+    }
+
+    const el = h(
+      'div',
+      { class: 'vpt-tab-body' },
+      h('div', { class: 'vpt-row vpt-row-between' }, h('h4', { class: 'vpt-sub' }, tr('risk.title')), h('button', { type: 'button', class: 'vpt-btn vpt-btn-ghost vpt-btn-xs', onClick: resync }, `↺ ${tr('risk.sync')}`)),
+      h('div', { class: 'vpt-grid' }, h('label', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('risk.symbol')), symbolSel), h('label', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('risk.side')), sideSel)),
+      h('div', { class: 'vpt-grid vpt-grid-4' }, ...fieldEls),
+      h('div', { class: 'vpt-grid' }, h('label', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('risk.balance')), balanceInput), h('label', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('risk.accountType')), typeSel)),
+      h('div', { class: 'vpt-outputs' }, ...rows),
+      warnEl,
+      h('h4', { class: 'vpt-sub' }, tr('risk.reverse')),
+      h('div', { class: 'vpt-row vpt-row-wrap' }, ...presetBtns, h('label', { class: 'vpt-inline' }, h('span', {}, tr('risk.custom')), riskInput)),
+      h('label', { class: 'vpt-check' }, feesBox, h('span', {}, tr('risk.includeFees'))),
+      h('div', { class: 'vpt-qty-box' }, h('span', { class: 'vpt-field-label' }, tr('risk.calcQty')), qtyOut, qtyRisk),
+      h('div', { class: 'vpt-row' }, useBtn, fillBtn),
+      statusEl,
+      h('p', { class: 'vpt-edu' }, `💡 ${tr('risk.education')}`),
+    );
+
+    return { el, sync, compute, destroy: () => statusTimer && clearTimeout(statusTimer) };
+  }
+
+  // ------------------------------------------------------------------ watchlist tab
+  function buildWatchlistTab() {
+    let packMode = 'merge'; // 'merge' | 'replace'
+    let query = '';
+    let localSymbols = [...(ctx.settings.watchlistSymbols || [])];
+
+    const listEl = h('div', { class: 'vpt-wl-list' });
+    const countEl = h('span', { class: 'vpt-wl-count' });
+    const noteEl = h('p', { class: 'vpt-note vpt-wl-note' }, tr('wl.note.xrpPrimaryOnly'));
+    const searchInput = h('input', {
+      class: 'vpt-input',
+      type: 'search',
+      placeholder: tr('wl.searchPlaceholder'),
+      autocomplete: 'off',
+      spellcheck: 'false',
+    });
+    searchInput.addEventListener('input', () => {
+      query = searchInput.value;
+      renderList();
+    });
+
+    const mergeBtn = h('button', {
+      type: 'button',
+      class: 'vpt-seg-btn vpt-seg-btn-on',
+      onClick: () => {
+        packMode = 'merge';
+        mergeBtn.classList.add('vpt-seg-btn-on');
+        replaceBtn.classList.remove('vpt-seg-btn-on');
+      },
+    }, tr('wl.modeMerge'));
+    const replaceBtn = h('button', {
+      type: 'button',
+      class: 'vpt-seg-btn',
+      onClick: () => {
+        packMode = 'replace';
+        replaceBtn.classList.add('vpt-seg-btn-on');
+        mergeBtn.classList.remove('vpt-seg-btn-on');
+      },
+    }, tr('wl.modeReplace'));
+
+    const persist = (next) => {
+      localSymbols = next;
+      renderList();
+      saveSettings({ watchlistSymbols: next });
+    };
+
+    const presetBtns = WATCHLIST_PRESETS.map((pack) =>
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'vpt-chip vpt-wl-pack-btn',
+          onClick: () => {
+            const next = applyPresetPack(localSymbols, pack.id, { mode: packMode });
+            persist(next);
+            showToast({ message: tr('wl.loadedPack', { pack: tr(pack.labelKey) }), tone: 'success', timeoutMs: 2500 });
+          },
+        },
+        tr(pack.labelKey),
+      ),
+    );
+
+    const addCurrentBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'vpt-btn vpt-btn-ghost vpt-btn-xs',
+        onClick: () => {
+          const detected = detectSymbolFromPage(ctx.symbols) || state.symbol;
+          if (!detected) return;
+          const next = mergeWatchlistSymbols(localSymbols, [detected]);
+          persist(next);
+        },
+      },
+      tr('wl.addCurrent'),
+    );
+
+    const clearBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'vpt-btn vpt-btn-ghost vpt-btn-xs',
+        onClick: () => persist([]),
+      },
+      tr('wl.clear'),
+    );
+
+    function renderList() {
+      const currentSym = normalizeWatchlistSymbol(detectSymbolFromPage(ctx.symbols) || state.symbol || '');
+      const filtered = filterWatchlistSymbols(localSymbols, query);
+      countEl.textContent = tr('wl.count', { n: localSymbols.length });
+      listEl.textContent = '';
+
+      if (!filtered.length) {
+        listEl.append(h('p', { class: 'vpt-note vpt-wl-empty' }, tr('wl.empty')));
+        return;
+      }
+
+      for (const sym of filtered) {
+        const canon = normalizeWatchlistSymbol(sym);
+        const label = formatWatchlistLabel(canon);
+        const url = buildTradeUrl(canon);
+        const isActive = currentSym && canon === currentSym;
+
+        const openBtn = h(
+          'button',
+          {
+            type: 'button',
+            class: 'vpt-wl-open',
+            title: tr('wl.openTrade'),
+            onClick: () => {
+              if (globalThis.location) globalThis.location.assign(url);
+            },
+          },
+          h('span', { class: 'vpt-wl-sym' }, label),
+          h('span', { class: 'vpt-wl-arrow' }, '↗'),
+        );
+        const rmBtn = h(
+          'button',
+          {
+            type: 'button',
+            class: 'vpt-icon-btn vpt-wl-rm',
+            title: tr('wl.remove'),
+            onClick: () => persist(removeWatchlistSymbol(localSymbols, canon)),
+          },
+          '×',
+        );
+        listEl.append(h('div', { class: `vpt-wl-item ${isActive ? 'vpt-wl-item-active' : ''}` }, openBtn, rmBtn));
+      }
+    }
+
+    function sync() {
+      localSymbols = [...(ctx.settings.watchlistSymbols || [])];
+      renderList();
+    }
+
+    const el = h(
+      'div',
+      { class: 'vpt-tab-body' },
+      h(
+        'div',
+        { class: 'vpt-row vpt-row-between' },
+        h('h4', { class: 'vpt-sub' }, tr('wl.title')),
+        h('div', { class: 'vpt-row' }, addCurrentBtn, clearBtn),
+      ),
+      h(
+        'div',
+        { class: 'vpt-section-card' },
+        h(
+          'div',
+          { class: 'vpt-row vpt-row-between' },
+          h('span', { class: 'vpt-section-title' }, tr('wl.presets')),
+          h('div', { class: 'vpt-seg vpt-seg-2' }, mergeBtn, replaceBtn),
+        ),
+        h('div', { class: 'vpt-row vpt-row-wrap' }, ...presetBtns),
+        noteEl,
+      ),
+      h('div', { class: 'vpt-row vpt-row-between' }, searchInput, countEl),
+      listEl,
+    );
+
+    sync();
+    return { el, sync, destroy() {} };
+  }
+
+  // ------------------------------------------------------------------ quick settings tab
+  function buildSettingsTab() {
+    const langSel = h(
+      'select',
+      {
+        class: 'vpt-select',
+        onChange: (e) => saveSettings({ locale: normalizeLocale(e.target.value) }),
+      },
+      ...SUPPORTED_LOCALES.map((l) => h('option', { value: l }, LOCALE_LABELS[l])),
+    );
+
+    const themeBtns = {};
+    const themeGrid = h(
+      'div',
+      { class: 'vpt-theme-grid' },
+      ...THEMES.map((id) => {
+        const btn = h(
+          'button',
+          {
+            type: 'button',
+            class: 'vpt-theme-pill',
+            onClick: () => saveSettings({ theme: id }),
+          },
+          h('span', { class: 'vpt-theme-dot', style: { background: THEME_SWATCHES[id] } }),
+          h('span', {}, tr(`theme.${id}`)),
+        );
+        themeBtns[id] = btn;
+        return btn;
+      }),
+    );
+
+    const vpBtns = {};
+    const vpSeg = h(
+      'div',
+      { class: 'vpt-seg', role: 'group', 'aria-label': tr('viewport.label') },
+      ...VIEWPORT_MODES.map((m) => {
+        const btn = h(
+          'button',
+          {
+            type: 'button',
+            class: 'vpt-seg-btn',
+            onClick: () => saveSettings({ viewportMode: m }),
+          },
+          tr(`viewport.${m}`),
+        );
+        vpBtns[m] = btn;
+        return btn;
+      }),
+    );
+
+    const toggleDefs = [
+      ['hudVisible', tr('popup.feat.hudVisible')],
+      ['translationEnabled', tr('popup.feat.translation')],
+      ['newsTranslateEnabled', tr('popup.feat.newsTranslate')],
+      ['redFolderEnabled', tr('popup.feat.redFolder')],
+      ['watchlistEnabled', tr('popup.feat.watchlist')],
+      ['copyMonitorEnabled', tr('popup.feat.copyMonitor')],
+      ['autoBeEnabled', tr('popup.feat.autoBe')],
+      ['tradeCopierEnabled', tr('popup.feat.copier')],
+      ['couponSwapEnabled', tr('popup.feat.coupon', { code: SUPPORT_CODE })],
+    ];
+    const toggleBoxes = {};
+    const toggleEls = toggleDefs.map(([flag, label]) => {
+      const box = h('input', { type: 'checkbox' });
+      box.addEventListener('change', () => saveSettings({ [flag]: box.checked }));
+      toggleBoxes[flag] = box;
+      return h('label', { class: 'vpt-check' }, box, h('span', {}, label));
+    });
+
+    // News translator engine & optional DeepL key
+    const ntEngineSel = h(
+      'select',
+      {
+        class: 'vpt-select',
+        onChange: (e) => saveSettings({ newsTranslateEngine: e.target.value }),
+      },
+      ...NEWS_TRANSLATE_ENGINES.map((eng) => h('option', { value: eng }, tr(`nt.engine.${eng}`))),
+    );
+    const deeplKeyInput = h('input', {
+      class: 'vpt-input',
+      type: 'password',
+      autocomplete: 'off',
+      placeholder: tr('nt.deeplKeyPlaceholder'),
+    });
+    deeplKeyInput.addEventListener('change', () => saveSettings({ deeplApiKey: deeplKeyInput.value.trim() }));
+    const deeplField = h('label', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('nt.deeplKey')), deeplKeyInput);
+    const ntPermHint = h('p', { class: 'vpt-note' }, tr('nt.permMissing'));
+
+    const balanceInput = h('input', { class: 'vpt-input', type: 'text', inputmode: 'decimal' });
+    balanceInput.addEventListener('change', () => {
+      const v = parseNumber(balanceInput.value);
+      if (v >= 0) saveSettings({ accountBalance: v });
+    });
+
+    const typeSel = h(
+      'select',
+      { class: 'vpt-select', onChange: (e) => saveSettings({ isFunded: e.target.value === 'funded' }) },
+      h('option', { value: 'primary' }, tr('risk.primary')),
+      h('option', { value: 'funded' }, tr('risk.funded')),
+    );
+
+    const resetPosBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'vpt-btn vpt-btn-ghost vpt-btn-xs',
+        onClick: () => {
+          localPosition = null;
+          applyPosition(null);
+          saveSettings({ hudPosition: null, copyMonitorPosition: null });
+        },
+      },
+      tr('hud.resetPos'),
+    );
+
+    const makeDiag = () =>
+      buildSanitizedDiagnostics({
+        settings: ctx.settings,
+        manifestVersion: getManifestVersion(),
+        userAgent: globalThis.navigator?.userAgent || '',
+        currentPath: globalThis.location?.pathname || '',
+      });
+
+    const reportGithubBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'vpt-btn vpt-btn-primary',
+        onClick: () => {
+          const url = buildGitHubIssueUrl(makeDiag());
+          globalThis.open?.(url, '_blank', 'noopener,noreferrer');
+        },
+      },
+      tr('report.github'),
+    );
+
+    const copyDiagBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'vpt-btn',
+        onClick: async () => {
+          try {
+            const md = formatDiagnosticsMarkdown(makeDiag());
+            const ok = await copyTextToClipboard(md);
+            showToast({
+              message: tr(ok ? 'report.copied' : 'report.copyFailed'),
+              tone: ok ? 'success' : 'info',
+              timeoutMs: 4000,
+            });
+          } catch {
+            showToast({ message: tr('report.copyFailed'), timeoutMs: 4000 });
+          }
+        },
+      },
+      tr('report.copy'),
+    );
+
+    function sync() {
+      const s = ctx.settings;
+      langSel.value = s.locale;
+      for (const [id, btn] of Object.entries(themeBtns)) {
+        btn.classList.toggle('vpt-theme-pill-on', (s.theme || DEFAULT_THEME) === id);
+      }
+      const mode = s.viewportMode || DEFAULT_VIEWPORT_MODE;
+      for (const [m, btn] of Object.entries(vpBtns)) {
+        btn.classList.toggle('vpt-seg-btn-on', mode === m);
+      }
+      for (const [flag, box] of Object.entries(toggleBoxes)) {
+        box.checked = s[flag] === true;
+      }
+      const eng = s.newsTranslateEngine || DEFAULT_NEWS_TRANSLATE_ENGINE;
+      ntEngineSel.value = eng;
+      deeplField.style.display = eng === 'deepl_free' ? 'flex' : 'none';
+      ntPermHint.style.display = eng === 'chrome_builtin' ? 'none' : 'block';
+      if (document.activeElement !== deeplKeyInput) deeplKeyInput.value = s.deeplApiKey || '';
+      if (document.activeElement !== balanceInput) balanceInput.value = String(s.accountBalance);
+      typeSel.value = s.isFunded ? 'funded' : 'primary';
+    }
+
+    const el = h(
+      'div',
+      { class: 'vpt-tab-body' },
+      h(
+        'div',
+        { class: 'vpt-section-card' },
+        h('h4', { class: 'vpt-section-title' }, tr('hud.settings.appearance')),
+        h('label', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('popup.language')), langSel),
+        h('div', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('theme.label')), themeGrid),
+        h('div', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('viewport.label')), vpSeg),
+        h('p', { class: 'vpt-note' }, tr('viewport.shortcutHint')),
+      ),
+      h(
+        'div',
+        { class: 'vpt-section-card' },
+        h('h4', { class: 'vpt-section-title' }, tr('hud.settings.features')),
+        ...toggleEls,
+      ),
+      h(
+        'div',
+        { class: 'vpt-section-card' },
+        h('h4', { class: 'vpt-section-title' }, tr('nt.title')),
+        h('label', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('nt.engine')), ntEngineSel),
+        deeplField,
+        ntPermHint,
+        h('p', { class: 'vpt-note' }, tr('nt.optInNote')),
+      ),
+      h(
+        'div',
+        { class: 'vpt-section-card' },
+        h('div', { class: 'vpt-row vpt-row-between' }, h('h4', { class: 'vpt-section-title' }, tr('hud.settings.account')), resetPosBtn),
+        h('div', { class: 'vpt-grid' }, h('label', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('risk.balance')), balanceInput), h('label', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('risk.accountType')), typeSel)),
+      ),
+      h(
+        'div',
+        { class: 'vpt-section-card' },
+        h('h4', { class: 'vpt-section-title' }, tr('legal.title')),
+        h('p', { class: 'vpt-note' }, tr('legal.mtDisclaimer')),
+      ),
+      h(
+        'div',
+        { class: 'vpt-section-card' },
+        h('h4', { class: 'vpt-section-title' }, tr('report.title')),
+        h('div', { class: 'vpt-report-actions' }, reportGithubBtn, copyDiagBtn),
+        h('p', { class: 'vpt-note' }, tr('report.privacyHint')),
+      ),
+    );
+
+    sync();
+    return { el, sync, destroy() {} };
+  }
+
+  // ------------------------------------------------------------------ shell
+  const onPageInput = debounce((e) => {
+    if (e.target?.closest?.('[data-vpt-ui]')) return;
+    if (!collapsed && activeTab === 'risk') riskApi?.sync();
+  }, 150);
+
+  const onResize = debounce(() => {
+    if (localPosition) applyPosition(localPosition);
+  }, 80);
+
+  function setCollapsed(nextCollapsed) {
+    collapsed = !!nextCollapsed;
+    if (!root) return;
+    root.classList.toggle('vpt-collapsed', collapsed);
+    if (localPosition) applyPosition(localPosition);
+    saveSettings({ hudCollapsed: collapsed });
+    if (!collapsed && activeTab === 'risk') riskApi?.sync();
+    if (!collapsed && activeTab === 'watchlist') watchlistApi?.sync();
+    if (!collapsed && activeTab === 'settings') settingsApi?.sync();
+  }
+
+  function build() {
+    const s = ctx.settings;
+    const tabs = [];
+    if (isFeatureActive(s, 'riskPanel')) tabs.push(['risk', tr('hud.tab.risk')]);
+    if (isFeatureActive(s, 'watchlist')) tabs.push(['watchlist', tr('hud.tab.watchlist')]);
+    if (isFeatureActive(s, 'autoBe')) tabs.push(['autoBe', tr('hud.tab.autoBe')]);
+    if (isFeatureActive(s, 'tradeCopier')) tabs.push(['copier', tr('hud.tab.copier')]);
+    tabs.push(['settings', tr('hud.tab.settings')]);
+    if (!tabs.some(([id]) => id === activeTab)) activeTab = tabs[0][0];
+
+    riskApi?.destroy();
+    riskApi = null;
+    watchlistApi?.destroy();
+    watchlistApi = null;
+    settingsApi?.destroy();
+    settingsApi = null;
+    root.textContent = '';
+
+    collapsed = s.hudCollapsed;
+    localPosition = s.hudPosition || null;
+    root.dataset.dock = s.hudDock;
+    root.dataset.vptTheme = s.theme || DEFAULT_THEME;
+    root.classList.toggle('vpt-collapsed', collapsed);
+
+    const deps = { getSettings: () => ctx.settings, saveSettings, getSymbol: () => state.symbol, getSymbolSpec };
+    const panels = {};
+    if (tabs.some(([id]) => id === 'risk')) {
+      riskApi = buildRiskTab();
+      panels.risk = riskApi;
+    }
+    if (tabs.some(([id]) => id === 'watchlist')) {
+      watchlistApi = buildWatchlistTab();
+      panels.watchlist = watchlistApi;
+    }
+    if (tabs.some(([id]) => id === 'autoBe')) panels.autoBe = buildAutoBeTab(deps);
+    if (tabs.some(([id]) => id === 'copier')) panels.copier = buildCopierTab(deps);
+    settingsApi = buildSettingsTab();
+    panels.settings = settingsApi;
+
+    const bodies = {};
+    const tabBtns = {};
+    const show = (id) => {
+      activeTab = id;
+      for (const [k, el] of Object.entries(bodies)) el.style.display = k === id ? 'block' : 'none';
+      for (const [k, el] of Object.entries(tabBtns)) el.classList.toggle('vpt-tab-on', k === id);
+      if (id === 'risk') riskApi?.sync();
+      if (id === 'watchlist') watchlistApi?.sync();
+      if (id === 'settings') settingsApi?.sync();
+    };
+
+    // Collapsed draggable floating capsule
+    capsuleRiskEl = h('span', { class: 'vpt-capsule-badge' }, state.lastRiskBadge);
+    updateCapsuleBadge();
+    const capsule = h(
+      'button',
+      {
+        type: 'button',
+        class: 'vpt-capsule',
+        title: tr('hud.capsule.dragHint'),
+        'aria-label': tr('hud.expand'),
+      },
+      h('span', { class: 'vpt-capsule-dot', 'aria-hidden': 'true' }),
+      h('span', { class: 'vpt-capsule-label' }, tr('hud.capsule.label')),
+      capsuleRiskEl,
+      h('span', { class: 'vpt-capsule-chevron', 'aria-hidden': 'true' }, '▴'),
+    );
+    attachDrag(capsule, { onClick: () => setCollapsed(false) });
+
+    // Expanded panel header (also draggable)
+    const collapseBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'vpt-icon-btn',
+        title: tr('hud.collapse'),
+        onClick: () => setCollapsed(true),
+      },
+      '–',
+    );
+    const dockBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'vpt-icon-btn',
+        title: tr('hud.dock'),
+        onClick: () => {
+          localPosition = null;
+          applyPosition(null);
+          const next = DOCK_POSITIONS[(DOCK_POSITIONS.indexOf(root.dataset.dock) + 1) % DOCK_POSITIONS.length];
+          root.dataset.dock = next;
+          saveSettings({ hudDock: next, hudPosition: null });
+        },
+      },
+      '⤢',
+    );
+
+    const hideBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'vpt-icon-btn',
+        title: tr('hud.hide'),
+        onClick: () => saveSettings({ hudVisible: false }),
+      },
+      '×',
+    );
+
+    const header = h(
+      'div',
+      { class: 'vpt-hud-header', title: tr('hud.capsule.dragHint') },
+      h('span', { class: 'vpt-hud-logo' }, 'V'),
+      h('span', { class: 'vpt-hud-title' }, t(loc(), 'app.name')),
+      h('span', { class: 'vpt-spacer' }),
+      dockBtn,
+      collapseBtn,
+      hideBtn,
+    );
+    attachDrag(header);
+
+    const tabBar = h('div', { class: 'vpt-tabs' });
+    for (const [id, label] of tabs) {
+      tabBtns[id] = h(
+        'button',
+        { type: 'button', class: 'vpt-tab', onClick: () => show(id) },
+        label,
+        id === 'autoBe' || id === 'copier' ? h('span', { class: 'vpt-tab-beta' }, 'DRY') : null,
+      );
+      tabBar.append(tabBtns[id]);
+    }
+    const body = h('div', { class: 'vpt-hud-body' });
+    for (const [id] of tabs) {
+      bodies[id] = h('div', { class: 'vpt-tab-pane' }, panels[id].el);
+      body.append(bodies[id]);
+    }
+    root.append(capsule, header, tabBar, body);
+    show(activeTab);
+    applyPosition(localPosition);
+  }
+
+  return {
+    update(next) {
+      ctx = next;
+      const s = ctx.settings;
+      if (!root) {
+        root = h('div', { id: 'vpt-hud', class: 'vpt-hud', 'data-vpt-ui': '1', 'data-vpt-theme': s.theme || DEFAULT_THEME });
+        document.documentElement.append(root);
+        document.addEventListener('input', onPageInput, true);
+        globalThis.addEventListener?.('resize', onResize);
+        timer = setInterval(() => {
+          if (!collapsed && activeTab === 'risk') riskApi?.sync();
+        }, 1000);
+      }
+      const key = [
+        s.locale,
+        isFeatureActive(s, 'riskPanel'),
+        isFeatureActive(s, 'watchlist'),
+        isFeatureActive(s, 'autoBe'),
+        isFeatureActive(s, 'tradeCopier'),
+      ].join('|');
+      if (key !== uiKey) {
+        uiKey = key;
+        build();
+      } else {
+        // settings changed in popup/settings tab: keep focus & inputs, refresh derived values
+        root.dataset.dock = s.hudDock;
+        root.dataset.vptTheme = s.theme || DEFAULT_THEME;
+        if (collapsed !== s.hudCollapsed) {
+          collapsed = s.hudCollapsed;
+          root.classList.toggle('vpt-collapsed', collapsed);
+        }
+        const posChanged =
+          (!!localPosition !== !!s.hudPosition) ||
+          (localPosition && s.hudPosition && (localPosition.x !== s.hudPosition.x || localPosition.y !== s.hudPosition.y));
+        if (posChanged) {
+          localPosition = s.hudPosition || null;
+          applyPosition(localPosition);
+        }
+        riskApi?.sync();
+        watchlistApi?.sync();
+        settingsApi?.sync();
+      }
+    },
+    destroy() {
+      if (timer) clearInterval(timer);
+      timer = null;
+      document.removeEventListener('input', onPageInput, true);
+      globalThis.removeEventListener?.('resize', onResize);
+      riskApi?.destroy();
+      watchlistApi?.destroy();
+      settingsApi?.destroy();
+      root?.remove();
+      root = null;
+      capsuleRiskEl = null;
+      uiKey = '';
+    },
+  };
+}

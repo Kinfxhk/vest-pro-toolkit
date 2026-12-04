@@ -1,0 +1,308 @@
+// HUD tabs for the Phase 2 engines (Auto-BE / Trade Copier). The sandboxes here ALWAYS run in dry-run
+// with their own engine instances, so testing in the HUD can never send anything to Vest.
+import { t } from '../shared/i18n.js';
+import { parseNumber, fmtNum } from '../shared/format.js';
+import { h } from './dom-utils.js';
+import { AutoBeEngine } from './auto-be.js';
+import { TradeCopierEngine } from './trade-copier.js';
+import { sanitizeFollower } from '../shared/settings.js';
+
+const SIM_POSITION_ID = 'sim-1';
+
+function field(label, control, cls = '') {
+  return h('label', { class: `vpt-field ${cls}` }, h('span', { class: 'vpt-field-label' }, label), control);
+}
+
+function numInput(value, onChange, { step = 'any', width } = {}) {
+  const el = h('input', { class: 'vpt-input', type: 'text', inputmode: 'decimal', value: String(value ?? ''), style: width ? { width } : undefined });
+  el.addEventListener('change', () => onChange(el.value));
+  return el;
+}
+
+function select(options, value, onChange) {
+  const el = h('select', { class: 'vpt-select' }, ...options.map(([v, label]) => h('option', { value: v, selected: v === value }, label)));
+  el.value = value;
+  el.addEventListener('change', () => onChange(el.value));
+  return el;
+}
+
+function checkbox(label, checked, onChange) {
+  const el = h('input', { type: 'checkbox' });
+  el.checked = !!checked;
+  el.addEventListener('change', () => onChange(el.checked, el));
+  return h('label', { class: 'vpt-check' }, el, h('span', {}, label));
+}
+
+function dryBadge(locale, live) {
+  return h('div', { class: `vpt-mode-badge ${live ? 'vpt-mode-live' : 'vpt-mode-dry'}` }, live ? 'LIVE' : t(locale, 'hud.dryRun'));
+}
+
+function logBox() {
+  const el = h('ul', { class: 'vpt-log' });
+  return {
+    el,
+    push(text, tone = 'info') {
+      el.prepend(h('li', { class: `vpt-log-${tone}` }, `${new Date().toLocaleTimeString()}  ${text}`));
+      while (el.children.length > 8) el.lastChild.remove();
+    },
+  };
+}
+
+/**
+ * @param {{ getSettings:()=>object, saveSettings:(patch:object)=>Promise<void>, getSymbol:()=>string|null,
+ *           getSymbolSpec:(s:string)=>object|null }} deps
+ */
+export function buildAutoBeTab({ getSettings, saveSettings, getSymbol, getSymbolSpec }) {
+  const loc = getSettings().locale;
+  const tr = (k, v) => t(loc, k, v);
+  const cfg = () => getSettings().autoBe;
+  const patch = (p) => saveSettings({ autoBe: { ...cfg(), ...p } });
+
+  const sandbox = new AutoBeEngine({ config: { ...cfg(), liveExecution: false }, getSymbolSpec });
+  const log = logBox();
+  const sim = { side: 'long', entry: '', qty: '1', stop: '', mark: '' };
+
+  const badgeHolder = h('div', {}, dryBadge(loc, cfg().liveExecution));
+  const refreshBadge = () => {
+    badgeHolder.textContent = '';
+    badgeHolder.append(dryBadge(loc, cfg().liveExecution));
+  };
+
+  const liveBox = checkbox(tr('abe.live'), cfg().liveExecution, (on, el) => {
+    if (on && !globalThis.confirm(tr('abe.liveConfirm'))) {
+      el.checked = false;
+      return;
+    }
+    patch({ liveExecution: on }).then(() => setTimeout(refreshBadge, 150));
+  });
+
+  const runTick = async () => {
+    const entry = parseNumber(sim.entry);
+    const qty = parseNumber(sim.qty);
+    const stop = parseNumber(sim.stop);
+    const mark = parseNumber(sim.mark);
+    sandbox.setConfig({ ...cfg(), liveExecution: false }); // sandbox is always dry-run
+    const res = await sandbox.onPriceTick({ id: SIM_POSITION_ID, symbol: getSymbol() || 'SIM', side: sim.side, entryPrice: entry, qty, initialStopPrice: stop, stopPrice: stop }, mark);
+    const stopTxt = fmtNum(res.newStop ?? res.newStopPrice, 6);
+    let text;
+    let tone = 'info';
+    switch (res.status) {
+      case 'triggered_dry_run':
+        text = tr('abe.result.triggered', { stop: stopTxt });
+        tone = 'ok';
+        break;
+      case 'triggered_live':
+        text = tr('abe.result.live', { stop: stopTxt });
+        break;
+      case 'not_reached':
+        text = tr('abe.result.not_reached', { progress: `${Math.max(0, Math.round((res.progress || 0) * 100))}%` });
+        break;
+      case 'already_triggered':
+        text = tr('abe.result.already_triggered');
+        tone = 'warn';
+        break;
+      case 'invalid':
+        text = tr('abe.result.invalid', { reason: res.reason });
+        tone = 'warn';
+        break;
+      default:
+        text = tr('abe.result.other', { status: res.status });
+    }
+    log.push(text, tone);
+  };
+
+  const el = h(
+    'div',
+    { class: 'vpt-tab-body' },
+    badgeHolder,
+    h('p', { class: 'vpt-note' }, tr('abe.requiresTab')),
+    h(
+      'div',
+      { class: 'vpt-grid' },
+      field(tr('abe.mode'), select([['points', tr('abe.mode.points')], ['r_multiple', tr('abe.mode.r_multiple')], ['usd', tr('abe.mode.usd')]], cfg().trigger, (v) => patch({ trigger: v }))),
+      field(tr('abe.trigger'), numInput(cfg().triggerValue, (v) => parseNumber(v) > 0 && patch({ triggerValue: parseNumber(v) }))),
+      field(tr('abe.offset'), numInput(cfg().offsetPoints, (v) => Number.isFinite(parseNumber(v)) && patch({ offsetPoints: parseNumber(v) }))),
+    ),
+    checkbox(tr('abe.coverFees'), cfg().coverFees, (on) => patch({ coverFees: on })),
+    liveBox,
+    h('h4', { class: 'vpt-sub' }, tr('abe.sim')),
+    h(
+      'div',
+      { class: 'vpt-grid' },
+      field(tr('risk.side'), select([['long', tr('risk.side.long')], ['short', tr('risk.side.short')]], sim.side, (v) => (sim.side = v))),
+      field(tr('risk.entry'), numInput(sim.entry, (v) => (sim.entry = v))),
+      field(tr('risk.qty'), numInput(sim.qty, (v) => (sim.qty = v))),
+      field(tr('abe.sim.initialStop'), numInput(sim.stop, (v) => (sim.stop = v))),
+      field(tr('abe.sim.mark'), numInput(sim.mark, (v) => (sim.mark = v))),
+    ),
+    h(
+      'div',
+      { class: 'vpt-row' },
+      h('button', { type: 'button', class: 'vpt-btn vpt-btn-primary', onClick: runTick }, tr('abe.sim.run')),
+      h('button', { type: 'button', class: 'vpt-btn vpt-btn-ghost', onClick: () => sandbox.reset(SIM_POSITION_ID) }, tr('abe.sim.reset')),
+    ),
+    log.el,
+  );
+  return { el, destroy() {} };
+}
+
+export function buildCopierTab({ getSettings, saveSettings, getSymbol, getSymbolSpec }) {
+  const loc = getSettings().locale;
+  const tr = (k, v) => t(loc, k, v);
+  const cfg = () => getSettings().copier;
+  const patch = (p) => saveSettings({ copier: { ...cfg(), ...p } });
+
+  const sandbox = new TradeCopierEngine({ config: { ...cfg(), liveExecution: false }, getSymbolSpec });
+  const log = logBox();
+  const sim = { id: 'm-1', side: 'long', qty: '1', price: '', current: '' };
+  let localFollowers = cfg().followers.map(sanitizeFollower);
+  let localKill = cfg().killSwitch;
+
+  const badgeHolder = h('div', {}, dryBadge(loc, cfg().liveExecution));
+  const killBanner = h('div', { class: 'vpt-kill-banner' }, tr('cp.killOn'));
+  const killBtn = h('button', { type: 'button', class: 'vpt-btn vpt-btn-danger', onClick: toggleKill });
+  const followersEl = h('div', { class: 'vpt-followers' });
+
+  function paintKill() {
+    killBanner.style.display = localKill ? 'block' : 'none';
+    killBtn.textContent = localKill ? tr('cp.release') : tr('cp.kill');
+  }
+  function toggleKill() {
+    localKill = !localKill;
+    paintKill();
+    patch({ killSwitch: localKill });
+  }
+  function saveFollowers() {
+    patch({ followers: localFollowers });
+  }
+  function renderFollowers() {
+    followersEl.textContent = '';
+    localFollowers.forEach((f, i) => {
+      const valueKey = f.sizingMode === 'fixed' ? 'fixedQty' : f.sizingMode === 'multiplier' ? 'multiplier' : 'equity';
+      const id = h('input', { class: 'vpt-input', type: 'text', value: f.accountId, maxlength: '40' });
+      id.addEventListener('change', () => {
+        f.accountId = id.value.trim() || `follower-${i + 1}`;
+        saveFollowers();
+      });
+      followersEl.append(
+        h(
+          'div',
+          { class: 'vpt-follower' },
+          checkbox('', f.enabled, (on) => {
+            f.enabled = on;
+            saveFollowers();
+          }),
+          id,
+          select([['fixed', tr('cp.mode.fixed')], ['multiplier', tr('cp.mode.multiplier')], ['equity_ratio', tr('cp.mode.equity_ratio')]], f.sizingMode, (v) => {
+            f.sizingMode = v;
+            saveFollowers();
+            renderFollowers();
+          }),
+          numInput(f[valueKey], (v) => {
+            if (parseNumber(v) >= 0) {
+              f[valueKey] = parseNumber(v);
+              saveFollowers();
+            }
+          }, { width: '64px' }),
+          h('button', { type: 'button', class: 'vpt-btn vpt-btn-ghost', title: tr('cp.remove'), onClick: () => { localFollowers.splice(i, 1); saveFollowers(); renderFollowers(); } }, '×'),
+        ),
+      );
+    });
+  }
+
+  const liveBox = checkbox(tr('cp.live'), cfg().liveExecution, (on, el) => {
+    if (on && !globalThis.confirm(tr('cp.liveConfirm'))) {
+      el.checked = false;
+      return;
+    }
+    patch({ liveExecution: on }).then(() => {
+      badgeHolder.textContent = '';
+      badgeHolder.append(dryBadge(loc, on));
+    });
+  });
+
+  const describe = (r) => {
+    const follower = r.followerId || '-';
+    const qty = r.order ? r.order.qty : '';
+    switch (r.status) {
+      case 'copied_dry_run': return [tr('cp.result.copied', { follower, qty }), 'ok'];
+      case 'copied_live': return [tr('cp.result.live', { follower, qty }), 'ok'];
+      case 'duplicate': return [tr('cp.result.duplicate', { follower }), 'warn'];
+      case 'slippage_exceeded': return [tr('cp.result.slippage', { follower, bps: r.bps }), 'warn'];
+      case 'kill_switch': return [tr('cp.result.kill_switch', { follower }), 'warn'];
+      case 'qty_zero': return [tr('cp.result.qty_zero', { follower }), 'warn'];
+      default: return [tr('cp.result.other', { follower, status: r.status }), 'info'];
+    }
+  };
+
+  const send = async () => {
+    sandbox.setConfig({ ...cfg(), followers: localFollowers, killSwitch: localKill, liveExecution: false }); // sandbox is always dry-run
+    const price = parseNumber(sim.price);
+    const current = parseNumber(sim.current);
+    const results = await sandbox.onMasterEvent({
+      id: sim.id,
+      symbol: getSymbol() || 'SIM',
+      side: sim.side,
+      qty: parseNumber(sim.qty),
+      price: Number.isFinite(price) ? price : undefined,
+      currentPrice: Number.isFinite(current) ? current : undefined,
+      orderType: 'market',
+    });
+    for (const r of results) {
+      const [text, tone] = describe(r);
+      log.push(text, tone);
+    }
+  };
+
+  const el = h(
+    'div',
+    { class: 'vpt-tab-body' },
+    badgeHolder,
+    h('p', { class: 'vpt-note' }, tr('cp.requiresTab')),
+    killBanner,
+    h(
+      'div',
+      { class: 'vpt-row' },
+      killBtn,
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'vpt-btn vpt-btn-ghost',
+          onClick: () => saveSettings({ copyMonitorEnabled: true, copyMonitorMode: 'expanded' }),
+        },
+        tr('cm.openMonitor'),
+      ),
+    ),
+    h(
+      'div',
+      { class: 'vpt-grid' },
+      field(tr('cp.masterEquity'), numInput(cfg().masterEquity, (v) => parseNumber(v) >= 0 && patch({ masterEquity: parseNumber(v) }))),
+      field(tr('cp.slippage'), numInput(cfg().maxSlippageBps, (v) => parseNumber(v) >= 0 && patch({ maxSlippageBps: parseNumber(v) }))),
+    ),
+    h('h4', { class: 'vpt-sub' }, tr('cp.followers')),
+    followersEl,
+    h('button', { type: 'button', class: 'vpt-btn vpt-btn-ghost', onClick: () => { if (localFollowers.length < 10) { localFollowers.push(sanitizeFollower({ accountId: `follower-${localFollowers.length + 1}` }, localFollowers.length)); saveFollowers(); renderFollowers(); } } }, `+ ${tr('cp.addFollower')}`),
+    liveBox,
+    h('h4', { class: 'vpt-sub' }, tr('cp.sim')),
+    h(
+      'div',
+      { class: 'vpt-grid' },
+      field(tr('cp.sim.orderId'), h('input', { class: 'vpt-input', type: 'text', value: sim.id, onChange: (e) => (sim.id = e.target.value) })),
+      field(tr('risk.side'), select([['long', tr('risk.side.long')], ['short', tr('risk.side.short')]], sim.side, (v) => (sim.side = v))),
+      field(tr('risk.qty'), numInput(sim.qty, (v) => (sim.qty = v))),
+      field(tr('risk.entry'), numInput(sim.price, (v) => (sim.price = v))),
+      field(tr('cp.sim.current'), numInput(sim.current, (v) => (sim.current = v))),
+    ),
+    h(
+      'div',
+      { class: 'vpt-row' },
+      h('button', { type: 'button', class: 'vpt-btn vpt-btn-primary', onClick: send }, tr('cp.sim.run')),
+      h('button', { type: 'button', class: 'vpt-btn vpt-btn-ghost', onClick: () => sandbox.clearIdempotency() }, tr('cp.sim.clear')),
+    ),
+    log.el,
+  );
+  paintKill();
+  renderFollowers();
+  return { el, destroy() {} };
+}

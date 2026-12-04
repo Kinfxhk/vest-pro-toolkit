@@ -1,0 +1,315 @@
+// Pure state, guard evaluation, summary & action reducers for the floating Trade Copy Monitor.
+// Zero DOM / chrome.* dependencies — fully unit-testable in Node.
+
+const num = (v, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+
+/**
+ * Evaluate per-account protection guards:
+ * - Daily Max Loss Guard (`maxDailyLossUsd` > 0): triggers when effectiveDailyPnl <= -maxDailyLossUsd
+ * - Daily Profit Lock (`dailyProfitLockUsd` > 0): triggers when effectiveDailyPnl >= dailyProfitLockUsd
+ * - Manual Pause (`paused === true`)
+ *
+ * When a protection threshold is hit, `protected: true` and `skipNewEntries: true` so the copier
+ * automatically skips new copied entries for that account.
+ */
+export function evaluateAccountGuards(account) {
+  const a = account && typeof account === 'object' ? account : {};
+  const realized = num(a.dailyRealizedPnlUsd, 0);
+  const unrealized = num(a.unrealizedPnlUsd, 0);
+  const effectiveDailyPnl = typeof a.dailyPnlUsd === 'number' && Number.isFinite(a.dailyPnlUsd) ? a.dailyPnlUsd : realized + unrealized;
+  const maxDailyLossUsd = Math.max(0, num(a.maxDailyLossUsd, 0));
+  const dailyProfitLockUsd = Math.max(0, num(a.dailyProfitLockUsd, 0));
+  const paused = a.paused === true;
+
+  const reasons = [];
+  let maxLossHit = false;
+  let profitLockHit = false;
+
+  if (maxDailyLossUsd > 0 && effectiveDailyPnl <= -maxDailyLossUsd) {
+    maxLossHit = true;
+    reasons.push('daily_max_loss');
+  }
+  if (dailyProfitLockUsd > 0 && effectiveDailyPnl >= dailyProfitLockUsd) {
+    profitLockHit = true;
+    reasons.push('daily_profit_lock');
+  }
+  if (paused) {
+    reasons.push('paused');
+  }
+
+  const isProtected = maxLossHit || profitLockHit;
+  const skipNewEntries = isProtected || paused;
+
+  let status = 'active';
+  if (maxLossHit) status = 'protected_loss';
+  else if (profitLockHit) status = 'protected_profit';
+  else if (paused) status = 'paused';
+
+  return {
+    protected: isProtected,
+    maxLossHit,
+    profitLockHit,
+    paused,
+    skipNewEntries,
+    reasons,
+    status,
+    effectiveDailyPnl,
+  };
+}
+
+/**
+ * Compute aggregate totals and per-account guard evaluations across all accounts.
+ */
+export function summarizeAccounts(accounts) {
+  const list = Array.isArray(accounts) ? accounts : [];
+  let totalUnrealizedPnlUsd = 0;
+  let totalDailyPnlUsd = 0;
+  let openCount = 0;
+  let activeCount = 0;
+  let pausedCount = 0;
+  let protectedCount = 0;
+
+  const evaluated = list.map((acc) => {
+    const uPnl = num(acc.unrealizedPnlUsd, 0);
+    const guard = evaluateAccountGuards(acc);
+    const isOpen = (acc.side === 'long' || acc.side === 'short') && num(acc.qty, 0) > 0;
+    totalUnrealizedPnlUsd += uPnl;
+    totalDailyPnlUsd += guard.effectiveDailyPnl;
+    if (isOpen) openCount += 1;
+    if (guard.protected) protectedCount += 1;
+    else if (guard.paused) pausedCount += 1;
+    else activeCount += 1;
+    return { ...acc, isOpen, guard };
+  });
+
+  return {
+    totalUnrealizedPnlUsd,
+    totalDailyPnlUsd,
+    accountCount: evaluated.length,
+    openCount,
+    activeCount,
+    pausedCount,
+    protectedCount,
+    accounts: evaluated,
+  };
+}
+
+function isAccountOpen(acc) {
+  return !!acc && (acc.side === 'long' || acc.side === 'short') && num(acc.qty, 0) > 0;
+}
+
+/**
+ * Pure immutable reducer for Trade Copy Monitor actions:
+ * - { type: 'be', accountId }
+ * - { type: 'all_be' }
+ * - { type: 'close', accountId }
+ * - { type: 'flatten_all' }
+ * - { type: 'toggle_pause', accountId, paused?: boolean }
+ * - { type: 'set_guards', accountId, maxDailyLossUsd?: number, dailyProfitLockUsd?: number }
+ */
+export function applyAccountAction(accounts, action) {
+  const list = Array.isArray(accounts) ? accounts : [];
+  if (!action || typeof action !== 'object') {
+    return { accounts: list.map((a) => ({ ...a })), affectedIds: [], type: 'noop' };
+  }
+
+  const affectedIds = [];
+
+  switch (action.type) {
+    case 'be': {
+      const next = list.map((acc) => {
+        if (acc.accountId !== action.accountId || !isAccountOpen(acc)) return { ...acc };
+        if (!(num(acc.entryPrice, 0) > 0)) return { ...acc };
+        affectedIds.push(acc.accountId);
+        return { ...acc, stopPrice: acc.entryPrice, beApplied: true };
+      });
+      return { accounts: next, affectedIds, type: 'be' };
+    }
+
+    case 'all_be': {
+      const next = list.map((acc) => {
+        if (!isAccountOpen(acc) || !(num(acc.entryPrice, 0) > 0)) return { ...acc };
+        affectedIds.push(acc.accountId);
+        return { ...acc, stopPrice: acc.entryPrice, beApplied: true };
+      });
+      return { accounts: next, affectedIds, type: 'all_be' };
+    }
+
+    case 'close': {
+      const next = list.map((acc) => {
+        if (acc.accountId !== action.accountId || !isAccountOpen(acc)) return { ...acc };
+        affectedIds.push(acc.accountId);
+        const realized = num(acc.dailyRealizedPnlUsd, 0) + num(acc.unrealizedPnlUsd, 0);
+        return {
+          ...acc,
+          side: 'flat',
+          qty: 0,
+          entryPrice: null,
+          stopPrice: null,
+          unrealizedPnlUsd: 0,
+          dailyRealizedPnlUsd: realized,
+          beApplied: false,
+        };
+      });
+      return { accounts: next, affectedIds, type: 'close' };
+    }
+
+    case 'flatten_all': {
+      const next = list.map((acc) => {
+        if (!isAccountOpen(acc)) return { ...acc };
+        affectedIds.push(acc.accountId);
+        const realized = num(acc.dailyRealizedPnlUsd, 0) + num(acc.unrealizedPnlUsd, 0);
+        return {
+          ...acc,
+          side: 'flat',
+          qty: 0,
+          entryPrice: null,
+          stopPrice: null,
+          unrealizedPnlUsd: 0,
+          dailyRealizedPnlUsd: realized,
+          beApplied: false,
+        };
+      });
+      return { accounts: next, affectedIds, type: 'flatten_all' };
+    }
+
+    case 'toggle_pause': {
+      const next = list.map((acc) => {
+        if (acc.accountId !== action.accountId) return { ...acc };
+        affectedIds.push(acc.accountId);
+        const nextPaused = typeof action.paused === 'boolean' ? action.paused : !acc.paused;
+        return { ...acc, paused: nextPaused };
+      });
+      return { accounts: next, affectedIds, type: 'toggle_pause' };
+    }
+
+    case 'set_guards': {
+      const next = list.map((acc) => {
+        if (acc.accountId !== action.accountId) return { ...acc };
+        affectedIds.push(acc.accountId);
+        const maxDailyLossUsd =
+          action.maxDailyLossUsd !== undefined ? Math.max(0, num(action.maxDailyLossUsd, 0)) : Math.max(0, num(acc.maxDailyLossUsd, 0));
+        const dailyProfitLockUsd =
+          action.dailyProfitLockUsd !== undefined ? Math.max(0, num(action.dailyProfitLockUsd, 0)) : Math.max(0, num(acc.dailyProfitLockUsd, 0));
+        return { ...acc, maxDailyLossUsd, dailyProfitLockUsd };
+      });
+      return { accounts: next, affectedIds, type: 'set_guards' };
+    }
+
+    default:
+      return { accounts: list.map((a) => ({ ...a })), affectedIds, type: 'noop' };
+  }
+}
+
+/**
+ * Realistic sample accounts for Dry-Run preview mode so users can inspect and test
+ * all controls (BE, Close, Pause, Guards, All BE, Flatten All) with zero real risk.
+ */
+export function createSampleMonitorAccounts() {
+  return [
+    {
+      accountId: 'master-main',
+      name: 'Main Master',
+      role: 'master',
+      symbol: 'NDX-USD-PERP',
+      displaySymbol: 'NQ',
+      side: 'long',
+      qty: 2.0,
+      entryPrice: 21450.0,
+      markPrice: 21540.0,
+      stopPrice: 21400.0,
+      unrealizedPnlUsd: 180.0,
+      dailyRealizedPnlUsd: 65.0,
+      beApplied: false,
+      paused: false,
+      maxDailyLossUsd: 500,
+      dailyProfitLockUsd: 1000,
+    },
+    {
+      accountId: 'follower-funded-1',
+      name: 'Funded #1',
+      role: 'follower',
+      symbol: 'NDX-USD-PERP',
+      displaySymbol: 'NQ',
+      side: 'long',
+      qty: 1.0,
+      entryPrice: 21450.5,
+      markPrice: 21540.0,
+      stopPrice: 21400.5,
+      unrealizedPnlUsd: 89.5,
+      dailyRealizedPnlUsd: 40.0,
+      beApplied: false,
+      paused: false,
+      maxDailyLossUsd: 300,
+      dailyProfitLockUsd: 600,
+    },
+    {
+      accountId: 'follower-funded-2',
+      name: 'Funded #2',
+      role: 'follower',
+      symbol: 'SPX-USD-PERP',
+      displaySymbol: 'ES',
+      side: 'short',
+      qty: 1.0,
+      entryPrice: 6025.0,
+      markPrice: 6049.0,
+      stopPrice: 6065.0,
+      unrealizedPnlUsd: -24.0,
+      dailyRealizedPnlUsd: -15.0,
+      beApplied: false,
+      paused: false,
+      maxDailyLossUsd: 250,
+      dailyProfitLockUsd: 500,
+    },
+  ];
+}
+
+/**
+ * Build live/idle account rows from saved copier settings when sample preview is off.
+ */
+export function buildAccountsFromCopierSettings(copier) {
+  const c = copier && typeof copier === 'object' ? copier : {};
+  const masterId = c.masterAccountId || 'master';
+  const rows = [
+    {
+      accountId: masterId,
+      name: masterId,
+      role: 'master',
+      symbol: '',
+      displaySymbol: '',
+      side: 'flat',
+      qty: 0,
+      entryPrice: null,
+      markPrice: null,
+      stopPrice: null,
+      unrealizedPnlUsd: 0,
+      dailyRealizedPnlUsd: 0,
+      beApplied: false,
+      paused: false,
+      maxDailyLossUsd: 0,
+      dailyProfitLockUsd: 0,
+    },
+  ];
+  const followers = Array.isArray(c.followers) ? c.followers : [];
+  for (const f of followers) {
+    rows.push({
+      accountId: f.accountId || 'follower',
+      name: f.accountId || 'follower',
+      role: 'follower',
+      symbol: '',
+      displaySymbol: '',
+      side: 'flat',
+      qty: 0,
+      entryPrice: null,
+      markPrice: null,
+      stopPrice: null,
+      unrealizedPnlUsd: 0,
+      dailyRealizedPnlUsd: 0,
+      beApplied: false,
+      paused: f.paused === true || f.enabled === false,
+      maxDailyLossUsd: Math.max(0, num(f.maxDailyLossUsd, 0)),
+      dailyProfitLockUsd: Math.max(0, num(f.dailyProfitLockUsd, 0)),
+    });
+  }
+  return rows;
+}
