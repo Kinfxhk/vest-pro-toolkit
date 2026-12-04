@@ -20,6 +20,23 @@
 
 ---
 
+## 快速下載與安裝 / Quick Download & Install（1 分鐘完成）
+
+### ⬇️ 第一步：直接下載插件壓縮檔（新手專用，免搵資料夾）
+👉 **[一鍵下載 Chrome 公測版 ZIP（vest-pro-toolkit-v0.9.0-beta.1-chrome.zip）](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v0.9.0-beta.1/vest-pro-toolkit-v0.9.0-beta.1-chrome.zip)**
+*(或點擊右側 [Releases 頁面](https://github.com/Kinfxhk/vest-pro-toolkit/releases/tag/v0.9.0-beta.1) 下載；右鍵點擊連結選「另存連結為…」即可直接保存。)*
+
+### 🧩 第二步：載入到 Chrome / Brave / Edge
+1. **解壓縮**剛下載的 `vest-pro-toolkit-v0.9.0-beta.1-chrome.zip`（Mac 雙擊 / Windows 右鍵「全部解壓縮」），會出現一個叫 **`vest-pro-toolkit-chrome`** 的資料夾（裡面只有插件檔案，已幫你整理好）。
+2. 在瀏覽器網址列輸入 **`chrome://extensions`** 並按 Enter。
+3. 打開頁面右上角的 **「開發人員模式（Developer mode）」** 開關。
+4. 點擊左上角的 **「載入未封裝項目（Load unpacked）」**，直接選取剛才解壓出來的整個 **`vest-pro-toolkit-chrome`** 資料夾（不用再點進子資料夾）→ 按「選取」。
+5. 前往 **[next.vestmarkets.com](https://next.vestmarkets.com/)**，閱讀首次彈出的條款視窗並點擊 **「同意條款並啟用」** 即完成。
+
+> *Quick English Install: Download [`vest-pro-toolkit-v0.9.0-beta.1-chrome.zip`](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v0.9.0-beta.1/vest-pro-toolkit-v0.9.0-beta.1-chrome.zip) → unzip to get `vest-pro-toolkit-chrome/` → open `chrome://extensions` → toggle **Developer mode** ON → click **Load unpacked** and select `vest-pro-toolkit-chrome/` → visit `next.vestmarkets.com` and accept the terms modal. (Firefox WebExtensions build coming next.)*
+
+---
+
 ## 介面實覽 / Interface Preview
 
 ### 1. 零遮擋交易工作區：Red Folder 倒數 ＋ 止蝕風險計算器 ＋ 獨立跟單監控台
