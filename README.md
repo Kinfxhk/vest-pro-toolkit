@@ -58,7 +58,12 @@
 
 <img src="docs/screenshots/04-startup-3-options-modal.png" alt="First-Run 3-Option Consent Modal on Live Vest Markets" width="100%" />
 
-### 4. 條款彈窗細節 ＋ 透明 `LQKINFX` 還原提示 ＋ 三層免費公告翻譯
+### 4. 桌面快捷切換平板（768px）/ 手機（390px）實機對比（`Alt+V`）
+*Desktop-to-Tablet (768px) & Mobile (390px) Live Viewport Switcher Comparison (`Alt+V`).*
+
+<img src="docs/screenshots/05-tablet-mobile-viewport-switcher.png" alt="Tablet 768px and Mobile 390px Live Viewport Switcher Comparison" width="100%" />
+
+### 5. 條款彈窗細節 ＋ 透明 `LQKINFX` 還原提示 ＋ 三層免費公告翻譯
 *First-Run Terms & Consent Modal, Transparent `LQKINFX` Undo Toast, and 3-Tier Free Announcement Translator.*
 
 <img src="docs/screenshots/03-consent-coupon-news-translate.png" alt="Consent Modal, Transparent Coupon Undo Toast, and 3-Tier News Translator" width="100%" />
