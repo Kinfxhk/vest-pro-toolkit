@@ -1147,7 +1147,14 @@ export function normalizeVestAccountsAndPositions(
       String(balRec.collateral).trim() !== ''
         ? toNum(balRec.collateral)
         : 0;
-    const collateralNum = Number.isFinite(rawCollateral) ? rawCollateral : 0;
+    const balCollateralNum = Number.isFinite(rawCollateral) && rawCollateral > 0 ? rawCollateral : 0;
+    // Vest `/v3/accounts` returns available `amount` (with open position `collateral` deducted).
+    // Sum open positions' `collateral` when `balRec.collateral` is absent so margin lock is never miscounted as realized loss!
+    const positionsCollateralNum = positions.reduce((sum, p) => {
+      const c = toNum(p?.collateral ?? p?.initialMargin ?? p?.margin);
+      return sum + (Number.isFinite(c) && c > 0 ? c : 0);
+    }, 0);
+    const collateralNum = balCollateralNum > 0 ? balCollateralNum : positionsCollateralNum;
     const accFallbackBal = toNum(acc.amount ?? acc.balance ?? acc.availableBalance ?? acc.walletBalance);
     const rawBalanceUsd = hasServerBalance
       ? serverBalNum + collateralNum
