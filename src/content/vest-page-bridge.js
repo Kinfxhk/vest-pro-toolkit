@@ -34,6 +34,7 @@
   const GATEWAY_ORIGIN = 'https://api-gateway.hz.vestmarkets.com';
   const ACCOUNT_TOKEN_TTL_MS = 4 * 60 * 1000; // 4 minutes RAM-only TTL
   const MAX_CHART_SNAPSHOT_BYTES = 120 * 1024; // 120 KB refuse-not-truncate ceiling
+  const FETCH_TIMEOUT_MS = 12000; // Prevent hung origFetch on Wi-Fi blip or OS sleep
 
   // Strictly private closure memory — never exposed on window or persisted.
   let tornDown = false;
@@ -557,6 +558,44 @@
   }
 
   // ---- 3. Authenticated Vest v3 request executor (RAM-only token + 4-min per-account JWT cache) ----
+  async function fetchWithTimeout(url, init = {}, timeoutMs = FETCH_TIMEOUT_MS) {
+    if (!origFetch) throw new Error('FETCH_UNAVAILABLE');
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const fetchInit = controller ? { ...init, signal: controller.signal } : { ...init };
+
+    try {
+      const timeoutPromise = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          if (controller) {
+            try {
+              controller.abort();
+            } catch {
+              /* ignore */
+            }
+          }
+          const err = new Error('REQUEST_TIMEOUT');
+          err.name = 'AbortError';
+          err.code = 'REQUEST_TIMEOUT';
+          reject(err);
+        }, timeoutMs);
+      });
+      return await Promise.race([origFetch(url, fetchInit), timeoutPromise]);
+    } catch (err) {
+      if (timedOut || (err && (err.name === 'AbortError' || err.code === 'REQUEST_TIMEOUT'))) {
+        const timeoutErr = new Error('REQUEST_TIMEOUT');
+        timeoutErr.name = 'AbortError';
+        timeoutErr.code = 'REQUEST_TIMEOUT';
+        throw timeoutErr;
+      }
+      throw err;
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+    }
+  }
+
   async function getAccountToken(accountId, { forceRefresh = false } = {}) {
     if (tornDown) throw new Error('BRIDGE_TORN_DOWN');
     if (!primaryBearerToken) throw new Error('NO_VEST_SESSION');
@@ -567,7 +606,7 @@
       return cached.token;
     }
     if (!origFetch) throw new Error('FETCH_UNAVAILABLE');
-    const res = await origFetch(`${GATEWAY_ORIGIN}/v3/auth/account-token`, {
+    const res = await fetchWithTimeout(`${GATEWAY_ORIGIN}/v3/auth/account-token`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -578,6 +617,10 @@
     const text = await res.text();
     const json = parseJsonSafe(text);
     if (!res.ok) {
+      if (res.status === 401) {
+        primaryBearerToken = null;
+        accountTokenCache.clear();
+      }
       throw new Error(`ACCOUNT_TOKEN_HTTP_${res.status}`);
     }
     const bearer = extractTokenFromAuthResponse(json);
@@ -706,7 +749,7 @@
         headers['Content-Type'] = 'application/json';
         init.body = serializedBody;
       }
-      return origFetch(`${GATEWAY_ORIGIN}${spec.path}`, init);
+      return fetchWithTimeout(`${GATEWAY_ORIGIN}${spec.path}`, init);
     };
 
     try {
@@ -715,6 +758,11 @@
       if (res.status === 401 && spec.useAccountToken && accountId) {
         accountTokenCache.delete(accountId);
         res = await doRequest(true);
+      }
+      // Evict stale primary & sub-account tokens immediately on primary-session 401 so next Vest API call re-captures fresh session
+      if (res.status === 401 && !(spec.useAccountToken && accountId)) {
+        primaryBearerToken = null;
+        accountTokenCache.clear();
       }
       const rawText = await res.text();
       const parsed = parseJsonSafe(rawText);
@@ -755,7 +803,13 @@
       }
       reply(reqId, { ok: true, status: res.status, data, error: null });
     } catch (err) {
-      reply(reqId, { ok: false, status: 0, data: null, error: scrubErrorMessage(err && err.message ? err.message : err) });
+      if (err && (err.name === 'AbortError' || err.code === 'REQUEST_TIMEOUT' || err.message === 'REQUEST_TIMEOUT')) {
+        reply(reqId, { ok: false, status: 408, data: null, error: 'REQUEST_TIMEOUT' });
+        return;
+      }
+      const errMsg = scrubErrorMessage(err && err.message ? err.message : err);
+      const status = errMsg === 'ACCOUNT_TOKEN_HTTP_401' ? 401 : 0;
+      reply(reqId, { ok: false, status, data: null, error: errMsg });
     }
   }
 
@@ -1506,8 +1560,18 @@
     const chart = getLiveChart();
     const cfg = cvState.config;
 
+    // Always clear previous custom execution shapes AND TradingView cached marks first
+    // so rapid style switching never leaves ghost/stacked markers behind.
+    clearCustomExecutionShapes();
+    if (chart && typeof chart.clearMarks === 'function') {
+      try {
+        chart.clearMarks();
+      } catch {
+        /* ignore */
+      }
+    }
+
     if (tornDown || !cvState.enabled || cfg.markerStyle === 'default_bs') {
-      clearCustomExecutionShapes();
       try {
         if (chart && typeof chart.refreshMarks === 'function') chart.refreshMarks();
       } catch {
@@ -1528,8 +1592,6 @@
     if (Array.isArray(lastRawMarks)) {
       if (cfg.markerStyle === 'arrow_price' || cfg.markerStyle === 'arrow_only') {
         renderArrowExecutions(chart, lastRawMarks, cfg);
-      } else {
-        clearCustomExecutionShapes();
       }
     }
   }

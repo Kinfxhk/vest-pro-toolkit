@@ -28,6 +28,7 @@ import {
   buildAccountsFromCopierSettings,
 } from '../shared/copy-monitor-state.js';
 import { h, debounce, showToast } from './dom-utils.js';
+import { recordError } from '../shared/error-log.js';
 import { clampHudPosition } from './risk-panel.js';
 import { readVestActiveAccountFromStorage } from './account-lock.js';
 import {
@@ -42,6 +43,9 @@ const CONFIRM_TIMEOUT_MS = 4000;
 const MAX_POLL_BACKOFF_MS = 30000;
 const POST_CLOSE_POLL_DELAY_MS = 1200;
 const TICKER_CACHE_TTL_MS = 15000;
+const WATCHDOG_INTERVAL_MS = 15000;
+const STUCK_POLL_THRESHOLD_MS = 25000;
+const POLL_ERROR_LOG_THROTTLE_MS = 60000;
 export const DYNAMIC_ISLAND_LEAVE_DELAY_MS = 260;
 
 /**
@@ -83,6 +87,36 @@ export function computeEffectivePollMs(requestedMs, accountCount) {
   const base = Math.max(1000, Number.isFinite(requestedMs) ? requestedMs : DEFAULT_COPY_MONITOR_POLL_SEC * 1000);
   const count = Number.isFinite(accountCount) ? accountCount : 0;
   return count >= 12 ? Math.max(base, 3000) : base;
+}
+
+/**
+ * Pure watchdog recovery predicate for Copy Monitor live polling (unit-testable in Node).
+ * Returns true when polling should be forcibly restarted:
+ * - `pollInFlight` has been stuck for > 25,000ms (e.g. hung request across sleep/Wi-Fi drop)
+ * - `!pollInFlight && !hasTimer` (timer chain broke after visibility/focus transition)
+ * - `!pollInFlight && hasTimer` but `lastPollFinishedAt` is stale (> max(pollMs * 3, 30,000ms))
+ */
+export function shouldWatchdogRecover({
+  pollInFlight = false,
+  hasTimer = false,
+  now = Date.now(),
+  pollStartedAt = 0,
+  lastPollFinishedAt = 0,
+  pollMs = DEFAULT_COPY_MONITOR_POLL_SEC * 1000,
+} = {}) {
+  const currentNow = Number.isFinite(now) ? now : Date.now();
+  if (pollInFlight) {
+    return Number.isFinite(pollStartedAt) && pollStartedAt > 0 && currentNow - pollStartedAt > STUCK_POLL_THRESHOLD_MS;
+  }
+  if (!hasTimer) {
+    return true;
+  }
+  const safePollMs = Math.max(1000, Number.isFinite(pollMs) ? pollMs : DEFAULT_COPY_MONITOR_POLL_SEC * 1000);
+  const staleThresholdMs = Math.max(safePollMs * 3, MAX_POLL_BACKOFF_MS);
+  if (Number.isFinite(lastPollFinishedAt) && lastPollFinishedAt > 0 && currentNow - lastPollFinishedAt > staleThresholdMs) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -629,7 +663,13 @@ export function createCopyMonitor({
   let liveConnected = false;
   let pollTimer = null;
   let postClosePollTimer = null;
+  let watchdogTimer = null;
   let pollInFlight = false;
+  let pollStartedAt = 0;
+  let lastPollFinishedAt = 0;
+  let lastPollErrorLogAt = 0;
+  let pollSeq = 0;
+  let activePollId = 0;
   let consecutiveErrors = 0;
   let expandedGuards = new Set(); // accountIds with guard config drawer open
   let cachedTickerPrices = {};
@@ -731,6 +771,45 @@ export function createCopyMonitor({
     postClosePollTimer = null;
   }
 
+  function startWatchdog() {
+    if (watchdogTimer) return;
+    watchdogTimer = setInterval(runWatchdogTick, WATCHDOG_INTERVAL_MS);
+  }
+
+  function stopWatchdog() {
+    if (watchdogTimer) clearInterval(watchdogTimer);
+    watchdogTimer = null;
+  }
+
+  function logPollErrorThrottled(err) {
+    const now = Date.now();
+    if (now - lastPollErrorLogAt < POLL_ERROR_LOG_THROTTLE_MS) return;
+    lastPollErrorLogAt = now;
+    void recordError('copy-monitor-poll', err);
+  }
+
+  function runWatchdogTick() {
+    if (!root || !isLiveRequested() || !liveAdapter || globalThis.document?.hidden) return;
+    const now = Date.now();
+    if (
+      shouldWatchdogRecover({
+        pollInFlight,
+        hasTimer: pollTimer !== null,
+        now,
+        pollStartedAt,
+        lastPollFinishedAt,
+        pollMs: getPollMs(),
+      })
+    ) {
+      if (pollInFlight && pollStartedAt > 0 && now - pollStartedAt > STUCK_POLL_THRESHOLD_MS) {
+        pollInFlight = false;
+        activePollId = 0;
+      }
+      stopPolling();
+      void pollLiveData();
+    }
+  }
+
   function scheduleNextPoll(delayMs = getPollMs()) {
     stopPolling();
     if (!root || !isLiveRequested() || !liveAdapter) return;
@@ -768,7 +847,10 @@ export function createCopyMonitor({
   async function pollLiveData() {
     if (pollInFlight || !root || !liveAdapter || !isLiveRequested()) return;
     if (globalThis.document?.hidden) return;
+    const myPollId = ++pollSeq;
+    activePollId = myPollId;
     pollInFlight = true;
+    pollStartedAt = Date.now();
     try {
       const [acctRes, balancesRes] = await Promise.all([
         liveAdapter.fetchActiveAccounts(),
@@ -776,6 +858,7 @@ export function createCopyMonitor({
           ? liveAdapter.fetchAccountBalances().catch(() => null)
           : Promise.resolve(null),
       ]);
+      if (activePollId !== myPollId) return;
 
       if (acctRes?.status === 401 || acctRes?.error === 'NO_VEST_SESSION') {
         liveConnected = false;
@@ -784,6 +867,9 @@ export function createCopyMonitor({
         discoveredNewAccounts = [];
         setHasSession(false);
         consecutiveErrors = Math.min(consecutiveErrors + 1, 3);
+        logPollErrorThrottled(
+          new Error(`Poll auth error (${acctRes?.status || 401}): ${acctRes?.error || 'UNAUTHORIZED'}`),
+        );
         safePollRender();
         scheduleNextPoll(getBackoffDelayMs(consecutiveErrors));
         return;
@@ -791,6 +877,9 @@ export function createCopyMonitor({
 
       if (!acctRes?.ok) {
         consecutiveErrors += 1;
+        logPollErrorThrottled(
+          new Error(`Poll failed (${acctRes?.status || 0}): ${acctRes?.error || 'UNKNOWN_ERROR'}`),
+        );
         scheduleNextPoll(getBackoffDelayMs(consecutiveErrors));
         return;
       }
@@ -807,6 +896,7 @@ export function createCopyMonitor({
         fetchAllAccountsPositions(liveAdapter, acctRes.data, { maxAccounts: MAX_FOLLOWERS + 1 }),
         shouldRefreshTicker ? liveAdapter.fetchTicker24hr().catch(() => null) : Promise.resolve(null),
       ]);
+      if (activePollId !== myPollId) return;
 
       if (tickerRes?.ok && tickerRes.data) {
         const extracted = extractTickerPrices(tickerRes.data);
@@ -880,12 +970,35 @@ export function createCopyMonitor({
 
       safePollRender();
       scheduleNextPoll(getPollMs());
-    } catch {
+    } catch (err) {
+      if (activePollId !== myPollId) return;
       consecutiveErrors += 1;
+      logPollErrorThrottled(err);
       scheduleNextPoll(getBackoffDelayMs(consecutiveErrors));
     } finally {
-      pollInFlight = false;
+      if (activePollId === myPollId) {
+        pollInFlight = false;
+        lastPollFinishedAt = Date.now();
+      }
     }
+  }
+
+  function triggerPollIfStale() {
+    if (!root || !isLiveRequested() || !liveAdapter || globalThis.document?.hidden) return;
+    if (pollInFlight) return;
+    const now = Date.now();
+    if (lastPollFinishedAt === 0 || now - lastPollFinishedAt > getPollMs()) {
+      stopPolling();
+      void pollLiveData();
+    }
+  }
+
+  function onOnline() {
+    triggerPollIfStale();
+  }
+
+  function onWindowFocus() {
+    triggerPollIfStale();
   }
 
   function onVisibilityChange() {
@@ -893,6 +1006,10 @@ export function createCopyMonitor({
     if (globalThis.document?.hidden) {
       stopPolling();
     } else if (isLiveRequested() && liveAdapter) {
+      if (pollInFlight && pollStartedAt > 0 && Date.now() - pollStartedAt > STUCK_POLL_THRESHOLD_MS) {
+        pollInFlight = false;
+        activePollId = 0;
+      }
       void pollLiveData();
     }
   }
@@ -2014,17 +2131,21 @@ export function createCopyMonitor({
         root.addEventListener('pointerdown', onRootPointerDown);
         document.documentElement.append(root);
         globalThis.addEventListener?.('resize', onResize);
+        globalThis.window?.addEventListener?.('online', onOnline);
+        globalThis.window?.addEventListener?.('focus', onWindowFocus);
         globalThis.document?.addEventListener?.('visibilitychange', onVisibilityChange);
       }
       render();
 
       if (isLiveRequested() && liveAdapter) {
+        startWatchdog();
         if (!pollTimer && !pollInFlight) {
           void pollLiveData();
         } else if (prevPollSec !== null && prevPollSec !== nextPollSec && !pollInFlight) {
           scheduleNextPoll(getPollMs());
         }
       } else {
+        stopWatchdog();
         stopPolling();
         clearPostClosePoll();
         liveConnected = false;
@@ -2035,12 +2156,20 @@ export function createCopyMonitor({
     },
     destroy() {
       island.destroy();
+      stopWatchdog();
       stopPolling();
       clearPostClosePoll();
       clearConfirmTimers();
+      pollInFlight = false;
+      activePollId = 0;
+      pollStartedAt = 0;
+      lastPollFinishedAt = 0;
+      lastPollErrorLogAt = 0;
       hasSyncedLiveOnce = false;
       discoveredNewAccounts = [];
       globalThis.removeEventListener?.('resize', onResize);
+      globalThis.window?.removeEventListener?.('online', onOnline);
+      globalThis.window?.removeEventListener?.('focus', onWindowFocus);
       globalThis.document?.removeEventListener?.('visibilitychange', onVisibilityChange);
       if (root) {
         root.removeEventListener('pointerenter', onRootEnter);

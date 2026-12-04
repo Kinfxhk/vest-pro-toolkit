@@ -7313,3 +7313,312 @@ describe('multi-account prop-trader hardening (30 followers, compact pill, dense
     assert.match(cmSrc, /computeEffectivePollMs/);
   });
 });
+
+// ====================================================================== PnL polling reliability & recovery
+describe('PnL polling reliability: bridge AbortController timeout, 401 eviction & copy-monitor watchdog recovery', () => {
+  it('shouldWatchdogRecover detects stuck pollInFlight > 25s, missing timer, stale finished poll, and returns false when healthy', () => {
+    const now = 1_000_000;
+
+    // 1. Stuck pollInFlight > 25s -> recover
+    assert.equal(
+      copyMonitorMod.shouldWatchdogRecover({
+        pollInFlight: true,
+        hasTimer: false,
+        now,
+        pollStartedAt: now - 25_001,
+        lastPollFinishedAt: now - 28_000,
+        pollMs: 2000,
+      }),
+      true,
+    );
+    assert.equal(
+      copyMonitorMod.shouldWatchdogRecover({
+        pollInFlight: true,
+        hasTimer: true,
+        now,
+        pollStartedAt: now - 40_000,
+        lastPollFinishedAt: now - 45_000,
+        pollMs: 2000,
+      }),
+      true,
+    );
+
+    // Healthy in-flight poll <= 25s -> do NOT interrupt
+    assert.equal(
+      copyMonitorMod.shouldWatchdogRecover({
+        pollInFlight: true,
+        hasTimer: false,
+        now,
+        pollStartedAt: now - 25_000,
+        lastPollFinishedAt: now - 27_000,
+        pollMs: 2000,
+      }),
+      false,
+    );
+    assert.equal(
+      copyMonitorMod.shouldWatchdogRecover({
+        pollInFlight: true,
+        hasTimer: false,
+        now,
+        pollStartedAt: now - 4_000,
+        lastPollFinishedAt: now - 6_000,
+        pollMs: 2000,
+      }),
+      false,
+    );
+
+    // 2. Missing timer (!pollInFlight && !hasTimer) -> recover
+    assert.equal(
+      copyMonitorMod.shouldWatchdogRecover({
+        pollInFlight: false,
+        hasTimer: false,
+        now,
+        pollStartedAt: now - 2_000,
+        lastPollFinishedAt: now - 1_500,
+        pollMs: 2000,
+      }),
+      true,
+    );
+
+    // 3. Healthy active timer -> false
+    assert.equal(
+      copyMonitorMod.shouldWatchdogRecover({
+        pollInFlight: false,
+        hasTimer: true,
+        now,
+        pollStartedAt: now - 2_000,
+        lastPollFinishedAt: now - 1_500,
+        pollMs: 2000,
+      }),
+      false,
+    );
+    assert.equal(
+      copyMonitorMod.shouldWatchdogRecover({
+        pollInFlight: false,
+        hasTimer: true,
+        now,
+        pollStartedAt: 0,
+        lastPollFinishedAt: 0,
+        pollMs: 2000,
+      }),
+      false,
+    );
+
+    // 4. Stale finished poll (even if hasTimer is true, e.g. frozen timer after OS sleep) -> recover
+    assert.equal(
+      copyMonitorMod.shouldWatchdogRecover({
+        pollInFlight: false,
+        hasTimer: true,
+        now,
+        pollStartedAt: now - 40_000,
+        lastPollFinishedAt: now - 35_000,
+        pollMs: 2000,
+      }),
+      true,
+    );
+    // Respects larger pollMs (30s poll -> stale threshold is 90s)
+    assert.equal(
+      copyMonitorMod.shouldWatchdogRecover({
+        pollInFlight: false,
+        hasTimer: true,
+        now,
+        pollStartedAt: now - 65_000,
+        lastPollFinishedAt: now - 60_000,
+        pollMs: 30_000,
+      }),
+      false,
+    );
+    assert.equal(
+      copyMonitorMod.shouldWatchdogRecover({
+        pollInFlight: false,
+        hasTimer: true,
+        now,
+        pollStartedAt: now - 95_000,
+        lastPollFinishedAt: now - 91_000,
+        pollMs: 30_000,
+      }),
+      true,
+    );
+  });
+
+  it('vest-page-bridge.js wraps origFetch with AbortController 12s timeout (returns 408 REQUEST_TIMEOUT) and evicts tokens on primary 401', async () => {
+    const bridgeSrc = readFileSync(join(ROOT, 'src/content/vest-page-bridge.js'), 'utf8');
+    assert.match(bridgeSrc, /new AbortController\(\)/);
+    assert.match(bridgeSrc, /FETCH_TIMEOUT_MS\s*=\s*12000/);
+    assert.match(bridgeSrc, /REQUEST_TIMEOUT/);
+    assert.match(bridgeSrc, /status:\s*408/);
+    assert.doesNotMatch(bridgeSrc, /\.innerHTML\s*=/);
+
+    const cmSrc = readFileSync(join(ROOT, 'src/content/copy-monitor.js'), 'utf8');
+    assert.match(cmSrc, /WATCHDOG_INTERVAL_MS\s*=\s*15000/);
+    assert.match(cmSrc, /recordError\('copy-monitor-poll'/);
+    assert.match(cmSrc, /addEventListener\?\.\('online',\s*onOnline\)/);
+    assert.match(cmSrc, /addEventListener\?\.\('focus',\s*onWindowFocus\)/);
+    assert.match(cmSrc, /removeEventListener\?\.\('online',\s*onOnline\)/);
+    assert.match(cmSrc, /removeEventListener\?\.\('focus',\s*onWindowFocus\)/);
+    assert.doesNotMatch(cmSrc, /\.innerHTML\s*=/);
+
+    // Runtime VM verification of AbortController timeout (408 REQUEST_TIMEOUT) & primary-session 401 eviction
+    const nonce = vestLiveAdapter.generateBridgeNonce();
+    const listeners = new Map();
+    const responses = [];
+    let fetchMode = 'ok';
+    let lastSignal = null;
+
+    class FakeCustomEvent {
+      constructor(type, init = {}) {
+        this.type = type;
+        this.detail = init.detail;
+      }
+    }
+
+    const win = {
+      location: { origin: 'https://next.vestmarkets.com', pathname: '/trade/BTC-PERP' },
+      history: { pushState() {}, replaceState() {} },
+      fetch: (url, init = {}) => {
+        lastSignal = init.signal || null;
+        if (fetchMode === 'hang') {
+          return new Promise((_resolve, reject) => {
+            if (init.signal) {
+              init.signal.addEventListener('abort', () => {
+                const e = new Error('The operation was aborted');
+                e.name = 'AbortError';
+                reject(e);
+              });
+            }
+          });
+        }
+        if (fetchMode === '401') {
+          return Promise.resolve({
+            ok: false,
+            status: 401,
+            clone() { return this; },
+            async text() { return JSON.stringify({ error: 'TOKEN_EXPIRED' }); },
+            async json() { return { error: 'TOKEN_EXPIRED' }; },
+          });
+        }
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          clone() { return this; },
+          async text() { return JSON.stringify({ accounts: [] }); },
+          async json() { return { accounts: [] }; },
+        });
+      },
+      CustomEvent: FakeCustomEvent,
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        listeners.get(type)?.delete(fn);
+      },
+      dispatchEvent(ev) {
+        if (ev.type === 'vpt:api-response') {
+          responses.push(JSON.parse(ev.detail));
+        }
+        for (const fn of [...(listeners.get(ev.type) || [])]) fn(ev);
+        return true;
+      },
+    };
+    win.window = win;
+
+    const doc = {
+      documentElement: { dataset: {} },
+      currentScript: { dataset: { vptNonce: nonce }, removeAttribute() {} },
+      querySelectorAll: () => [],
+    };
+
+    // Scale 12000ms timer down to 15ms inside VM so timeout test runs fast
+    const fastSetTimeout = (fn, ms) => setTimeout(fn, ms >= 1000 ? 15 : ms);
+    vm.runInNewContext(
+      bridgeSrc,
+      {
+        window: win,
+        document: doc,
+        CustomEvent: FakeCustomEvent,
+        AbortController,
+        URL,
+        Headers,
+        TextEncoder,
+        atob,
+        Map,
+        Set,
+        WeakMap,
+        Symbol,
+        Promise,
+        Date,
+        Math,
+        JSON,
+        Object,
+        Array,
+        Number,
+        String,
+        Boolean,
+        RegExp,
+        Error,
+        setInterval,
+        clearInterval,
+        setTimeout: fastSetTimeout,
+        clearTimeout,
+      },
+      { filename: 'vest-page-bridge.js' },
+    );
+
+    const primaryTok = `Bearer header.${Buffer.from(JSON.stringify({ sub: 'user-1' })).toString('base64url')}.sig`;
+    // Capture primary session token via passive fetch hook
+    await win.fetch('https://api-gateway.hz.vestmarkets.com/v3/capital/accounts/active', {
+      method: 'GET',
+      headers: { Authorization: primaryTok },
+    });
+
+    const sendReq = (reqId, op, payload = {}) => {
+      win.dispatchEvent(
+        new FakeCustomEvent('vpt:api-request', {
+          detail: JSON.stringify({ reqId, op, nonce, payload }),
+        }),
+      );
+    };
+
+    // 1. Hanging origFetch -> AbortController aborts signal and bridge replies 408 REQUEST_TIMEOUT
+    fetchMode = 'hang';
+    sendReq('req-timeout', 'get-active-accounts');
+    await new Promise((r) => setTimeout(r, 40));
+    const timeoutResp = responses.find((r) => r.reqId === 'req-timeout');
+    assert.ok(timeoutResp, 'Expected 408 timeout response');
+    assert.equal(timeoutResp.ok, false);
+    assert.equal(timeoutResp.status, 408);
+    assert.equal(timeoutResp.data, null);
+    assert.equal(timeoutResp.error, 'REQUEST_TIMEOUT');
+    assert.ok(lastSignal && lastSignal.aborted === true, 'Expected AbortController signal to be aborted on timeout');
+
+    // 2. Primary-session HTTP 401 -> immediately evicts primaryBearerToken & accountTokenCache
+    fetchMode = '401';
+    sendReq('req-401', 'get-active-accounts');
+    await new Promise((r) => setTimeout(r, 15));
+    const unauthResp = responses.find((r) => r.reqId === 'req-401');
+    assert.ok(unauthResp);
+    assert.equal(unauthResp.ok, false);
+    assert.equal(unauthResp.status, 401);
+
+    // Verify session was evicted
+    sendReq('req-status-after-401', 'session-status');
+    await new Promise((r) => setTimeout(r, 15));
+    const statusAfter401 = responses.find((r) => r.reqId === 'req-status-after-401');
+    assert.equal(statusAfter401.ok, true);
+    assert.equal(statusAfter401.data.hasSession, false);
+    assert.equal(statusAfter401.data.hasPrimarySession, false);
+
+    // Subsequent Vest API call re-captures fresh primary session automatically
+    fetchMode = 'ok';
+    await win.fetch('https://api-gateway.hz.vestmarkets.com/v3/capital/accounts/active', {
+      method: 'GET',
+      headers: { Authorization: primaryTok },
+    });
+    sendReq('req-status-recaptured', 'session-status');
+    await new Promise((r) => setTimeout(r, 15));
+    const statusRecaptured = responses.find((r) => r.reqId === 'req-status-recaptured');
+    assert.equal(statusRecaptured.data.hasSession, true);
+    assert.equal(statusRecaptured.data.hasPrimarySession, true);
+  });
+});
