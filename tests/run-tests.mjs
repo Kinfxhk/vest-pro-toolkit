@@ -2228,17 +2228,17 @@ describe('manifest & project hygiene', () => {
     assert.match(bg, /MSG\.checkUpdate/);
   });
 
-  it('version bump consistency across manifests, package.json, popup.html, and constants (1.2.3 / v1.2.3-beta.1)', () => {
+  it('version bump consistency across manifests, package.json, popup.html, and constants (1.2.4 / v1.2.4-beta.1)', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
     const ff = JSON.parse(readFileSync(join(ROOT, 'manifest.firefox.json'), 'utf8'));
     const popupHtml = readFileSync(join(ROOT, 'src/popup/popup.html'), 'utf8');
-    assert.equal(manifest.version, '1.2.3');
-    assert.equal(manifest.version_name, '1.2.3-beta.1 (Public Beta)');
-    assert.equal(ff.version, '1.2.3');
-    assert.equal(pkg.version, '1.2.3');
-    assert.equal(constants.EXT_VERSION, '1.2.3');
-    assert.equal(constants.RELEASE_TAG, 'v1.2.3-beta.1');
-    assert.match(popupHtml, /v1\.2\.3-beta\.1/);
+    assert.equal(manifest.version, '1.2.4');
+    assert.equal(manifest.version_name, '1.2.4-beta.1 (Public Beta)');
+    assert.equal(ff.version, '1.2.4');
+    assert.equal(pkg.version, '1.2.4');
+    assert.equal(constants.EXT_VERSION, '1.2.4');
+    assert.equal(constants.RELEASE_TAG, 'v1.2.4-beta.1');
+    assert.match(popupHtml, /v1\.2\.4-beta\.1/);
     assert.ok(manifest.web_accessible_resources[0].resources.includes('src/content/vest-page-bridge.js'));
     assert.ok(ff.web_accessible_resources[0].resources.includes('src/content/vest-page-bridge.js'));
   });
@@ -4906,6 +4906,450 @@ describe('v1.2.3-beta.1: Final Stability Freeze (Minimalist Defaults + Fixes A/B
       assert.equal(editInput.value, 'MYCODE');
     } finally {
       ctrl3.stop();
+    }
+  });
+});
+
+// ====================================================================== v1.2.4-beta.1: Live Real-Account Verified Polish (Fixes 1–4)
+describe('v1.2.4-beta.1: Live Real-Account Verified Polish (Fixes 1–4)', () => {
+  const REAL_VEST_ACCOUNTS_FIXTURE = {
+    accounts: [
+      {
+        id: '04dfa437-9f3b-5b14-806c-77a290b92207',
+        plan_name: 'Vest Capital Instant Funded | 500',
+        initial_capital: '500.00000000',
+        attempt_index: 16,
+      },
+      {
+        id: '0ac68d81-4421-4c91-9b30-112233445566',
+        plan_name: 'Vest Capital Instant Funded | 500',
+        initial_capital: '500.00000000',
+        attempt_index: 17,
+      },
+      {
+        id: '99aa1122-3344-5566-7788-9900aabbccdd',
+        plan_name: 'Vest Capital 2-Step Evaluation | 10000',
+        initial_capital: '10000.00000000',
+        attempt_index: 3,
+      },
+    ],
+  };
+
+  const REAL_VEST_POSITION_FIXTURE = {
+    positions: [
+      {
+        positionId: '9af68b70-1111-2222-3333-444455556666',
+        accountId: '0ac68d81-4421-4c91-9b30-112233445566',
+        symbol: 'BTC-PERP',
+        side: 'long',
+        quantity: '0.0011',
+        openPrice: '50397.8',
+        pnl: '0',
+        leverage: '25',
+      },
+    ],
+  };
+
+  it('Fix 1: parses real Vest openPrice/quantity/positionId, handles positions:null, preserves 4-decimal qty, and calculates live uPnL from title/ticker prices', () => {
+    // 1. Parse live Vest document.title price
+    const titlePrice = vestLiveAdapter.parseVestTitlePrice('$50,393.35 | BTC | Vest Markets');
+    assert.deepEqual(titlePrice, { symbol: 'BTC-PERP', rawSymbol: 'BTC', price: 50393.35 });
+    assert.equal(vestLiveAdapter.parseVestTitlePrice('Vest Markets'), null);
+
+    // 2. Parse /v3/ticker/24hr payload
+    const tickerPrices = vestLiveAdapter.extractTickerPrices({
+      tickers: [
+        { symbol: 'BTC-PERP', markPrice: '50393.35' },
+        { symbol: 'ETH-PERP', lastPrice: '2850.5' },
+      ],
+    });
+    assert.equal(tickerPrices['BTC-PERP'], 50393.35);
+    assert.equal(tickerPrices['ETH-PERP'], 2850.5);
+
+    // 3. Normalize real Vest position fixture with openPrice, quantity: "0.0011", pnl: "0"
+    const rows = vestLiveAdapter.normalizeVestAccountsAndPositions(
+      REAL_VEST_ACCOUNTS_FIXTURE,
+      REAL_VEST_POSITION_FIXTURE,
+      { masterAccountId: 'master', followers: [] },
+      { 'BTC-PERP': titlePrice.price },
+    );
+    assert.equal(rows.length, 3);
+    const openRow = rows.find((r) => r.accountId === '0ac68d81-4421-4c91-9b30-112233445566');
+    assert.ok(openRow);
+    assert.equal(openRow.side, 'long');
+    assert.equal(openRow.qty, 0.0011);
+    assert.equal(format.fmtQty(openRow.qty, 4), '0.0011');
+    assert.equal(openRow.entryPrice, 50397.8);
+    assert.equal(openRow.markPrice, 50393.35);
+    assert.equal(openRow.positionId, '9af68b70-1111-2222-3333-444455556666');
+    // Live uPnL = (50393.35 - 50397.8) * 0.0011 * 1 = -0.004895
+    near(openRow.unrealizedPnlUsd, (50393.35 - 50397.8) * 0.0011);
+
+    // 4. Short position live uPnL reverses sign properly
+    const shortRows = vestLiveAdapter.normalizeVestAccountsAndPositions(
+      REAL_VEST_ACCOUNTS_FIXTURE,
+      {
+        positions: [
+          {
+            positionId: 'short-pos-1',
+            accountId: '04dfa437-9f3b-5b14-806c-77a290b92207',
+            symbol: 'BTC-PERP',
+            side: 'short',
+            quantity: '0.0011',
+            openPrice: '50397.8',
+            pnl: '0',
+          },
+        ],
+      },
+      {},
+      { 'BTC-PERP': 50393.35 },
+    );
+    near(shortRows[0].unrealizedPnlUsd, (50397.8 - 50393.35) * 0.0011);
+
+    // 5. Real Vest empty response { positions: null } degrades cleanly to flat accounts
+    const nullPosRows = vestLiveAdapter.normalizeVestAccountsAndPositions(
+      REAL_VEST_ACCOUNTS_FIXTURE,
+      { positions: null },
+      {},
+    );
+    assert.equal(nullPosRows.length, 3);
+    assert.ok(nullPosRows.every((r) => r.side === 'flat' && r.qty === 0 && r.unrealizedPnlUsd === 0));
+
+    // 6. Copy Monitor formats qty with 4 decimals and shows LIVE footer badge instead of Sample Preview when live data fetched
+    const cmSrc = readFileSync(join(ROOT, 'src/content/copy-monitor.js'), 'utf8');
+    assert.match(cmSrc, /fmtQty\(acc\.qty,\s*4\)/);
+    assert.match(cmSrc, /cm\.liveFooterBadge/);
+    assert.ok(i18n.t('zh-HK', 'cm.liveFooterBadge') === 'LIVE 實盤同步');
+  });
+
+  it('Fix 2: per-account fetchOpenedPositions(accountId) routes via POST /v3/auth/account-token, parallel polling merges all accounts, and follower resolver sees real positions', async () => {
+    // 1. VM test of vest-page-bridge.js verifying fetchOpenedPositions(accountId) routes via POST /v3/auth/account-token
+    const bridgeSrc = readFileSync(join(ROOT, 'src/content/vest-page-bridge.js'), 'utf8');
+    const nonce = '11223344556677881122334455667788';
+    const listeners = new Map();
+    const fetchLog = [];
+    class FakeCustomEvent {
+      constructor(type, init = {}) {
+        this.type = type;
+        this.detail = init.detail;
+      }
+    }
+    const primaryTok = `Bearer ${Buffer.from('{"alg":"HS256"}').toString('base64url')}.${Buffer.from('{"userId":"u1"}').toString('base64url')}.sig`;
+    const subTokA = `Bearer ${Buffer.from('{"alg":"HS256"}').toString('base64url')}.${Buffer.from('{"accountId":"04dfa437-9f3b-5b14-806c-77a290b92207"}').toString('base64url')}.sigA`;
+    const subTokB = `Bearer ${Buffer.from('{"alg":"HS256"}').toString('base64url')}.${Buffer.from('{"accountId":"0ac68d81-4421-4c91-9b30-112233445566"}').toString('base64url')}.sigB`;
+
+    const win = {
+      location: { origin: 'https://next.vestmarkets.com', pathname: '/trade/BTC-PERP' },
+      history: { pushState() {}, replaceState() {} },
+      fetch: async (url, init = {}) => {
+        const u = new URL(String(url));
+        const method = String(init.method || 'GET').toUpperCase();
+        const auth = init.headers?.Authorization || init.headers?.authorization || '';
+        const body = init.body ? JSON.parse(init.body) : null;
+        fetchLog.push({ path: u.pathname, method, auth, body });
+
+        if (u.pathname === '/v3/auth/account-token') {
+          const tok = body.accountId === '0ac68d81-4421-4c91-9b30-112233445566' ? subTokB : subTokA;
+          const jsonStr = JSON.stringify({ token: tok });
+          return { ok: true, status: 200, clone() { return this; }, async json() { return JSON.parse(jsonStr); }, async text() { return jsonStr; } };
+        }
+        if (u.pathname === '/v3/positions/opened') {
+          const payload = auth === subTokB ? REAL_VEST_POSITION_FIXTURE : { positions: null };
+          const jsonStr = JSON.stringify(payload);
+          return { ok: true, status: 200, clone() { return this; }, async json() { return payload; }, async text() { return jsonStr; } };
+        }
+        const empty = JSON.stringify(REAL_VEST_ACCOUNTS_FIXTURE);
+        return { ok: true, status: 200, clone() { return this; }, async json() { return REAL_VEST_ACCOUNTS_FIXTURE; }, async text() { return empty; } };
+      },
+      CustomEvent: FakeCustomEvent,
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        listeners.get(type)?.delete(fn);
+      },
+      dispatchEvent(ev) {
+        for (const fn of [...(listeners.get(ev.type) || [])]) fn(ev);
+        return true;
+      },
+    };
+    win.window = win;
+    const doc = {
+      documentElement: { dataset: {} },
+      currentScript: { dataset: { vptNonce: nonce }, removeAttribute() {} },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+    vm.runInNewContext(bridgeSrc, {
+      window: win, document: doc, CustomEvent: FakeCustomEvent, URL, Headers, TextEncoder, atob,
+      Map, Set, WeakMap, Symbol, Promise, Date, Math, JSON, Object, Array, Number, String, Boolean, RegExp, Error,
+      setInterval, clearInterval, setTimeout, clearTimeout,
+    }, { filename: 'vest-page-bridge.js' });
+
+    const prevCE = globalThis.CustomEvent;
+    globalThis.CustomEvent = FakeCustomEvent;
+    try {
+      // Seed primary session via passive fetch interception
+      await win.fetch('https://api-gateway.hz.vestmarkets.com/v3/capital/accounts/active', {
+        method: 'GET',
+        headers: { Authorization: primaryTok },
+      });
+
+      const transport = vestLiveAdapter.createBridgeTransport({ target: win, timeoutMs: 1000, nonce });
+      const liveAdapter = vestLiveAdapter.createVestLiveAdapter({ transport });
+
+      // Parallel polling across all active accounts (including one with positions: null and one with BTC-PERP)
+      const merged = await vestLiveAdapter.fetchAllAccountsPositions(liveAdapter, REAL_VEST_ACCOUNTS_FIXTURE);
+      assert.equal(merged.length, 1);
+      assert.equal(merged[0].accountId, '0ac68d81-4421-4c91-9b30-112233445566');
+      assert.equal(merged[0].openPrice, '50397.8');
+      assert.equal(merged[0].quantity, '0.0011');
+
+      // Verify POST /v3/auth/account-token was called with each accountId and GET /v3/positions/opened used sub-account JWT
+      const tokenExchanges = fetchLog.filter((c) => c.path === '/v3/auth/account-token').map((c) => c.body?.accountId);
+      assert.ok(tokenExchanges.includes('04dfa437-9f3b-5b14-806c-77a290b92207'));
+      assert.ok(tokenExchanges.includes('0ac68d81-4421-4c91-9b30-112233445566'));
+      const openedCalls = fetchLog.filter((c) => c.path === '/v3/positions/opened');
+      assert.ok(openedCalls.some((c) => c.auth === subTokB));
+      assert.ok(openedCalls.some((c) => c.auth === subTokA));
+
+      // Follower resolver directly queries follower's accountId and finds its real BTC-PERP position
+      const resolveFollower = vestLiveAdapter.createFollowerPositionResolver(liveAdapter);
+      const found = await resolveFollower({
+        accountId: '0ac68d81-4421-4c91-9b30-112233445566',
+        symbol: 'BTC-PERP',
+        side: 'long',
+        action: 'close',
+      });
+      assert.ok(found);
+      assert.equal(found.positionId, '9af68b70-1111-2222-3333-444455556666');
+      assert.equal(found.qty, 0.0011);
+      assert.equal(found.entryPrice, 50397.8);
+
+      const missing = await resolveFollower({
+        accountId: '04dfa437-9f3b-5b14-806c-77a290b92207',
+        symbol: 'BTC-PERP',
+        side: 'long',
+        action: 'close',
+      });
+      assert.equal(missing, null);
+
+      vestLiveAdapter.dispatchBridgeTeardown({ target: win, doc, nonce });
+    } finally {
+      globalThis.CustomEvent = prevCE;
+    }
+  });
+
+  it('Fix 3: formats human-readable Vest account labels, auto-detects active Master account, syncs copier followers, and maintains 6-locale i18n parity', () => {
+    // 1. Human-readable label from exact real Vest active account item
+    assert.equal(
+      vestLiveAdapter.formatVestAccountLabel(REAL_VEST_ACCOUNTS_FIXTURE.accounts[0]),
+      'Account 16 ($500)',
+    );
+    assert.equal(
+      vestLiveAdapter.formatVestAccountLabel(REAL_VEST_ACCOUNTS_FIXTURE.accounts[2]),
+      'Account 3 ($10K)',
+    );
+    assert.equal(
+      vestLiveAdapter.formatVestAccountLabel({ id: '04dfa437-9f3b-5b14-806c-77a290b92207' }),
+      'Account (04df)',
+    );
+
+    // 2. Auto-detect active account as Master when masterAccountId is empty or default 'master'
+    const autoMasterRows = vestLiveAdapter.normalizeVestAccountsAndPositions(
+      REAL_VEST_ACCOUNTS_FIXTURE,
+      REAL_VEST_POSITION_FIXTURE,
+      { masterAccountId: 'master', followers: [] },
+      { livePricesBySymbol: { 'BTC-PERP': 50393.35 }, activeAccountId: '0ac68d81-4421-4c91-9b30-112233445566' },
+    );
+    assert.equal(autoMasterRows[0].name, 'Account 16 ($500)');
+    assert.equal(autoMasterRows[0].role, 'follower');
+    assert.equal(autoMasterRows[1].name, 'Account 17 ($500)');
+    assert.equal(autoMasterRows[1].role, 'master');
+    assert.equal(autoMasterRows[2].name, 'Account 3 ($10K)');
+    assert.equal(autoMasterRows[2].role, 'follower');
+
+    // 3. 1-Click "Load My Vest Accounts" builder sets active account as Master & populates all other real accounts
+    const synced = vestLiveAdapter.buildSyncedCopierAccountsPatch(REAL_VEST_ACCOUNTS_FIXTURE, {
+      activeAccountId: '04dfa437-9f3b-5b14-806c-77a290b92207',
+      currentCopier: settingsMod.DEFAULT_COPIER,
+    });
+    assert.ok(synced);
+    assert.equal(synced.masterAccountId, '04dfa437-9f3b-5b14-806c-77a290b92207');
+    assert.equal(synced.masterLabel, 'Account 16 ($500)');
+    assert.equal(synced.masterEquity, 500);
+    assert.equal(synced.followers.length, 2);
+    assert.equal(synced.followers[0].accountId, '0ac68d81-4421-4c91-9b30-112233445566');
+    assert.equal(synced.followers[0].label, 'Account 17 ($500)');
+    assert.equal(synced.followers[0].enabled, true);
+    assert.equal(synced.followers[0].sizingMode, 'multiplier');
+    assert.equal(synced.followers[0].multiplier, 1);
+    assert.equal(synced.followers[0].equity, 500);
+    assert.equal(synced.followers[1].accountId, '99aa1122-3344-5566-7788-9900aabbccdd');
+    assert.equal(synced.followers[1].equity, 10000);
+    // Dummy 'follower-1' placeholder is completely replaced
+    assert.ok(!synced.followers.some((f) => f.accountId === 'follower-1'));
+
+    // sanitizeFollower preserves human-readable label
+    const sanitized = settingsMod.sanitizeFollower(synced.followers[0], 0);
+    assert.equal(sanitized.label, 'Account 17 ($500)');
+
+    // 4. 6-locale i18n parity for all new Fix 1 & Fix 3 keys
+    const newKeys = [
+      'cm.liveFooterBadge',
+      'cp.masterAccount',
+      'cp.loadVestAccounts',
+      'cp.loadingAccounts',
+      'cp.loadedAccountsToast',
+      'cp.loadAccountsNoSession',
+      'cp.loadAccountsEmpty',
+      'cp.loadAccountsFailed',
+    ];
+    for (const loc of i18n.SUPPORTED_LOCALES) {
+      for (const k of newKeys) {
+        assert.ok(i18n.MESSAGES[loc][k], `Missing i18n key ${k} for locale ${loc}`);
+      }
+    }
+  });
+
+  it('Fix 4: discoverTradingView() hooks window[tvIframe.id].datafeed and tvIframe.contentWindow.tradingViewApi FIRST before generic fallbacks', async () => {
+    const bridgeSrc = readFileSync(join(ROOT, 'src/content/vest-page-bridge.js'), 'utf8');
+    const nonce = 'abcdef0123456789abcdef0123456789';
+    const listeners = new Map();
+    class FakeCustomEvent {
+      constructor(type, init = {}) {
+        this.type = type;
+        this.detail = init.detail;
+      }
+    }
+
+    // Track execution shapes & position line calls on the verified tradingViewApi.activeChart()
+    const createdShapes = [];
+    const lineColorCalls = [];
+    let refreshMarksCalls = 0;
+    const mockPositionLine = {
+      setBodyBackgroundColor(c) { lineColorCalls.push(['body', c]); return this; },
+      setLineColor(c) { lineColorCalls.push(['line', c]); return this; },
+      setLineLength() { return this; },
+      remove() {},
+    };
+    const mockChart = {
+      createPositionLine() { return mockPositionLine; },
+      createOrderLine() { return mockPositionLine; },
+      createExecutionShape() {
+        const s = {
+          setDirection(v) { this.direction = v; return this; },
+          setTime(v) { this.time = v; return this; },
+          setPrice(v) { this.price = v; return this; },
+          setArrowColor(v) { this.arrowColor = v; return this; },
+          setTextColor(v) { this.textColor = v; return this; },
+          setFont(v) { this.font = v; return this; },
+          setText(v) { this.text = v; return this; },
+          setArrowHeight(v) { this.arrowHeight = v; return this; },
+          setArrowSpacing(v) { this.arrowSpacing = v; return this; },
+          setTooltip(v) { this.tooltip = v; return this; },
+          remove() { this.removed = true; },
+        };
+        createdShapes.push(s);
+        return s;
+      },
+      refreshMarks() { refreshMarksCalls += 1; },
+    };
+
+    // Place >450 dummy keys on iframe contentWindow BEFORE tradingViewApi so a generic 400-key scan would miss it!
+    const iframeCw = { document: {} };
+    for (let i = 0; i < 450; i += 1) {
+      iframeCw[`dummy_${i}`] = i;
+    }
+    iframeCw.tradingViewApi = {
+      activeChart: () => mockChart,
+    };
+
+    const tvIframe = {
+      id: 'tradingview_b4f19',
+      contentWindow: iframeCw,
+    };
+
+    // Real Vest datafeed lives at window[tvIframe.id].datafeed (not top-level window.datafeed!)
+    const vestDatafeed = {
+      getMarks(_sym, _from, _to, cb) {
+        cb([{ id: 'm1', time: 1700000000, label: 'B', text: 'Bought BTC-PERP at $50,397.8' }]);
+      },
+    };
+
+    const win = {
+      location: { origin: 'https://next.vestmarkets.com', pathname: '/trade/BTC-PERP' },
+      history: { pushState() {}, replaceState() {} },
+      fetch: async () => ({ ok: true, status: 200, clone() { return this; }, async text() { return '{}'; } }),
+      CustomEvent: FakeCustomEvent,
+      tradingview_b4f19: { datafeed: vestDatafeed },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        listeners.get(type)?.delete(fn);
+      },
+      dispatchEvent(ev) {
+        for (const fn of [...(listeners.get(ev.type) || [])]) fn(ev);
+        return true;
+      },
+    };
+    win.window = win;
+    const doc = {
+      documentElement: { dataset: {} },
+      currentScript: { dataset: { vptNonce: nonce }, removeAttribute() {} },
+      querySelector: (sel) => (sel === 'iframe[id^="tradingview_"]' ? tvIframe : null),
+      querySelectorAll: (sel) => (sel === 'iframe[id^="tradingview_"]' ? [tvIframe] : []),
+    };
+
+    vm.runInNewContext(bridgeSrc, {
+      window: win, document: doc, CustomEvent: FakeCustomEvent, URL, Headers, TextEncoder, atob,
+      Map, Set, WeakMap, Symbol, Promise, Date, Math, JSON, Object, Array, Number, String, Boolean, RegExp, Error,
+      setInterval, clearInterval, setTimeout, clearTimeout,
+    }, { filename: 'vest-page-bridge.js' });
+
+    const prevCE = globalThis.CustomEvent;
+    globalThis.CustomEvent = FakeCustomEvent;
+    try {
+      // Enable Chart Visuals via authenticated command -> triggers discoverTradingView()
+      win.dispatchEvent(
+        new FakeCustomEvent('vpt:chart-visuals', {
+          detail: JSON.stringify({
+            nonce,
+            enabled: true,
+            config: { markerStyle: 'arrow_price', showExecPrice: true, positionOpacity: 0.35, lineOpacity: 0.45 },
+          }),
+        }),
+      );
+
+      // 1. Bridge immediately reports chartHookAttached === true
+      const transport = vestLiveAdapter.createBridgeTransport({ target: win, timeoutMs: 1000, nonce });
+      const status = await transport({ op: 'session-status' });
+      assert.equal(status.ok, true);
+      assert.equal(status.data.chartHookAttached, true);
+
+      // 2. window[tvIframe.id].datafeed.getMarks is wrapped and converts marks to arrow execution shapes
+      let deliveredMarks = null;
+      vestDatafeed.getMarks({ name: 'BTC-PERP' }, 0, 2e9, (m) => { deliveredMarks = m; }, '15');
+      assert.deepEqual([...deliveredMarks], []);
+      assert.equal(createdShapes.length, 1);
+      assert.equal(createdShapes[0].direction, 'buy');
+      assert.equal(createdShapes[0].price, 50397.8);
+      assert.equal(createdShapes[0].text, '50,397.8');
+
+      // 3. tvIframe.contentWindow.tradingViewApi.activeChart().createPositionLine is wrapped & fades colors
+      const posLine = iframeCw.tradingViewApi.activeChart().createPositionLine();
+      posLine.setBodyBackgroundColor('#22c55e');
+      posLine.setLineColor('#22c55e');
+      assert.equal(lineColorCalls[0][1], 'rgba(34, 197, 94, 0.35)');
+      assert.equal(lineColorCalls[1][1], 'rgba(34, 197, 94, 0.45)');
+      assert.ok(refreshMarksCalls >= 1);
+
+      vestLiveAdapter.dispatchBridgeTeardown({ target: win, doc, nonce });
+    } finally {
+      globalThis.CustomEvent = prevCE;
     }
   });
 });

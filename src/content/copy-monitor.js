@@ -15,12 +15,19 @@ import {
 } from '../shared/copy-monitor-state.js';
 import { h, debounce, showToast } from './dom-utils.js';
 import { clampHudPosition } from './risk-panel.js';
-import { normalizeVestAccountsAndPositions } from './vest-live-adapter.js';
+import { readVestActiveAccountFromStorage } from './account-lock.js';
+import {
+  normalizeVestAccountsAndPositions,
+  fetchAllAccountsPositions,
+  parseVestTitlePrice,
+  extractTickerPrices,
+} from './vest-live-adapter.js';
 
 const DRAG_THRESHOLD_PX = 4;
 const CONFIRM_TIMEOUT_MS = 4000;
 const BASE_POLL_MS = 5000;
 const MAX_POLL_BACKOFF_MS = 30000;
+const TICKER_CACHE_TTL_MS = 15000;
 
 /**
  * Create the floating Trade Copy Monitor controller.
@@ -40,6 +47,8 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
   let pollInFlight = false;
   let consecutiveErrors = 0;
   let expandedGuards = new Set(); // accountIds with guard config drawer open
+  let cachedTickerPrices = {};
+  let lastTickerFetchAt = 0;
 
   // 2-click safety confirm state (4s auto-reset)
   let flattenArmed = false;
@@ -96,15 +105,22 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
     }, delayMs);
   }
 
+  function buildLivePricesMap() {
+    const prices = { ...cachedTickerPrices };
+    const titleInfo = parseVestTitlePrice(globalThis.document?.title || '');
+    if (titleInfo && titleInfo.price > 0) {
+      if (titleInfo.symbol) prices[titleInfo.symbol] = titleInfo.price;
+      if (titleInfo.rawSymbol) prices[titleInfo.rawSymbol] = titleInfo.price;
+    }
+    return prices;
+  }
+
   async function pollLiveData() {
     if (pollInFlight || !root || !liveAdapter || !isLiveRequested()) return;
     if (globalThis.document?.hidden) return;
     pollInFlight = true;
     try {
-      const [acctRes, posRes] = await Promise.all([
-        liveAdapter.fetchActiveAccounts(),
-        liveAdapter.fetchOpenedPositions(),
-      ]);
+      const acctRes = await liveAdapter.fetchActiveAccounts();
 
       if (acctRes?.status === 401 || acctRes?.error === 'NO_VEST_SESSION') {
         liveConnected = false;
@@ -126,7 +142,31 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
       liveConnected = true;
       setHasSession(true);
 
-      const normalized = normalizeVestAccountsAndPositions(acctRes.data, posRes?.ok ? posRes.data : [], settings.copier);
+      const now = Date.now();
+      const shouldRefreshTicker =
+        typeof liveAdapter.fetchTicker24hr === 'function' && now - lastTickerFetchAt >= TICKER_CACHE_TTL_MS;
+
+      const [mergedPositions, tickerRes] = await Promise.all([
+        fetchAllAccountsPositions(liveAdapter, acctRes.data, { maxAccounts: 8 }),
+        shouldRefreshTicker ? liveAdapter.fetchTicker24hr().catch(() => null) : Promise.resolve(null),
+      ]);
+
+      if (tickerRes?.ok && tickerRes.data) {
+        const extracted = extractTickerPrices(tickerRes.data);
+        if (Object.keys(extracted).length > 0) {
+          cachedTickerPrices = extracted;
+          lastTickerFetchAt = now;
+        }
+      }
+
+      const livePricesBySymbol = buildLivePricesMap();
+      const activeAccountId = readVestActiveAccountFromStorage()?.accountId || '';
+      const normalized = normalizeVestAccountsAndPositions(
+        acctRes.data,
+        mergedPositions,
+        settings.copier,
+        { livePricesBySymbol, activeAccountId },
+      );
       if (normalized.length > 0) {
         liveAccounts = normalized;
         hasFetchedLiveData = true;
@@ -474,7 +514,7 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
     const roleCls = acc.role === 'master' ? 'vpt-cm-role-master' : 'vpt-cm-role-follower';
 
     const symShort = acc.displaySymbol || acc.symbol || '';
-    const posText = acc.isOpen ? `${symShort} × ${fmtQty(acc.qty, 2)}` : '—';
+    const posText = acc.isOpen ? `${symShort} × ${fmtQty(acc.qty, 4)}` : '—';
 
     // Protection state badge
     let stateBadge;
@@ -532,11 +572,12 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
       tr('cm.guard'),
     );
 
+    const entryDecimals = acc.entryPrice >= 100 ? 2 : 4;
     const detailLine = h(
       'div',
       { class: 'vpt-cm-meta' },
       acc.isOpen
-        ? `${tr('cm.entry')} ${fmtNum(acc.entryPrice, 1)}${acc.stopPrice ? ` · ${tr('cm.stop')} ${fmtNum(acc.stopPrice, 1)}` : ''}`
+        ? `${tr('cm.entry')} ${fmtNum(acc.entryPrice, entryDecimals)}${acc.stopPrice ? ` · ${tr('cm.stop')} ${fmtNum(acc.stopPrice, entryDecimals)}` : ''}`
         : `${tr('cm.dailyPnl')} ${fmtUsd(acc.guard.effectiveDailyPnl, { sign: true })}`,
     );
 
@@ -720,32 +761,44 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
 
     const rowsEl = h('div', { class: 'vpt-cm-rows' }, ...summary.accounts.map(renderAccountRow));
 
-    const sampleBox = h('input', { type: 'checkbox' });
-    sampleBox.checked = isSamplePreview();
-    sampleBox.disabled = isLiveConnected() && hasFetchedLiveData;
-    sampleBox.addEventListener('change', () => {
-      saveSettings({ copyMonitorSamplePreview: sampleBox.checked });
-    });
+    let footerLeft;
+    let sampleResetBtn = null;
+    if (hasFetchedLiveData && isLiveConnected()) {
+      footerLeft = h(
+        'span',
+        { class: 'vpt-cm-live-badge' },
+        h('span', { class: 'vpt-cm-sync-dot vpt-cm-dot-live' }),
+        h('span', {}, tr('cm.liveFooterBadge')),
+      );
+    } else {
+      const sampleBox = h('input', { type: 'checkbox' });
+      sampleBox.checked = isSamplePreview();
+      sampleBox.addEventListener('change', () => {
+        saveSettings({ copyMonitorSamplePreview: sampleBox.checked });
+      });
+      footerLeft = h('label', { class: 'vpt-check' }, sampleBox, h('span', {}, tr('cm.sampleToggle')));
+      if (isSamplePreview()) {
+        sampleResetBtn = h(
+          'button',
+          {
+            type: 'button',
+            class: 'vpt-btn vpt-btn-ghost vpt-btn-xs',
+            onClick: () => {
+              sampleAccounts = createSampleMonitorAccounts();
+              clearConfirmTimers();
+              render();
+            },
+          },
+          tr('cm.sampleReset'),
+        );
+      }
+    }
 
     const footer = h(
       'div',
       { class: 'vpt-cm-footer' },
-      h('label', { class: 'vpt-check' }, sampleBox, h('span', {}, tr('cm.sampleToggle'))),
-      isSamplePreview()
-        ? h(
-            'button',
-            {
-              type: 'button',
-              class: 'vpt-btn vpt-btn-ghost vpt-btn-xs',
-              onClick: () => {
-                sampleAccounts = createSampleMonitorAccounts();
-                clearConfirmTimers();
-                render();
-              },
-            },
-            tr('cm.sampleReset'),
-          )
-        : null,
+      footerLeft,
+      sampleResetBtn,
       h('span', { class: 'vpt-spacer' }),
       h('span', { class: 'vpt-cm-foot-cnt' }, tr('cm.accountsCount', { n: summary.accountCount })),
     );

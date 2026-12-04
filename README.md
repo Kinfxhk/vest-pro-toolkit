@@ -7,28 +7,28 @@
 **免費、開源、零遙測的 Vest Markets 多功能交易助手與中文跟單監控套件**
 *Free, Open-Source, Zero-Telemetry Multi-Language Toolkit & Copy Monitor for [Vest Markets](https://next.vestmarkets.com/)*
 
-`Public Beta v1.2.3-beta.1` · `Chrome & Firefox Manifest V3` · `MIT License` · `Zero Telemetry` · `205/205 Tests Passing` · `Minimalist Defaults` · `Chart Visuals` · `Vest Native Theme` · `Workspaces & Account Lock` · `Zero-Risk Partner Codes` · `6 Locales`
+`Public Beta v1.2.4-beta.1` · `Chrome & Firefox Manifest V3` · `MIT License` · `Zero Telemetry` · `209/209 Tests Passing` · `Live Real-Account Verified` · `Minimalist Defaults` · `Chart Visuals` · `Vest Native Theme` · `Workspaces & Account Lock` · `Zero-Risk Partner Codes` · `6 Locales`
 
 </div>
 
 ---
 
-> **公測版本聲明｜Public Beta Notice（v1.2.3-beta.1）**
-> 本版本為 **v1.2.3-beta.1 最終穩定凍結公測版（Final Stability Freeze Release）**，採用**極簡預設介面**（預設僅開啟核心功能：跟單交易、獨立跟單監控、圖表視覺優化、透明 `LQKINFX` 支持碼套用與還原、唯讀新版本提醒、彈窗與設定內合作平台優惠碼卡片；風險計算器、紅色新聞、介面翻譯、公告翻譯、自選組合、Auto-BE、Workspaces、賬戶鎖定及 UI 微調皆預設關閉，隨時可於膠囊／設定／彈窗開啟並自動儲存於本機），並完成最終 4 項精準穩定性修復：杜絕實盤範圍洩漏（Auto-BE 與 Trade Copier 引擎與 UI 徽章 1:1 嚴格對齊）、修復空單 `reduce` 缺省方向解析、主賬戶過濾採 fail-closed（未知賬戶安全跳過）、以及翻譯器 `WeakRef` 去重、出站橋接事件移除 `nonce` 與結帳 `Undo`/手動編輯 `sessionStorage` 持久化保護。
+> **公測版本聲明｜Public Beta Notice（v1.2.4-beta.1）**
+> 本版本為 **v1.2.4-beta.1 實盤多賬戶驗證優化版（Live Real-Account Verified Polish）**，針對 `next.vestmarkets.com` 上 4 個真實 Vest Funded／Evaluation 賬戶實測發現的 5 項實盤問題完成精準修復：完整解析 Vest `/v3/positions/opened` 實盤欄位（`openPrice`、`quantity` 保留 4 位小數如 `0.0011`、空倉 `positions: null` 及以頁面即時價／`/v3/ticker/24hr` 計算實時 uPnL）、修正實盤同步後的 Copy Monitor 頁腳狀態徽章（顯示 **`LIVE 實盤同步`**）、實作多賬戶並行按賬戶輪詢（每賬戶透過 `POST /v3/auth/account-token` 查詢 `/v3/positions/opened`，並讓跟隨者 `close`/`reduce`/`append` 直接讀取自身真實倉位）、以可讀標籤（如 `#16 Instant $500 (04df)`）取代 36 字元 UUID、自動偵測目前活躍賬戶為 Master 並新增一鍵 **「自動載入我的 Vest 賬戶」** 按鈕，以及直接掛接實測驗證的 Vest TradingView 路徑（`window[tvIframe.id]?.datafeed` 與 `tvIframe.contentWindow?.tradingViewApi`）。
 >
-> *This is **v1.2.3-beta.1 Final Stability Freeze Public Beta** by **KINFX / Propfirms Drama** (codename Project Usurper). Introduces **Minimalist Default Feature Flags** (only core features ON by default: Trade Copier, Copy Monitor, Chart Visuals, transparent Vest `LQKINFX` Coupon Swap w/ Undo, read-only Update Notifier, and Partner Codes inside Popup/Settings; optional widgets start OFF until user enables them in Capsule/Settings/Popup, persisted in `chrome.storage.local`) plus 4 final precision stability fixes: explicit 1:1 per-module live scoping (zero UI/engine mismatch), short-position `reduce` copy fix when `side` is omitted, fail-closed master-only filtering (`unknown_account`), and translator `WeakRef` deduplication + outbound bridge `nonce` stripping + `vpt_coupon_declined` session persistence across React remounts.*
+> *This is **v1.2.4-beta.1 Live Real-Account Verified Polish** by **KINFX / Propfirms Drama** (codename Project Usurper). Ships 5 real-device verified fixes tested live on `next.vestmarkets.com` across 4 real Vest funded/evaluation accounts: real `/v3/positions/opened` schema (`openPrice`, 4-decimal `quantity`, `positions: null`, live uPnL from `document.title` + `/v3/ticker/24hr`), accurate `LIVE Synced` Copy Monitor footer badge, parallel per-account `/v3/positions/opened` polling via `POST /v3/auth/account-token` + per-follower position resolution, human-readable account labels (e.g. `#16 Instant $500 (04df)`), active-account auto-Master detection, 1-click "Load My Vest Accounts" in Trade Copier, and deterministic TradingView Chart Visuals attachment via `window[tvIframe.id]?.datafeed` and `tvIframe.contentWindow?.tradingViewApi`.*
 
 ---
 
 ## 快速下載與安裝 / Quick Download & Install（1 分鐘完成）
 
 ### ⬇️ 第一步：直接下載插件套件（Chrome ZIP / Firefox XPI）
-- 👉 **[一鍵下載 Chrome 公測版 ZIP（vest-pro-toolkit-v1.2.3-beta.1-chrome.zip）](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.2.3-beta.1/vest-pro-toolkit-v1.2.3-beta.1-chrome.zip)**
-- 👉 **[一鍵下載 Firefox 公測版 XPI（vest-pro-toolkit-v1.2.3-beta.1-firefox.xpi）](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.2.3-beta.1/vest-pro-toolkit-v1.2.3-beta.1-firefox.xpi)**
-*(或前往 [Releases 頁面](https://github.com/Kinfxhk/vest-pro-toolkit/releases/tag/v1.2.3-beta.1) 下載；右鍵點擊連結選「另存連結為…」即可直接保存。)*
+- 👉 **[一鍵下載 Chrome 公測版 ZIP（vest-pro-toolkit-v1.2.4-beta.1-chrome.zip）](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.2.4-beta.1/vest-pro-toolkit-v1.2.4-beta.1-chrome.zip)**
+- 👉 **[一鍵下載 Firefox 公測版 XPI（vest-pro-toolkit-v1.2.4-beta.1-firefox.xpi）](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.2.4-beta.1/vest-pro-toolkit-v1.2.4-beta.1-firefox.xpi)**
+*(或前往 [Releases 頁面](https://github.com/Kinfxhk/vest-pro-toolkit/releases/tag/v1.2.4-beta.1) 下載；右鍵點擊連結選「另存連結為…」即可直接保存。)*
 
 ### 🧩 第二步：載入到 Chrome / Brave / Edge
-1. **解壓縮**剛下載的 `vest-pro-toolkit-v1.2.3-beta.1-chrome.zip`（Mac 雙擊 / Windows 右鍵「全部解壓縮」），會出現一個叫 **`vest-pro-toolkit-chrome`** 的資料夾（裡面只有插件檔案，已幫你整理好）。
+1. **解壓縮**剛下載的 `vest-pro-toolkit-v1.2.4-beta.1-chrome.zip`（Mac 雙擊 / Windows 右鍵「全部解壓縮」），會出現一個叫 **`vest-pro-toolkit-chrome`** 的資料夾（裡面只有插件檔案，已幫你整理好）。
 2. 在瀏覽器網址列輸入 **`chrome://extensions`** 並按 Enter。
 3. 打開頁面右上角的 **「開發人員模式（Developer mode）」** 開關。
 4. 點擊左上角的 **「載入未封裝項目（Load unpacked）」**，直接選取剛才解壓出來的整個 **`vest-pro-toolkit-chrome`** 資料夾（不用再點進子資料夾）→ 按「選取」。
@@ -37,7 +37,7 @@
    - **「先看一下（安全模擬模式）/ Preview First (Dry-Run Mode)」**：啟用所有介面、計算器、翻譯、自選與紅色新聞功能，跟單與自動保本維持安全模擬模式，隨時可一鍵切換為實盤。
    - **「暫時退出 / Decline & Exit」**：關閉彈窗，本次不啟用任何功能（隨時可由彈窗或右下角膠囊重新開啟）。
 
-> *Quick English Install (Chrome/Brave/Edge): Download [`vest-pro-toolkit-v1.2.3-beta.1-chrome.zip`](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.2.3-beta.1/vest-pro-toolkit-v1.2.3-beta.1-chrome.zip) → unzip to get `vest-pro-toolkit-chrome/` → open `chrome://extensions` → toggle **Developer mode** ON → click **Load unpacked** and select `vest-pro-toolkit-chrome/` → visit `next.vestmarkets.com` and choose **Accept & Enable Live**, **Preview First (Dry-Run Mode)**, or **Decline & Exit**. For **Firefox 121+**, download [`vest-pro-toolkit-v1.2.3-beta.1-firefox.xpi`](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.2.3-beta.1/vest-pro-toolkit-v1.2.3-beta.1-firefox.xpi) or see the Firefox installation section below.*
+> *Quick English Install (Chrome/Brave/Edge): Download [`vest-pro-toolkit-v1.2.4-beta.1-chrome.zip`](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.2.4-beta.1/vest-pro-toolkit-v1.2.4-beta.1-chrome.zip) → unzip to get `vest-pro-toolkit-chrome/` → open `chrome://extensions` → toggle **Developer mode** ON → click **Load unpacked** and select `vest-pro-toolkit-chrome/` → visit `next.vestmarkets.com` and choose **Accept & Enable Live**, **Preview First (Dry-Run Mode)**, or **Decline & Exit**. For **Firefox 121+**, download [`vest-pro-toolkit-v1.2.4-beta.1-firefox.xpi`](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.2.4-beta.1/vest-pro-toolkit-v1.2.4-beta.1-firefox.xpi) or see the Firefox installation section below.*
 
 ---
 
@@ -94,7 +94,7 @@ An open-source Chrome & Firefox WebExtension (Manifest V3) for [Vest Markets](ht
 
 > *註：同類工具 A 代表主流閉源瀏覽器跟單擴充，同類工具 B 代表常見收費／社群跟單腳本；下表僅以常見公開功能形態作一般參考，實際規格以各工具最新發佈為準。*
 
-| 功能項目 / Feature | **Vest Pro Toolkit**<br>(`v1.2.3-beta.1`) | 同類工具 A<br>*(閉源跟單擴充)* | 同類工具 B<br>*(收費／社群腳本)* |
+| 功能項目 / Feature | **Vest Pro Toolkit**<br>(`v1.2.4-beta.1`) | 同類工具 A<br>*(閉源跟單擴充)* | 同類工具 B<br>*(收費／社群腳本)* |
 |---|:---:|:---:|:---:|
 | 免費且 MIT 全開源（源碼公開可審計）<br>*Free & MIT Open Source* | **✓** | ✗ | ✗ |
 | 零遙測・零第三方伺服器・Token 僅留分頁 RAM<br>*Zero Telemetry / RAM-Only Token* | **✓** | 部分 | ✗ |
@@ -160,7 +160,7 @@ node tools/build-packages.mjs
 
 這會於 `dist/` 建立：
 - `dist/vest-pro-toolkit-firefox/`（已將 `manifest.firefox.json` 複製為 `manifest.json` 的乾淨插件資料夾）
-- `dist/vest-pro-toolkit-v1.2.3-beta.1-firefox.xpi`（Firefox 封裝檔）
+- `dist/vest-pro-toolkit-v1.2.4-beta.1-firefox.xpi`（Firefox 封裝檔）
 
 ### 方式一：標準版 Firefox 121+（載入暫用附加元件 / Load Temporary Add-on）
 1. 在 Firefox 網址列輸入 **`about:debugging#/runtime/this-firefox`** 並按 Enter。
@@ -170,7 +170,7 @@ node tools/build-packages.mjs
 
 ### 方式二：Firefox Developer Edition / Nightly（安裝 `.xpi` 檔）
 1. 於 `about:config` 將 `xpinstall.signatures.required` 設為 `false`（未簽署公測包所需）。
-2. 開啟 **`about:addons`** → 點擊右上角齒輪圖示 → **「從檔案安裝附加元件…（Install Add-on From File…）」** → 選取 **`dist/vest-pro-toolkit-v1.2.3-beta.1-firefox.xpi`**（或直接拖曳 `.xpi` 至視窗）。
+2. 開啟 **`about:addons`** → 點擊右上角齒輪圖示 → **「從檔案安裝附加元件…（Install Add-on From File…）」** → 選取 **`dist/vest-pro-toolkit-v1.2.4-beta.1-firefox.xpi`**（或直接拖曳 `.xpi` 至視窗）。
 
 > **Firefox 公告翻譯提示 / Note on Announcement Translation in Firefox:**
 > Firefox 並未內建 Chrome 的本機 `Translator` API；於 Firefox 開啟公告／新聞翻譯時，插件會自動提示並引導你於設定中切換為可選的 **Google Free** 或 **DeepL Free**（並於擴充功能彈出視窗點按授權可選網域權限）。

@@ -171,8 +171,10 @@ export function sanitizeWatchlistSymbols(raw) {
 export function sanitizeFollower(raw, index = 0) {
   const r = raw && typeof raw === 'object' ? raw : {};
   const d = DEFAULT_FOLLOWER;
+  const label = typeof r.label === 'string' && r.label.trim() ? r.label.trim().slice(0, 64) : '';
   return {
     accountId: str(r.accountId, `follower-${index + 1}`),
+    ...(label ? { label } : {}),
     enabled: bool(r.enabled, d.enabled),
     paused: bool(r.paused, d.paused),
     sizingMode: oneOf(r.sizingMode, SIZING_MODES, d.sizingMode),

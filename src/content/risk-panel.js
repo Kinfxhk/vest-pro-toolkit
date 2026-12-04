@@ -1192,7 +1192,14 @@ export function createHud({
     root.dataset.vptTheme = s.theme || DEFAULT_THEME;
     root.classList.toggle('vpt-collapsed', collapsed);
 
-    const deps = { getSettings: () => ctx.settings, saveSettings, getSymbol: () => state.symbol, getSymbolSpec };
+    const deps = {
+      getSettings: () => ctx.settings,
+      saveSettings,
+      getSymbol: () => state.symbol,
+      getSymbolSpec,
+      liveAdapter,
+      getHasSession,
+    };
     const panels = {};
     if (tabs.some(([id]) => id === 'risk')) {
       riskApi = buildRiskTab();

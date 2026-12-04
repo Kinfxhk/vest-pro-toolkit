@@ -29,6 +29,7 @@ import {
   createVestLiveStopAdapter,
   createFollowerPositionResolver,
   normalizeMasterOrderEvent,
+  parseVestTitlePrice,
   dispatchBridgeCommand,
   dispatchBridgeTeardown,
   parseBridgePayload,
@@ -207,6 +208,10 @@ export function createController() {
         }
       }
     }
+    const titleInfo = parseVestTitlePrice(globalThis.document?.title || '');
+    if (titleInfo && titleInfo.price > 0 && normalizeWatchlistSymbol(titleInfo.symbol) === targetSym) {
+      return titleInfo.price;
+    }
     return undefined;
   }
 
@@ -232,6 +237,14 @@ export function createController() {
     };
   }
 
+  function buildLiveFollowerPositionResolver() {
+    const resolver = createFollowerPositionResolver(liveAdapter);
+    return async ({ accountId, symbol, side, action }) => {
+      if (!liveAdapter?.fetchOpenedPositions || !accountId || !symbol) return null;
+      return resolver({ accountId: String(accountId), symbol, side, action });
+    };
+  }
+
   function syncEngineAdapters() {
     if (!settings) return;
     const copierLive = isCopierLive(settings) && hasVestSession && !!liveAdapter;
@@ -239,7 +252,7 @@ export function createController() {
 
     engines.copier.adapter = copierLive ? createVestLiveOrderAdapter(liveAdapter) : simOrderAdapter;
     engines.copier.resolveFollowerPosition = copierLive
-      ? createFollowerPositionResolver(liveAdapter)
+      ? buildLiveFollowerPositionResolver()
       : buildDryRunFollowerPositionResolver();
     engines.autoBe.adapter = autoBeLive ? createVestLiveStopAdapter(liveAdapter) : simStopAdapter;
 

@@ -294,7 +294,7 @@ export function buildAccountsFromCopierSettings(copier) {
   for (const f of followers) {
     rows.push({
       accountId: f.accountId || 'follower',
-      name: f.accountId || 'follower',
+      name: f.label || f.accountId || 'follower',
       role: 'follower',
       symbol: '',
       displaySymbol: '',

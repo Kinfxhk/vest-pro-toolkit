@@ -596,6 +596,8 @@
         return { method: 'GET', path: '/v3/positions/opened', useAccountToken: !!p.accountId };
       case 'get-opened-orders':
         return { method: 'GET', path: '/v3/positions/opened-orders', useAccountToken: !!p.accountId };
+      case 'get-ticker-24hr':
+        return { method: 'GET', path: '/v3/ticker/24hr', useAccountToken: false };
       case 'positions-open':
         return { method: 'POST', path: '/v3/positions/open', useAccountToken: !!p.accountId };
       case 'positions-append':
@@ -1333,8 +1335,80 @@
     }
   }
 
-  function tryAttachTradingView() {
+  function attachDirectVestTradingView() {
+    try {
+      const iframes = [];
+      if (typeof document.querySelector === 'function') {
+        const first = document.querySelector('iframe[id^="tradingview_"]');
+        if (first) iframes.push(first);
+      }
+      if (typeof document.querySelectorAll === 'function') {
+        for (const frame of document.querySelectorAll('iframe[id^="tradingview_"]')) {
+          if (frame && !iframes.includes(frame)) iframes.push(frame);
+        }
+      }
+
+      for (const tvIframe of iframes) {
+        const frameId = typeof tvIframe.id === 'string' ? tvIframe.id.trim() : '';
+
+        // 1a. Verified Vest TradingView datafeed path: window[tvIframe.id]?.datafeed
+        if (frameId && !attachedDatafeed) {
+          try {
+            const tvHost = window[frameId];
+            const directDatafeed = tvHost && typeof tvHost === 'object' ? tvHost.datafeed : null;
+            if (directDatafeed && typeof directDatafeed === 'object' && typeof directDatafeed.getMarks === 'function') {
+              attachedDatafeed = directDatafeed;
+              wrapDatafeedInstance(attachedDatafeed);
+            }
+            if (!attachedWidget && tvHost && typeof tvHost === 'object') {
+              inspectCandidateObject(tvHost);
+            }
+          } catch {
+            /* ignore inaccessible host reference */
+          }
+        }
+
+        // 1b. Verified Vest TradingView chart widget API path: tvIframe.contentWindow?.tradingViewApi
+        let cw = null;
+        try {
+          cw = tvIframe.contentWindow;
+          if (cw) void cw.document;
+        } catch {
+          cw = null;
+        }
+        if (cw) {
+          try {
+            const tvApi = cw.tradingViewApi;
+            if (tvApi && typeof tvApi === 'object') {
+              if (!attachedWidget && isLikelyTvWidget(tvApi)) {
+                inspectCandidateObject(tvApi);
+              } else if (!attachedChart && typeof tvApi.activeChart === 'function') {
+                attachedWidget = tvApi;
+                getLiveChart();
+              }
+              if (!attachedDatafeed && tvApi._options && typeof tvApi._options.datafeed?.getMarks === 'function') {
+                attachedDatafeed = tvApi._options.datafeed;
+                wrapDatafeedInstance(attachedDatafeed);
+              }
+            }
+          } catch {
+            /* ignore inaccessible tradingViewApi */
+          }
+        }
+
+        if (attachedChart && attachedDatafeed) return true;
+      }
+    } catch {
+      /* ignore DOM errors */
+    }
+    return Boolean(attachedChart && attachedDatafeed);
+  }
+
+  function discoverTradingView() {
     if (tornDown) return false;
+    const hadChart = !!attachedChart;
+    const hadDatafeed = !!attachedDatafeed;
+
     if (attachedWidget && !attachedChart) {
       getLiveChart();
     }
@@ -1343,28 +1417,41 @@
       return true;
     }
 
-    // 1. Scan main window
-    scanWindowForTradingView(window);
+    // 1. Check verified live Vest TradingView paths FIRST before generic fallbacks
+    attachDirectVestTradingView();
 
-    // 2. Scan same-origin TradingView iframes (id^="tradingview_")
-    try {
-      const iframes = document.querySelectorAll('iframe[id^="tradingview_"]');
-      for (const frame of iframes) {
-        let cw = null;
-        try {
-          cw = frame.contentWindow;
-          // Verify same-origin access cleanly
-          void cw.document;
-        } catch {
-          cw = null;
+    // 2. Generic fallback: scan main window if still missing chart or datafeed
+    if (!attachedChart || !attachedDatafeed) {
+      scanWindowForTradingView(window);
+    }
+
+    // 3. Generic fallback: scan same-origin TradingView iframes (id^="tradingview_")
+    if (!attachedChart || !attachedDatafeed) {
+      try {
+        const iframes = document.querySelectorAll('iframe[id^="tradingview_"]');
+        for (const frame of iframes) {
+          let cw = null;
+          try {
+            cw = frame.contentWindow;
+            // Verify same-origin access cleanly
+            void cw.document;
+          } catch {
+            cw = null;
+          }
+          if (cw) {
+            scanWindowForTradingView(cw);
+            if (attachedChart && attachedDatafeed) break;
+          }
         }
-        if (cw) {
-          scanWindowForTradingView(cw);
-          if (attachedChart && attachedDatafeed) break;
-        }
+      } catch {
+        /* ignore DOM errors */
       }
-    } catch {
-      /* ignore DOM errors */
+    }
+
+    const newlyAttached = (!hadChart && !!attachedChart) || (!hadDatafeed && !!attachedDatafeed);
+    if (newlyAttached && cvState.enabled) {
+      reapplyAllTrackedLines();
+      refreshChartMarkersNow();
     }
 
     if (attachedChart && attachedDatafeed) {
@@ -1388,11 +1475,11 @@
   function startTvDiscovery() {
     if (tornDown) return;
     if (attachedChart && attachedDatafeed) return;
-    if (tryAttachTradingView()) return;
+    if (discoverTradingView()) return;
 
     if (!discoveryObserver && typeof MutationObserver === 'function' && document.documentElement) {
       discoveryObserver = new MutationObserver(() => {
-        if (tryAttachTradingView()) stopTvDiscovery();
+        if (discoverTradingView()) stopTvDiscovery();
       });
       discoveryObserver.observe(document.documentElement, { childList: true, subtree: true });
     }
@@ -1401,7 +1488,7 @@
       discoveryChecks = 0;
       discoveryTimer = setInterval(() => {
         discoveryChecks += 1;
-        if (tornDown || tryAttachTradingView() || discoveryChecks >= CV_MAX_DISCOVERY_CHECKS) {
+        if (tornDown || discoverTradingView() || discoveryChecks >= CV_MAX_DISCOVERY_CHECKS) {
           stopTvDiscovery();
         }
       }, CV_DISCOVERY_INTERVAL_MS);

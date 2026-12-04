@@ -9,6 +9,8 @@ import { sanitizeFollower, isCopierLive, isAutoBeLive, buildFeatureTogglePatch }
 import { shouldShowUpdateBanner, sanitizeReleaseUrl } from '../shared/update-checker.js';
 import { CHART_MARKER_STYLES, DEFAULT_CHART_VISUALS, normalizeChartVisuals } from '../shared/chart-visuals.js';
 import { PARTNER_CODES, sanitizePartnerUrl } from '../shared/partner-codes.js';
+import { readVestActiveAccountFromStorage } from './account-lock.js';
+import { buildSyncedCopierAccountsPatch } from './vest-live-adapter.js';
 
 const SIM_POSITION_ID = 'sim-1';
 
@@ -157,7 +159,7 @@ export function buildAutoBeTab({ getSettings, saveSettings, getSymbol, getSymbol
   return { el, destroy() {} };
 }
 
-export function buildCopierTab({ getSettings, saveSettings, getSymbol, getSymbolSpec }) {
+export function buildCopierTab({ getSettings, saveSettings, getSymbol, getSymbolSpec, liveAdapter = null }) {
   const loc = getSettings().locale;
   const tr = (k, v) => t(loc, k, v);
   const cfg = () => getSettings().copier;
@@ -168,10 +170,13 @@ export function buildCopierTab({ getSettings, saveSettings, getSymbol, getSymbol
   const sim = { id: 'm-1', side: 'long', qty: '1', price: '', current: '' };
   let localFollowers = cfg().followers.map(sanitizeFollower);
   let localKill = cfg().killSwitch;
+  let localMasterLabel = cfg().masterAccountId || 'master';
 
   const badgeHolder = h('div', {}, dryBadge(loc, isCopierLive(getSettings())));
   const killBanner = h('div', { class: 'vpt-kill-banner' }, tr('cp.killOn'));
   const killBtn = h('button', { type: 'button', class: 'vpt-btn vpt-btn-danger', onClick: toggleKill });
+  const masterEquityInput = numInput(cfg().masterEquity, (v) => parseNumber(v) >= 0 && patch({ masterEquity: parseNumber(v) }));
+  const masterInfoEl = h('div', { class: 'vpt-note vpt-cp-master-line' }, `${tr('cp.masterAccount')}: ${localMasterLabel}`);
   const followersEl = h('div', { class: 'vpt-followers' });
 
   function paintKill() {
@@ -190,36 +195,103 @@ export function buildCopierTab({ getSettings, saveSettings, getSymbol, getSymbol
     followersEl.textContent = '';
     localFollowers.forEach((f, i) => {
       const valueKey = f.sizingMode === 'fixed' ? 'fixedQty' : f.sizingMode === 'multiplier' ? 'multiplier' : 'equity';
-      const id = h('input', { class: 'vpt-input', type: 'text', value: f.accountId, maxlength: '40' });
+      const id = h('input', {
+        class: 'vpt-input',
+        type: 'text',
+        value: f.accountId,
+        maxlength: '64',
+        title: f.label ? `${f.label} (${f.accountId})` : f.accountId,
+      });
       id.addEventListener('change', () => {
         f.accountId = id.value.trim() || `follower-${i + 1}`;
         saveFollowers();
       });
-      followersEl.append(
-        h(
-          'div',
-          { class: 'vpt-follower' },
-          checkbox('', f.enabled, (on) => {
-            f.enabled = on;
+      const rowEl = h(
+        'div',
+        { class: 'vpt-follower' },
+        checkbox('', f.enabled, (on) => {
+          f.enabled = on;
+          saveFollowers();
+        }),
+        id,
+        select([['fixed', tr('cp.mode.fixed')], ['multiplier', tr('cp.mode.multiplier')], ['equity_ratio', tr('cp.mode.equity_ratio')]], f.sizingMode, (v) => {
+          f.sizingMode = v;
+          saveFollowers();
+          renderFollowers();
+        }),
+        numInput(f[valueKey], (v) => {
+          if (parseNumber(v) >= 0) {
+            f[valueKey] = parseNumber(v);
             saveFollowers();
-          }),
-          id,
-          select([['fixed', tr('cp.mode.fixed')], ['multiplier', tr('cp.mode.multiplier')], ['equity_ratio', tr('cp.mode.equity_ratio')]], f.sizingMode, (v) => {
-            f.sizingMode = v;
-            saveFollowers();
-            renderFollowers();
-          }),
-          numInput(f[valueKey], (v) => {
-            if (parseNumber(v) >= 0) {
-              f[valueKey] = parseNumber(v);
-              saveFollowers();
-            }
-          }, { width: '64px' }),
-          h('button', { type: 'button', class: 'vpt-btn vpt-btn-ghost', title: tr('cp.remove'), onClick: () => { localFollowers.splice(i, 1); saveFollowers(); renderFollowers(); } }, '×'),
-        ),
+          }
+        }, { width: '64px' }),
+        h('button', { type: 'button', class: 'vpt-btn vpt-btn-ghost', title: tr('cp.remove'), onClick: () => { localFollowers.splice(i, 1); saveFollowers(); renderFollowers(); } }, '×'),
       );
+      if (f.label) {
+        followersEl.append(
+          h('div', { class: 'vpt-follower-item' }, h('div', { class: 'vpt-follower-label', title: f.accountId }, f.label), rowEl),
+        );
+      } else {
+        followersEl.append(rowEl);
+      }
     });
   }
+
+  const loadAccountsBtn = h(
+    'button',
+    {
+      type: 'button',
+      class: 'vpt-btn vpt-btn-primary vpt-btn-xs',
+      onClick: async () => {
+        if (!liveAdapter?.fetchActiveAccounts) {
+          showToast({ message: tr('cp.loadAccountsNoSession'), timeoutMs: 3500 });
+          return;
+        }
+        loadAccountsBtn.disabled = true;
+        loadAccountsBtn.textContent = tr('cp.loadingAccounts');
+        try {
+          const res = await liveAdapter.fetchActiveAccounts();
+          if (!res?.ok || res.status === 401 || res.error === 'NO_VEST_SESSION') {
+            showToast({
+              message:
+                res?.status === 401 || res?.error === 'NO_VEST_SESSION'
+                  ? tr('cp.loadAccountsNoSession')
+                  : tr('cp.loadAccountsFailed', { error: res?.error || `HTTP ${res?.status || 0}` }),
+              timeoutMs: 4000,
+            });
+            return;
+          }
+          const activeAccountId = readVestActiveAccountFromStorage()?.accountId || '';
+          const synced = buildSyncedCopierAccountsPatch(res.data, { activeAccountId, currentCopier: cfg() });
+          if (!synced) {
+            showToast({ message: tr('cp.loadAccountsEmpty'), timeoutMs: 3500 });
+            return;
+          }
+          localFollowers = synced.followers.map(sanitizeFollower);
+          localMasterLabel = synced.masterLabel;
+          masterInfoEl.textContent = `${tr('cp.masterAccount')}: ${localMasterLabel}`;
+          masterEquityInput.value = String(synced.masterEquity);
+          renderFollowers();
+          await patch({
+            masterAccountId: synced.masterAccountId,
+            masterEquity: synced.masterEquity,
+            followers: localFollowers,
+          });
+          showToast({
+            message: tr('cp.loadedAccountsToast', { master: synced.masterLabel, n: localFollowers.length }),
+            tone: 'success',
+            timeoutMs: 4000,
+          });
+        } catch (err) {
+          showToast({ message: tr('cp.loadAccountsFailed', { error: String(err?.message || err) }), timeoutMs: 4000 });
+        } finally {
+          loadAccountsBtn.disabled = false;
+          loadAccountsBtn.textContent = tr('cp.loadVestAccounts');
+        }
+      },
+    },
+    tr('cp.loadVestAccounts'),
+  );
 
   const liveBox = checkbox(tr('cp.live'), isCopierLive(getSettings()), (on, el) => {
     if (on && !globalThis.confirm(tr('cp.liveConfirm'))) {
@@ -281,7 +353,7 @@ export function buildCopierTab({ getSettings, saveSettings, getSymbol, getSymbol
     killBanner,
     h(
       'div',
-      { class: 'vpt-row' },
+      { class: 'vpt-row vpt-row-wrap' },
       killBtn,
       h(
         'button',
@@ -292,11 +364,13 @@ export function buildCopierTab({ getSettings, saveSettings, getSymbol, getSymbol
         },
         tr('cm.openMonitor'),
       ),
+      loadAccountsBtn,
     ),
+    masterInfoEl,
     h(
       'div',
       { class: 'vpt-grid' },
-      field(tr('cp.masterEquity'), numInput(cfg().masterEquity, (v) => parseNumber(v) >= 0 && patch({ masterEquity: parseNumber(v) }))),
+      field(tr('cp.masterEquity'), masterEquityInput),
       field(tr('cp.slippage'), numInput(cfg().maxSlippageBps, (v) => parseNumber(v) >= 0 && patch({ maxSlippageBps: parseNumber(v) }))),
     ),
     h('h4', { class: 'vpt-sub' }, tr('cp.followers')),

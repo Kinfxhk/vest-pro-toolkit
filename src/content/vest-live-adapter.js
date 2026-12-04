@@ -500,20 +500,30 @@ export function createVestLiveAdapter({ transport } = {}) {
     },
 
     async fetchOpenedPositions(accountId) {
+      const id = accountId !== undefined && accountId !== null && String(accountId).trim() ? String(accountId).trim() : undefined;
       return call({
         op: 'get-opened-positions',
         method: 'GET',
         path: '/v3/positions/opened',
-        accountId: accountId ? String(accountId) : undefined,
+        accountId: id,
       });
     },
 
     async fetchOpenedOrders(accountId) {
+      const id = accountId !== undefined && accountId !== null && String(accountId).trim() ? String(accountId).trim() : undefined;
       return call({
         op: 'get-opened-orders',
         method: 'GET',
         path: '/v3/positions/opened-orders',
-        accountId: accountId ? String(accountId) : undefined,
+        accountId: id,
+      });
+    },
+
+    async fetchTicker24hr() {
+      return call({
+        op: 'get-ticker-24hr',
+        method: 'GET',
+        path: '/v3/ticker/24hr',
       });
     },
 
@@ -585,9 +595,9 @@ export function createFollowerPositionResolver(liveAdapter) {
       if (pAcc !== null && String(pAcc).trim() !== '' && String(pAcc).trim() !== acctStr) continue;
       const pSym = normalizeWatchlistSymbol(String(p.symbol || ''));
       if (!pSym || pSym !== targetSym) continue;
-      const pQty = Math.abs(toNum(p.quantity ?? p.qty ?? p.size)) || 0;
+      const pQty = Math.abs(toNum(p.quantity ?? p.size ?? p.qty ?? p.amount)) || 0;
       if (!(pQty > 0)) continue;
-      const pId = p.positionId ?? p.id ?? null;
+      const pId = p.positionId ?? p.id ?? p.position_id ?? null;
       if (!pId) continue;
       const pSide = normalizeSide(p.side ?? (p.isLong === true ? 'long' : p.isLong === false ? 'short' : ''));
       matching.push({
@@ -595,6 +605,7 @@ export function createFollowerPositionResolver(liveAdapter) {
         symbol: pSym,
         side: pSide,
         qty: pQty,
+        entryPrice: toNum(p.openPrice ?? p.entryPrice ?? p.avgEntryPrice ?? p.entry_price),
         markPrice: toNum(p.markPrice ?? p.indexPrice),
       });
     }
@@ -683,55 +694,419 @@ function unwrapArray(resp, keys) {
   return [];
 }
 
+const UUID_LIKE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const SHORT_ALIAS_TO_CANONICAL = Object.freeze(
+  Object.fromEntries(
+    Object.entries(SYMBOL_META)
+      .filter(([, meta]) => meta?.shortAlias)
+      .map(([canon, meta]) => [meta.shortAlias.toUpperCase(), canon]),
+  ),
+);
+
+function resolveCanonicalPriceSymbol(token) {
+  if (typeof token !== 'string') return '';
+  const clean = token.trim().toUpperCase();
+  if (!clean) return '';
+  const direct = normalizeWatchlistSymbol(clean);
+  if (SYMBOL_META[direct]) return direct;
+  if (SHORT_ALIAS_TO_CANONICAL[clean]) return SHORT_ALIAS_TO_CANONICAL[clean];
+  if (clean.endsWith('-PERP')) return direct;
+  const withPerp = `${clean}-PERP`;
+  if (SYMBOL_META[withPerp]) return withPerp;
+  const withUsdPerp = `${clean}-USD-PERP`;
+  if (SYMBOL_META[withUsdPerp]) return withUsdPerp;
+  return withPerp;
+}
+
+/**
+ * Parse live price and symbol from Vest's `document.title`, e.g. `"$50,393.35 | BTC | Vest Markets"`.
+ * Pure helper (unit-testable in Node).
+ */
+export function parseVestTitlePrice(title) {
+  if (typeof title !== 'string' || !title.trim()) return null;
+  const m = title.match(/^\s*\$?\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]+)?|[0-9]+(?:\.[0-9]+)?)\s*\|\s*([A-Za-z0-9._/-]+)\b/);
+  if (!m) return null;
+  const price = Number(m[1].replace(/,/g, ''));
+  if (!Number.isFinite(price) || !(price > 0)) return null;
+  const rawSymbol = m[2].trim().toUpperCase();
+  if (!rawSymbol || rawSymbol === 'VEST') return null;
+  return {
+    symbol: resolveCanonicalPriceSymbol(rawSymbol),
+    rawSymbol,
+    price,
+  };
+}
+
+/**
+ * Extract a `{ [symbol]: price }` map from a Vest `/v3/ticker/24hr` response payload.
+ * Pure helper (unit-testable in Node).
+ */
+export function extractTickerPrices(tickerResp) {
+  const prices = {};
+  if (!tickerResp || typeof tickerResp !== 'object') return prices;
+  const items = unwrapArray(tickerResp, ['tickers', 'items', 'results', 'prices']);
+  if (items.length > 0) {
+    for (const item of items) {
+      if (!item || typeof item !== 'object') continue;
+      const rawSym = typeof item.symbol === 'string' ? item.symbol.trim().toUpperCase() : '';
+      if (!rawSym) continue;
+      const px = toNum(item.markPrice ?? item.lastPrice ?? item.price ?? item.indexPrice ?? item.close);
+      if (Number.isFinite(px) && px > 0) {
+        const canon = normalizeWatchlistSymbol(rawSym);
+        prices[canon] = px;
+        if (canon !== rawSym) prices[rawSym] = px;
+      }
+    }
+    return prices;
+  }
+  for (const [k, v] of Object.entries(tickerResp)) {
+    if (typeof k !== 'string' || !k.trim()) continue;
+    const px =
+      typeof v === 'number' || typeof v === 'string'
+        ? toNum(v)
+        : v && typeof v === 'object'
+          ? toNum(v.markPrice ?? v.lastPrice ?? v.price ?? v.indexPrice ?? v.close)
+          : NaN;
+    if (Number.isFinite(px) && px > 0) {
+      const canon = normalizeWatchlistSymbol(k);
+      prices[canon] = px;
+    }
+  }
+  return prices;
+}
+
+function lookupLivePrice(livePrices, rawSymbol, canonSym) {
+  if (!livePrices || typeof livePrices !== 'object') return NaN;
+  const readKey = (k) => {
+    if (!k) return NaN;
+    const raw = livePrices instanceof Map ? livePrices.get(k) : livePrices[k];
+    const n = toNum(raw);
+    return Number.isFinite(n) && n > 0 ? n : NaN;
+  };
+  const candidates = [];
+  if (canonSym) candidates.push(canonSym);
+  const upperRaw = typeof rawSymbol === 'string' ? rawSymbol.trim().toUpperCase() : '';
+  if (upperRaw && upperRaw !== canonSym) candidates.push(upperRaw);
+  const alias = canonSym && SYMBOL_META[canonSym]?.shortAlias ? SYMBOL_META[canonSym].shortAlias.toUpperCase() : '';
+  if (alias) candidates.push(alias);
+  const base = (canonSym || upperRaw).split('-')[0];
+  if (base && !candidates.includes(base)) candidates.push(base);
+  for (const key of candidates) {
+    const px = readKey(key);
+    if (Number.isFinite(px) && px > 0) return px;
+  }
+  return NaN;
+}
+
+function shortenVestPlanName(planName) {
+  if (typeof planName !== 'string') return '';
+  let s = planName.trim();
+  if (!s) return '';
+  s = s.replace(/^vest\s+capital\s+/i, '');
+  s = s.replace(/\s*\|\s*\$?[0-9,]+(?:\.[0-9]+)?\s*[kKmM]?\s*$/, '').trim();
+  if (!s) return '';
+  if (/^instant(?:\s+funded)?$/i.test(s)) return 'Instant';
+  if (/^(?:2|two)[-\s]?step/i.test(s)) return '2-Step';
+  if (/^(?:1|one)[-\s]?step/i.test(s)) return '1-Step';
+  if (/^evaluation$|^eval$/i.test(s)) return 'Eval';
+  if (/^funded$/i.test(s)) return 'Funded';
+  const words = s.split(/\s+/).filter(Boolean);
+  const compact = words.slice(0, 2).join(' ');
+  return compact.length > 16 ? compact.slice(0, 16).trim() : compact;
+}
+
+function formatCompactCapital(rawCapital) {
+  const cap = toNum(rawCapital);
+  if (!Number.isFinite(cap) || !(cap > 0)) return '';
+  if (cap >= 1000 && cap % 1000 === 0) return `$${cap / 1000}K`;
+  return `$${Math.round(cap).toLocaleString('en-US')}`;
+}
+
+/**
+ * Format a Vest `/v3/capital/accounts/active` account into a compact, human-readable label,
+ * e.g. `#16 Instant $500 (04df)` instead of a raw 36-char UUID.
+ */
+export function formatVestAccountLabel(acc) {
+  if (!acc || typeof acc !== 'object') return 'Account';
+  const id = String(acc.accountId ?? acc.id ?? acc.account_id ?? '').trim();
+  const explicitName = [acc.name, acc.label, acc.accountName, acc.nickname].find(
+    (v) => typeof v === 'string' && v.trim() && !UUID_LIKE_RE.test(v.trim()),
+  );
+  const hasPlanMeta =
+    typeof (acc.plan_name ?? acc.planName) === 'string' && (acc.plan_name ?? acc.planName).trim().length > 0;
+  const rawAttempt = acc.attempt_index ?? acc.attemptIndex;
+  const attemptNum =
+    rawAttempt !== undefined && rawAttempt !== null && rawAttempt !== '' ? Number(rawAttempt) : NaN;
+  const hasAttempt = Number.isFinite(attemptNum) && attemptNum >= 0;
+  const capStr = formatCompactCapital(acc.initial_capital ?? acc.initialCapital);
+
+  if (explicitName && !hasPlanMeta && !hasAttempt && !capStr) {
+    return explicitName.trim();
+  }
+
+  if (hasAttempt) {
+    return capStr ? `Account ${Math.trunc(attemptNum)} (${capStr})` : `Account ${Math.trunc(attemptNum)}`;
+  }
+
+  const parts = [];
+  const planShort = shortenVestPlanName(acc.plan_name ?? acc.planName);
+  if (planShort) parts.push(planShort);
+  if (capStr) parts.push(capStr);
+
+  const shortId = id.length >= 4 ? id.slice(0, 4) : id;
+  if (parts.length > 0) {
+    return parts.join(' ');
+  }
+  if (explicitName) return explicitName.trim();
+  return shortId ? `Account (${shortId})` : 'Account';
+}
+
+/**
+ * Fetch opened positions across up to `maxAccounts` active Vest accounts in parallel (`Promise.allSettled`),
+ * tagging every returned position with its originating `accountId`.
+ */
+export async function fetchAllAccountsPositions(liveAdapter, accountsResp, { maxAccounts = 8 } = {}) {
+  if (!liveAdapter?.fetchOpenedPositions) return [];
+  const rawAccounts = unwrapArray(accountsResp, ['accounts', 'items', 'results']);
+  const seen = new Set();
+  const accountIds = [];
+  for (const acc of rawAccounts) {
+    if (!acc || typeof acc !== 'object') continue;
+    const id = String(acc.accountId ?? acc.id ?? acc.account_id ?? '').trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    accountIds.push(id);
+    if (accountIds.length >= maxAccounts) break;
+  }
+
+  if (accountIds.length === 0) {
+    const res = await liveAdapter.fetchOpenedPositions();
+    return res?.ok && res.data ? unwrapArray(res.data, ['positions', 'items', 'results']) : [];
+  }
+
+  const settled = await Promise.allSettled(accountIds.map((id) => liveAdapter.fetchOpenedPositions(id)));
+  const merged = [];
+  settled.forEach((entry, idx) => {
+    if (entry.status !== 'fulfilled') return;
+    const res = entry.value;
+    if (!res?.ok || !res.data) return;
+    const list = unwrapArray(res.data, ['positions', 'items', 'results']);
+    const fallbackAccountId = accountIds[idx];
+    for (const p of list) {
+      if (!p || typeof p !== 'object') continue;
+      const taggedAccId = p.accountId ?? p.account_id ?? p.capitalAccountId ?? fallbackAccountId;
+      merged.push({
+        ...p,
+        accountId: String(taggedAccId || fallbackAccountId),
+      });
+    }
+  });
+  return merged;
+}
+
+/**
+ * Build a Trade Copier settings patch from real Vest `/v3/capital/accounts/active` accounts:
+ * sets the current active account as Master and populates all other accounts as Followers.
+ */
+export function buildSyncedCopierAccountsPatch(accountsResp, { activeAccountId = '', currentCopier = {} } = {}) {
+  const rawAccounts = unwrapArray(accountsResp, ['accounts', 'items', 'results']);
+  const valid = [];
+  const seen = new Set();
+  for (const acc of rawAccounts) {
+    if (!acc || typeof acc !== 'object') continue;
+    const id = String(acc.accountId ?? acc.id ?? acc.account_id ?? '').trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    valid.push({ id, raw: acc, label: formatVestAccountLabel(acc) });
+  }
+  if (valid.length === 0) return null;
+
+  const activeClean = typeof activeAccountId === 'string' ? activeAccountId.trim() : '';
+  const masterEntry = (activeClean && valid.find((a) => a.id === activeClean)) || valid[0];
+  const existingFollowers = Array.isArray(currentCopier?.followers) ? currentCopier.followers : [];
+  const existingMap = new Map(existingFollowers.map((f) => [String(f.accountId), f]));
+
+  const masterCap = toNum(
+    masterEntry.raw.initial_capital ?? masterEntry.raw.initialCapital ?? masterEntry.raw.equity ?? masterEntry.raw.balance,
+  );
+  const masterEquity =
+    Number.isFinite(masterCap) && masterCap > 0
+      ? masterCap
+      : toNum(currentCopier?.masterEquity) > 0
+        ? toNum(currentCopier.masterEquity)
+        : 10000;
+
+  const followers = valid
+    .filter((entry) => entry.id !== masterEntry.id)
+    .slice(0, 10)
+    .map((entry) => {
+      const prev = existingMap.get(entry.id);
+      const eq = toNum(entry.raw.initial_capital ?? entry.raw.initialCapital ?? entry.raw.equity ?? entry.raw.balance);
+      return {
+        accountId: entry.id,
+        label: entry.label,
+        enabled: true,
+        paused: prev?.paused === true,
+        sizingMode: 'multiplier',
+        fixedQty: prev && toNum(prev.fixedQty) >= 0 ? toNum(prev.fixedQty) : 0.1,
+        multiplier: 1,
+        equity: Number.isFinite(eq) && eq > 0 ? eq : 10000,
+        maxDailyLossUsd: prev && toNum(prev.maxDailyLossUsd) >= 0 ? toNum(prev.maxDailyLossUsd) : 0,
+        dailyProfitLockUsd: prev && toNum(prev.dailyProfitLockUsd) >= 0 ? toNum(prev.dailyProfitLockUsd) : 0,
+      };
+    });
+
+  return {
+    masterAccountId: masterEntry.id,
+    masterLabel: masterEntry.label,
+    masterEquity,
+    followers,
+    totalAccounts: valid.length,
+  };
+}
+
+function computePositionUnrealizedPnl(p, { entryPrice, markPrice, qty, side }) {
+  const explicitRaw = p.unrealizedPnl ?? p.uPnl ?? p.unrealizedPnlUsd;
+  const hasExplicit = explicitRaw !== undefined && explicitRaw !== null && String(explicitRaw).trim() !== '';
+  if (hasExplicit) {
+    const v = toNum(explicitRaw);
+    if (Number.isFinite(v)) return v;
+  }
+
+  const pnlRaw = p.pnl;
+  const pnlNum = pnlRaw !== undefined && pnlRaw !== null && String(pnlRaw).trim() !== '' ? toNum(pnlRaw) : NaN;
+  const isZeroOrMissingPnl = !Number.isFinite(pnlNum) || pnlNum === 0;
+
+  if (
+    isZeroOrMissingPnl &&
+    Number.isFinite(markPrice) &&
+    markPrice > 0 &&
+    Number.isFinite(entryPrice) &&
+    entryPrice > 0 &&
+    qty > 0 &&
+    (side === 'long' || side === 'short')
+  ) {
+    return (markPrice - entryPrice) * qty * (side === 'long' ? 1 : -1);
+  }
+
+  return Number.isFinite(pnlNum) ? pnlNum : 0;
+}
+
 /**
  * Normalize Vest `/v3/capital/accounts/active` and `/v3/positions/opened` payloads
- * into Copy Monitor rows while preserving per-account guard settings.
+ * into Copy Monitor rows while preserving per-account guard settings, human-readable names,
+ * auto-detected Master account, and live mark-price uPnL computation.
  */
-export function normalizeVestAccountsAndPositions(accountsResp, positionsResp, copierSettings = {}) {
+export function normalizeVestAccountsAndPositions(
+  accountsResp,
+  positionsResp,
+  copierSettings = {},
+  livePricesOrOpts = null,
+  extraOpts = null,
+) {
   const rawAccounts = unwrapArray(accountsResp, ['accounts', 'items', 'results']);
   const rawPositions = unwrapArray(positionsResp, ['positions', 'items', 'results']);
   const followers = Array.isArray(copierSettings?.followers) ? copierSettings.followers : [];
   const followerMap = new Map(followers.map((f) => [String(f.accountId), f]));
-  const masterId = copierSettings?.masterAccountId ? String(copierSettings.masterAccountId) : '';
+
+  let livePricesBySymbol = null;
+  let activeAccountId = typeof copierSettings?.activeAccountId === 'string' ? copierSettings.activeAccountId.trim() : '';
+  if (livePricesOrOpts && typeof livePricesOrOpts === 'object') {
+    const looksLikeOptions =
+      !(livePricesOrOpts instanceof Map) &&
+      ('livePricesBySymbol' in livePricesOrOpts || 'activeAccountId' in livePricesOrOpts);
+    if (looksLikeOptions) {
+      livePricesBySymbol = livePricesOrOpts.livePricesBySymbol || null;
+      if (typeof livePricesOrOpts.activeAccountId === 'string' && livePricesOrOpts.activeAccountId.trim()) {
+        activeAccountId = livePricesOrOpts.activeAccountId.trim();
+      }
+    } else {
+      livePricesBySymbol = livePricesOrOpts;
+    }
+  }
+  if (extraOpts && typeof extraOpts === 'object') {
+    if (extraOpts.livePricesBySymbol) livePricesBySymbol = extraOpts.livePricesBySymbol;
+    if (typeof extraOpts.activeAccountId === 'string' && extraOpts.activeAccountId.trim()) {
+      activeAccountId = extraOpts.activeAccountId.trim();
+    }
+  }
+
+  const accountIdSet = new Set(
+    rawAccounts
+      .filter((a) => a && typeof a === 'object')
+      .map((a, idx) => String(a.accountId ?? a.id ?? a.account_id ?? `account-${idx + 1}`)),
+  );
+  const configuredMasterId = typeof copierSettings?.masterAccountId === 'string' ? copierSettings.masterAccountId.trim() : '';
+  const isDefaultMaster = !configuredMasterId || configuredMasterId === 'master';
+  const effectiveMasterId = !isDefaultMaster
+    ? configuredMasterId
+    : activeAccountId && accountIdSet.has(activeAccountId)
+      ? activeAccountId
+      : '';
 
   const posByAccount = new Map();
   for (const p of rawPositions) {
     if (!p || typeof p !== 'object') continue;
-    const accId = String(p.accountId ?? p.account_id ?? p.capitalAccountId ?? masterId ?? '');
+    const accId = String(p.accountId ?? p.account_id ?? p.capitalAccountId ?? effectiveMasterId ?? '');
     if (!accId) continue;
     if (!posByAccount.has(accId)) posByAccount.set(accId, []);
     posByAccount.get(accId).push(p);
   }
 
   const out = [];
-  const seenAccountIds = new Set();
 
   rawAccounts.forEach((acc, idx) => {
     if (!acc || typeof acc !== 'object') return;
     const accountId = String(acc.accountId ?? acc.id ?? acc.account_id ?? `account-${idx + 1}`);
-    seenAccountIds.add(accountId);
     const fCfg = followerMap.get(accountId);
-    const isMaster = masterId ? accountId === masterId : idx === 0;
+    const isMaster = effectiveMasterId ? accountId === effectiveMasterId : idx === 0;
     const positions = posByAccount.get(accountId) || [];
-    const primaryPos = positions[0] || null;
-    const canonSym = primaryPos?.symbol ? normalizeWatchlistSymbol(String(primaryPos.symbol)) : '';
+
+    const normalizedPositions = positions.map((p) => {
+      const canonSym = normalizeWatchlistSymbol(String(p.symbol || ''));
+      const side = normalizeSide(p.side ?? (p.isLong === true ? 'long' : p.isLong === false ? 'short' : ''));
+      const qty = Math.abs(toNum(p.quantity ?? p.size ?? p.qty ?? p.amount)) || 0;
+      const entryPrice = toNum(p.openPrice ?? p.entryPrice ?? p.avgEntryPrice ?? p.entry_price);
+      const rawMark = toNum(p.markPrice ?? p.indexPrice);
+      const liveMark = lookupLivePrice(livePricesBySymbol, p.symbol, canonSym);
+      const markPrice = Number.isFinite(rawMark) && rawMark > 0 ? rawMark : liveMark;
+      const stopPrice = toNum(p.stopLossPrice ?? p.stopLoss?.triggerPrice ?? p.slPrice);
+      const stopLossId = p.stopLossId ?? p.stopLoss?.id ?? p.stopLoss?.stopLossId ?? null;
+      const positionId = p.positionId ?? p.id ?? p.position_id ?? null;
+      const unrealizedPnlUsd = computePositionUnrealizedPnl(p, { entryPrice, markPrice, qty, side });
+      return {
+        id: String(positionId ?? `${accountId}:${p.symbol}`),
+        positionId: positionId ? String(positionId) : '',
+        accountId,
+        symbol: canonSym,
+        side,
+        qty,
+        entryPrice,
+        markPrice,
+        stopPrice,
+        stopLossId: stopLossId ? String(stopLossId) : null,
+        unrealizedPnlUsd,
+      };
+    });
+
+    const primaryPos = normalizedPositions[0] || null;
+    const canonSym = primaryPos?.symbol || '';
     const displaySymbol = canonSym ? SYMBOL_META[canonSym]?.shortAlias || canonSym : '';
-    const side = primaryPos ? normalizeSide(primaryPos.side ?? (primaryPos.isLong === true ? 'long' : primaryPos.isLong === false ? 'short' : '')) || 'flat' : 'flat';
-    const qty = primaryPos ? Math.abs(toNum(primaryPos.quantity ?? primaryPos.qty ?? primaryPos.size)) || 0 : 0;
-    const entryPrice = primaryPos ? toNum(primaryPos.entryPrice ?? primaryPos.avgEntryPrice) : NaN;
-    const markPrice = primaryPos ? toNum(primaryPos.markPrice ?? primaryPos.indexPrice) : NaN;
-    const stopPrice = primaryPos ? toNum(primaryPos.stopLossPrice ?? primaryPos.stopLoss?.triggerPrice ?? primaryPos.slPrice) : NaN;
-    const stopLossId = primaryPos?.stopLossId ?? primaryPos?.stopLoss?.id ?? primaryPos?.stopLoss?.stopLossId ?? null;
-    const positionId = primaryPos?.positionId ?? primaryPos?.id ?? null;
-    const totalUpnl = positions.reduce((sum, p) => {
-      const v = toNum(p.unrealizedPnl ?? p.uPnl ?? p.unrealizedPnlUsd);
-      return sum + (Number.isFinite(v) ? v : 0);
-    }, 0);
+    const side = primaryPos?.side || 'flat';
+    const qty = primaryPos ? primaryPos.qty : 0;
+    const entryPrice = primaryPos ? primaryPos.entryPrice : NaN;
+    const markPrice = primaryPos ? primaryPos.markPrice : NaN;
+    const stopPrice = primaryPos ? primaryPos.stopPrice : NaN;
+    const stopLossId = primaryPos?.stopLossId ?? null;
+    const positionId = primaryPos?.positionId || null;
+    const totalUpnl = normalizedPositions.reduce((sum, p) => sum + (Number.isFinite(p.unrealizedPnlUsd) ? p.unrealizedPnlUsd : 0), 0);
     const dailyRealized = toNum(acc.dailyRealizedPnl ?? acc.dailyPnl ?? acc.realizedPnlToday);
+    const displayName = formatVestAccountLabel(acc);
 
     out.push({
       accountId,
-      name: String(acc.name || acc.label || acc.accountName || acc.nickname || accountId),
+      name: displayName,
       role: isMaster ? 'master' : 'follower',
       symbol: canonSym,
       displaySymbol,
@@ -752,18 +1127,7 @@ export function normalizeVestAccountsAndPositions(accountsResp, positionsResp, c
       paused: fCfg ? fCfg.paused === true || fCfg.enabled === false : false,
       maxDailyLossUsd: fCfg ? Math.max(0, toNum(fCfg.maxDailyLossUsd) || 0) : 0,
       dailyProfitLockUsd: fCfg ? Math.max(0, toNum(fCfg.dailyProfitLockUsd) || 0) : 0,
-      openPositions: positions.map((p) => ({
-        id: String(p.positionId ?? p.id ?? `${accountId}:${p.symbol}`),
-        positionId: String(p.positionId ?? p.id ?? ''),
-        accountId,
-        symbol: normalizeWatchlistSymbol(String(p.symbol || '')),
-        side: normalizeSide(p.side ?? (p.isLong === true ? 'long' : p.isLong === false ? 'short' : '')),
-        qty: Math.abs(toNum(p.quantity ?? p.qty ?? p.size)) || 0,
-        entryPrice: toNum(p.entryPrice ?? p.avgEntryPrice),
-        markPrice: toNum(p.markPrice ?? p.indexPrice),
-        stopPrice: toNum(p.stopLossPrice ?? p.stopLoss?.triggerPrice ?? p.slPrice),
-        stopLossId: p.stopLossId ?? p.stopLoss?.id ?? p.stopLoss?.stopLossId ?? null,
-      })),
+      openPositions: normalizedPositions,
     });
   });
 

@@ -4,7 +4,7 @@ import { DEFAULT_THEME } from '../shared/constants.js';
 import { t } from '../shared/i18n.js';
 import { WORKSPACE_COLORS, DEFAULT_WORKSPACE_COLOR, getWorkspaceColorHex } from '../shared/workspaces.js';
 import { h, showToast } from './dom-utils.js';
-import { dispatchBridgeCommand, parseBridgePayload } from './vest-live-adapter.js';
+import { dispatchBridgeCommand, parseBridgePayload, formatVestAccountLabel } from './vest-live-adapter.js';
 
 export const TAB_LOCK_STORAGE_KEY = 'vpt_tab_locked_account';
 export const VEST_ACTIVE_ACCOUNT_PREFIX = 'vest-active-account:';
@@ -268,7 +268,7 @@ export function createAccountLock({
       for (const acc of raw) {
         if (!acc || typeof acc !== 'object') continue;
         const id = normalizeAccountId(acc.accountId ?? acc.id ?? acc.account_id);
-        const name = acc.name || acc.label || acc.accountName || acc.nickname;
+        const name = formatVestAccountLabel(acc);
         if (id && typeof name === 'string' && name.trim()) {
           accountLabels.set(id, name.trim().slice(0, 40));
         }

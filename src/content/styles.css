@@ -716,6 +716,9 @@ html.vpt-viewport-mobile .vpt-hud:not(.vpt-collapsed) {
 .vpt-log-info { color: var(--vpt-text); }
 .vpt-kill-banner { display: none; background: var(--vpt-danger); color: #fff; font-weight: 800; padding: 6px 10px; border-radius: 8px; text-align: center; animation: vpt-pulse 1.1s ease-in-out infinite; }
 .vpt-followers { display: flex; flex-direction: column; gap: 6px; }
+.vpt-follower-item { display: flex; flex-direction: column; gap: 3px; }
+.vpt-follower-label { font-size: 10.5px; font-weight: 700; color: var(--vpt-accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vpt-cp-master-line { font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vpt-follower { display: flex; align-items: center; gap: 6px; }
 .vpt-follower .vpt-check { flex-shrink: 0; }
 .vpt-follower .vpt-select { width: 96px; flex-shrink: 0; }
@@ -896,6 +899,15 @@ html.vpt-has-rf .vpt-cm:not([data-positioned="1"]) { top: 86px; }
   padding: 6px 10px;
   background: var(--vpt-surface);
   border-top: 1px solid var(--vpt-border);
+}
+.vpt-cm-live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: var(--vpt-pos);
+  letter-spacing: 0.02em;
 }
 .vpt-cm-foot-cnt { font-size: 10.5px; color: var(--vpt-muted); }
 
