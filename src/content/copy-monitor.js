@@ -348,18 +348,242 @@ export function buildSwitchMasterCopierPatch(currentCopier = {}, targetAccount =
   };
 }
 
+function normalizeDriftSide(side) {
+  const raw = String(side || '').trim().toUpperCase();
+  if (raw === 'LONG' || raw === 'BUY') return 'LONG';
+  if (raw === 'SHORT' || raw === 'SELL') return 'SHORT';
+  return '';
+}
+
+function buildOpenPositionSignatureSet(row) {
+  const sigs = new Set();
+  if (!row || typeof row !== 'object') return sigs;
+  let list = null;
+  if (Array.isArray(row.positions)) {
+    list = row.positions;
+  } else if (Array.isArray(row.openPositions)) {
+    list = row.openPositions;
+  } else if (row.symbol && Number(row.qty) > 0) {
+    list = [{ symbol: row.symbol, side: row.side, qty: row.qty }];
+  }
+  if (!list) return sigs;
+  for (const pos of list) {
+    if (!pos || typeof pos !== 'object') continue;
+    const qty = Math.abs(Number(pos.qty ?? pos.quantity ?? pos.size ?? 0));
+    if (!Number.isFinite(qty) || !(qty > 0)) continue;
+    const sym = String(pos.symbol || '').trim().toUpperCase();
+    const side = normalizeDriftSide(pos.side);
+    if (!sym || !side) continue;
+    sigs.add(`${sym}:${side}`);
+  }
+  return sigs;
+}
+
+function areSignatureSetsEqual(a, b) {
+  if (a.size !== b.size) return false;
+  for (const sig of a) {
+    if (!b.has(sig)) return false;
+  }
+  return true;
+}
+
+/**
+ * Pure position drift detector comparing active Followers against the Master account.
+ * Each row has `{ accountId, role, enabled, paused, positions: [{ symbol, side, qty }] }`
+ * (also accepts Copy Monitor rows with `openPositions` or top-level `symbol/side/qty`).
+ * Display-only diagnostic — NEVER auto-opens or auto-closes positions.
+ */
+export function detectPositionDrift(rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  const master = list.find((r) => r && typeof r === 'object' && r.role === 'master');
+  if (!master) {
+    return { hasDrift: false, driftedAccountIds: [], summary: '' };
+  }
+
+  const masterSigs = buildOpenPositionSignatureSet(master);
+  const driftedAccountIds = [];
+
+  for (const row of list) {
+    if (!row || typeof row !== 'object' || row.role === 'master') continue;
+    if (row.enabled === false || row.paused === true) continue;
+    const followerSigs = buildOpenPositionSignatureSet(row);
+    if (!areSignatureSetsEqual(masterSigs, followerSigs)) {
+      const id = String(row.accountId ?? '').trim();
+      if (id) driftedAccountIds.push(id);
+    }
+  }
+
+  if (driftedAccountIds.length === 0) {
+    return { hasDrift: false, driftedAccountIds: [], summary: '' };
+  }
+
+  const masterDesc = masterSigs.size > 0 ? [...masterSigs].sort().join(', ') : 'FLAT';
+  const summary = `Position drift: ${driftedAccountIds.length} active follower(s) differ from Master [${masterDesc}] (${driftedAccountIds.join(', ')})`;
+  return {
+    hasDrift: true,
+    driftedAccountIds,
+    summary,
+  };
+}
+
+function isMasterAccountConfigured(copier) {
+  const id = typeof copier?.masterAccountId === 'string' ? copier.masterAccountId.trim() : '';
+  return Boolean(id) && id !== 'master';
+}
+
+function makeDisabledFollowerEntry(acc) {
+  const equity =
+    typeof acc.initialCapital === 'number' && acc.initialCapital > 0
+      ? acc.initialCapital
+      : typeof acc.balanceUsd === 'number' && acc.balanceUsd > 0
+        ? acc.balanceUsd
+        : 10000;
+  return {
+    accountId: String(acc.accountId).trim(),
+    ...(acc.name ? { label: acc.name } : {}),
+    enabled: false,
+    paused: false,
+    sizingMode: 'multiplier',
+    fixedQty: 0.1,
+    multiplier: 1,
+    equity,
+    maxDailyLossUsd: 0,
+    dailyProfitLockUsd: 0,
+  };
+}
+
+/**
+ * Pure cold-start auto-discovery helper for first-time installs (when `masterAccountId` is empty or default `'master'`).
+ * Selects active Vest account (or first live account) as Master and populates remaining accounts as Followers
+ * with `enabled: false` (safety-first: never auto-enable live copying without user consent).
+ */
+export function buildAutoDiscoverCopierPatch(liveAccounts, { activeAccountId = '', currentCopier = {} } = {}) {
+  const copier = currentCopier && typeof currentCopier === 'object' ? currentCopier : {};
+  if (isMasterAccountConfigured(copier)) return null;
+
+  const list = Array.isArray(liveAccounts)
+    ? liveAccounts.filter((a) => a && typeof a === 'object' && String(a.accountId || '').trim())
+    : [];
+  if (list.length === 0) return null;
+
+  const activeClean = typeof activeAccountId === 'string' ? activeAccountId.trim() : '';
+  const masterAcc = (activeClean && list.find((a) => String(a.accountId).trim() === activeClean)) || list[0];
+  const masterId = String(masterAcc.accountId).trim();
+  const masterEquity =
+    typeof masterAcc.initialCapital === 'number' && masterAcc.initialCapital > 0
+      ? masterAcc.initialCapital
+      : typeof masterAcc.balanceUsd === 'number' && masterAcc.balanceUsd > 0
+        ? masterAcc.balanceUsd
+        : typeof copier.masterEquity === 'number' && copier.masterEquity > 0
+          ? copier.masterEquity
+          : 10000;
+
+  const seen = new Set([masterId]);
+  const followers = [];
+  for (const acc of list) {
+    const id = String(acc.accountId).trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    followers.push(makeDisabledFollowerEntry(acc));
+    if (followers.length >= 10) break;
+  }
+
+  return {
+    ...copier,
+    masterAccountId: masterId,
+    masterEquity,
+    followers,
+  };
+}
+
+/**
+ * Pure helper comparing returned live Vest accounts against known `[masterAccountId, ...followers]`.
+ * Returns extra active accounts not yet configured in copier settings.
+ */
+export function findUndiscoveredLiveAccounts(liveAccounts, copier = {}) {
+  if (!isMasterAccountConfigured(copier)) return [];
+  const known = new Set([String(copier.masterAccountId).trim()]);
+  const followers = Array.isArray(copier.followers) ? copier.followers : [];
+  for (const f of followers) {
+    const id = String(f?.accountId || '').trim();
+    if (id) known.add(id);
+  }
+  const list = Array.isArray(liveAccounts) ? liveAccounts : [];
+  const seen = new Set();
+  const extra = [];
+  for (const acc of list) {
+    if (!acc || typeof acc !== 'object') continue;
+    const id = String(acc.accountId || '').trim();
+    if (!id || known.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    extra.push(acc);
+  }
+  return extra;
+}
+
+/**
+ * Pure helper to append newly discovered accounts to `copier.followers` with `enabled: false`.
+ */
+export function buildAddDiscoveredFollowersPatch(currentCopier = {}, newAccounts = []) {
+  const copier = currentCopier && typeof currentCopier === 'object' ? currentCopier : {};
+  const existingFollowers = Array.isArray(copier.followers) ? copier.followers : [];
+  const masterId = typeof copier.masterAccountId === 'string' ? copier.masterAccountId.trim() : '';
+  const known = new Set(masterId ? [masterId] : []);
+  const nextFollowers = [];
+  for (const f of existingFollowers) {
+    if (!f || typeof f !== 'object') continue;
+    const id = String(f.accountId || '').trim();
+    if (!id || known.has(id)) continue;
+    known.add(id);
+    nextFollowers.push({ ...f });
+  }
+  let addedCount = 0;
+  for (const acc of Array.isArray(newAccounts) ? newAccounts : []) {
+    if (nextFollowers.length >= 10) break;
+    const id = String(acc?.accountId || '').trim();
+    if (!id || known.has(id)) continue;
+    known.add(id);
+    nextFollowers.push(makeDisabledFollowerEntry(acc));
+    addedCount += 1;
+  }
+  if (addedCount === 0) return null;
+  return {
+    copier: {
+      ...copier,
+      followers: nextFollowers.slice(0, 10),
+    },
+    addedCount,
+  };
+}
+
 /**
  * Create the floating Trade Copy Monitor controller.
- * @param {{ saveSettings:(patch:object)=>Promise<void>, liveAdapter?:object|null, engines?:object|null,
+ * @param {{ saveSettings?:(patch:object)=>Promise<void>, onSaveSettings?:(patch:object)=>Promise<void>, liveAdapter?:object|null, engines?:object|null,
  *           getHasSession?:()=>boolean, setHasSession?:(v:boolean)=>void }} deps
  */
-export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = null, getHasSession = () => false, setHasSession = () => {} }) {
+export function createCopyMonitor({
+  saveSettings,
+  onSaveSettings,
+  liveAdapter = null,
+  engines = null,
+  getHasSession = () => false,
+  setHasSession = () => {},
+}) {
+  const persistSettings =
+    typeof saveSettings === 'function'
+      ? saveSettings
+      : typeof onSaveSettings === 'function'
+        ? onSaveSettings
+        : () => Promise.resolve();
   let settings = null;
   let root = null;
   let localPosition = null;
   let sampleAccounts = createSampleMonitorAccounts();
   let liveAccounts = [];
   let hasFetchedLiveData = false;
+  let hasSyncedLiveOnce = false;
+  let autoDiscoveredOnce = false;
+  let discoveredNewAccounts = [];
   let liveConnected = false;
   let pollTimer = null;
   let postClosePollTimer = null;
@@ -507,6 +731,8 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
       if (acctRes?.status === 401 || acctRes?.error === 'NO_VEST_SESSION') {
         liveConnected = false;
         hasFetchedLiveData = false;
+        hasSyncedLiveOnce = false;
+        discoveredNewAccounts = [];
         setHasSession(false);
         consecutiveErrors = Math.min(consecutiveErrors + 1, 3);
         safePollRender();
@@ -543,10 +769,11 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
 
       const livePricesBySymbol = buildLivePricesMap();
       const activeAccountId = readVestActiveAccountFromStorage()?.accountId || '';
-      const normalized = normalizeVestAccountsAndPositions(
+      let effectiveCopier = settings?.copier || {};
+      let normalized = normalizeVestAccountsAndPositions(
         acctRes.data,
         mergedPositions,
-        settings.copier,
+        effectiveCopier,
         {
           livePricesBySymbol,
           activeAccountId,
@@ -554,8 +781,35 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
         },
       );
       if (normalized.length > 0) {
+        if (!autoDiscoveredOnce && !isMasterAccountConfigured(effectiveCopier)) {
+          const discoveredCopier = buildAutoDiscoverCopierPatch(normalized, {
+            activeAccountId,
+            currentCopier: effectiveCopier,
+          });
+          if (discoveredCopier) {
+            autoDiscoveredOnce = true;
+            effectiveCopier = discoveredCopier;
+            settings = settings ? { ...settings, copier: discoveredCopier } : settings;
+            persistSettings({ copier: discoveredCopier });
+            normalized = normalizeVestAccountsAndPositions(
+              acctRes.data,
+              mergedPositions,
+              effectiveCopier,
+              {
+                livePricesBySymbol,
+                activeAccountId,
+                balancesResp: balancesRes?.ok ? balancesRes.data : null,
+              },
+            );
+          }
+          discoveredNewAccounts = [];
+        } else {
+          discoveredNewAccounts = findUndiscoveredLiveAccounts(normalized, effectiveCopier);
+        }
+
         liveAccounts = normalized;
         hasFetchedLiveData = true;
+        hasSyncedLiveOnce = true;
       }
 
       // Feed live open positions into Auto-BE engine when Auto-BE is active
@@ -694,7 +948,7 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
         if (promotePreviewOnDrag && getMode() === 'mini') {
           const { settingsPatch } = island.pinExpanded();
           settings = settings ? { ...settings, ...settingsPatch } : settings;
-          saveSettings(settingsPatch);
+          persistSettings(settingsPatch);
           render();
         }
         root?.classList.add('vpt-dragging');
@@ -712,7 +966,7 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
       island.setDragging(false);
       root?.classList.remove('vpt-dragging');
       if (moved) {
-        if (localPosition) saveSettings({ copyMonitorPosition: localPosition });
+        if (localPosition) persistSettings({ copyMonitorPosition: localPosition });
       } else if (onClick) {
         onClick(e);
       }
@@ -726,7 +980,7 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
     const idx = settings.copier.followers.findIndex((f) => f.accountId === accountId);
     if (idx < 0) return;
     const nextFollowers = settings.copier.followers.map((f, i) => (i === idx ? { ...f, ...patch } : f));
-    saveSettings({ copier: { ...settings.copier, followers: nextFollowers } });
+    persistSettings({ copier: { ...settings.copier, followers: nextFollowers } });
   }
 
   async function executeLiveAction(action, currentAccounts) {
@@ -879,7 +1133,7 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
   function onToggleExecutionMode() {
     if (!settings) return;
     const nextLive = !isLiveRequested();
-    saveSettings(buildExecutionModePatch(settings, nextLive));
+    persistSettings(buildExecutionModePatch(settings, nextLive));
     showToast({
       message: tr(nextLive ? 'mode.switchedLive' : 'mode.switchedDryRun'),
       tone: nextLive ? 'success' : 'info',
@@ -923,7 +1177,7 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
   function pinExpanded() {
     const { settingsPatch } = island.pinExpanded();
     settings = settings ? { ...settings, ...settingsPatch } : settings;
-    saveSettings(settingsPatch);
+    persistSettings(settingsPatch);
     render();
     if (localPosition) applyPosition(localPosition);
   }
@@ -932,7 +1186,7 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
     const { settingsPatch } = island.dockToHeader();
     localPosition = null;
     settings = settings ? { ...settings, ...settingsPatch } : settings;
-    saveSettings(settingsPatch);
+    persistSettings(settingsPatch);
     applyPosition(null);
     render();
   }
@@ -940,7 +1194,7 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
   function setMode(nextMode) {
     if (nextMode === 'hidden') {
       island.cancelLeaveTimer();
-      saveSettings(buildFeatureTogglePatch(settings, 'copyMonitorEnabled', false));
+      persistSettings(buildFeatureTogglePatch(settings, 'copyMonitorEnabled', false));
       return;
     }
     if (nextMode === 'expanded') {
@@ -949,9 +1203,31 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
     }
     const { settingsPatch } = island.collapseToMini();
     settings = settings ? { ...settings, ...settingsPatch } : settings;
-    saveSettings(settingsPatch);
+    persistSettings(settingsPatch);
     render();
     if (localPosition) applyPosition(localPosition);
+  }
+
+  function onAddDiscoveredAccounts() {
+    if (!discoveredNewAccounts.length || !settings) return;
+    const res = buildAddDiscoveredFollowersPatch(settings.copier, discoveredNewAccounts);
+    if (!res) {
+      discoveredNewAccounts = [];
+      render();
+      return;
+    }
+    const { copier: nextCopier, addedCount } = res;
+    settings = { ...settings, copier: nextCopier };
+    persistSettings({ copier: nextCopier });
+    const addedIds = new Set(discoveredNewAccounts.map((a) => a.accountId));
+    liveAccounts = liveAccounts.map((a) => (addedIds.has(a.accountId) ? { ...a, paused: true } : a));
+    discoveredNewAccounts = [];
+    render();
+    showToast({
+      message: tr('cm.newAccountsAddedToast', { n: addedCount }),
+      tone: 'success',
+      timeoutMs: 3500,
+    });
   }
 
   function onSwitchMaster(acc) {
@@ -963,7 +1239,7 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
     if (settings) {
       settings = { ...settings, copier: nextCopier };
     }
-    saveSettings({ copier: nextCopier });
+    persistSettings({ copier: nextCopier });
 
     const updatedAccounts = currentAccounts.map((a) => ({
       ...a,
@@ -980,7 +1256,7 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
     });
   }
 
-  function renderAccountRow(acc) {
+  function renderAccountRow(acc, { isDrifted = false, driftTitle = '' } = {}) {
     const isLive = isLiveConnected();
     const isMaster = acc.role === 'master';
     const acctDisplayName = acc.name || acc.accountId;
@@ -1113,6 +1389,17 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
         )
       : null;
 
+    const driftBadge = isDrifted
+      ? h(
+          'span',
+          {
+            class: 'vpt-cm-drift-badge',
+            title: driftTitle || tr('cm.driftTitle'),
+          },
+          tr('cm.driftBadge'),
+        )
+      : null;
+
     const rowMain = h(
       'div',
       { class: 'vpt-cm-row-main' },
@@ -1125,6 +1412,7 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
           starBtn,
           acctNameBtn,
           h('span', { class: `vpt-cm-role ${roleCls}` }, tr(isMaster ? 'cm.role.master' : 'cm.role.follower')),
+          driftBadge,
         ),
         h('div', { class: 'vpt-cm-acct-sub' }, stateBadge, finLine),
         openDetailLine,
@@ -1182,13 +1470,26 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
       'vpt-cm-row',
       isMaster ? 'vpt-cm-row-master' : '',
       acc.guard.protected ? 'vpt-cm-row-protected' : '',
+      isDrifted ? 'vpt-cm-row-drift' : '',
     ]
       .filter(Boolean)
       .join(' ');
     return h('div', { class: rowClasses }, rowMain, guardDrawer);
   }
 
-  function buildPanelContents({ summary, totalPnlText, totalPnlCls, totalRealizedText, totalRealizedCls, totalEquityText, isLive, pollSec, isPreview }) {
+  function buildPanelContents({
+    summary,
+    totalPnlText,
+    totalPnlCls,
+    totalRealizedText,
+    totalRealizedCls,
+    totalEquityText,
+    isLive,
+    pollSec,
+    isPreview,
+    driftState,
+    driftedIdSet,
+  }) {
     const modeBadgeBtn = h(
       'button',
       {
@@ -1212,7 +1513,7 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
         onChange: (e) => {
           const nextSec = sanitizeCopyMonitorPollSec(Number(e.target.value));
           settings = { ...settings, copyMonitorPollSec: nextSec };
-          saveSettings({ copyMonitorPollSec: nextSec });
+          persistSettings({ copyMonitorPollSec: nextSec });
           island.setInteracting(false);
           render();
           if (isLiveRequested() && liveAdapter && !pollInFlight) {
@@ -1338,7 +1639,29 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
     );
     attachDrag(header, { promotePreviewOnDrag: isPreview });
 
-    const rowsEl = h('div', { class: 'vpt-cm-rows' }, ...summary.accounts.map(renderAccountRow));
+    const rowsEl = h(
+      'div',
+      { class: 'vpt-cm-rows' },
+      ...summary.accounts.map((acc) =>
+        renderAccountRow(acc, {
+          isDrifted: driftedIdSet?.has(acc.accountId) === true,
+          driftTitle: driftState?.summary || tr('cm.driftTitle'),
+        }),
+      ),
+    );
+
+    const discoveryBanner =
+      hasSyncedLiveOnce && isLiveConnected() && discoveredNewAccounts.length > 0
+        ? h(
+            'button',
+            {
+              type: 'button',
+              class: 'vpt-cm-discovery-banner',
+              onClick: onAddDiscoveredAccounts,
+            },
+            `+ ${tr('cm.newAccountsBanner', { n: discoveredNewAccounts.length })}`,
+          )
+        : null;
 
     let footerLeft;
     let sampleResetBtn = null;
@@ -1353,7 +1676,7 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
       const sampleBox = h('input', { type: 'checkbox' });
       sampleBox.checked = isSamplePreview();
       sampleBox.addEventListener('change', () => {
-        saveSettings({ copyMonitorSamplePreview: sampleBox.checked });
+        persistSettings({ copyMonitorSamplePreview: sampleBox.checked });
       });
       footerLeft = h('label', { class: 'vpt-check' }, sampleBox, h('span', {}, tr('cm.sampleToggle')));
       if (isSamplePreview()) {
@@ -1391,7 +1714,7 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
       note = h('div', { class: 'vpt-cm-dry-note' }, tr('cm.dryRunNote'));
     }
 
-    return [header, note, rowsEl, footer].filter(Boolean);
+    return [header, note, rowsEl, discoveryBanner, footer].filter(Boolean);
   }
 
   function render() {
@@ -1414,9 +1737,38 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
     const displayTotalRealized = Math.abs(summary.totalRealizedPnlUsd) < 0.005 ? 0 : summary.totalRealizedPnlUsd;
     const totalRealizedText = displayTotalRealized === 0 ? '$0.00' : fmtUsd(displayTotalRealized, { sign: true });
     const totalRealizedCls = displayTotalRealized > 0 ? 'vpt-pos' : displayTotalRealized < 0 ? 'vpt-neg' : 'vpt-muted';
-    const totalEquityText = fmtUsd(summary.totalEquityUsd);
     const isLive = isLiveRequested();
+    const isSyncingLive = isLive && !hasSyncedLiveOnce;
+    const totalEquityText = isSyncingLive ? tr('cm.syncing') : fmtUsd(summary.totalEquityUsd);
     const pollSec = getPollSec();
+
+    const followerEnabledById = new Map(
+      (Array.isArray(settings?.copier?.followers) ? settings.copier.followers : []).map((f) => [
+        String(f?.accountId || '').trim(),
+        f?.enabled !== false,
+      ]),
+    );
+    const driftRows = summary.accounts.map((acc) => ({
+      accountId: acc.accountId,
+      role: acc.role,
+      enabled:
+        acc.role === 'master'
+          ? true
+          : followerEnabledById.has(acc.accountId)
+            ? followerEnabledById.get(acc.accountId)
+            : acc.enabled === true,
+      paused: acc.paused === true,
+      positions: Array.isArray(acc.openPositions)
+        ? acc.openPositions
+        : acc.isOpen
+          ? [{ symbol: acc.symbol, side: acc.side, qty: acc.qty }]
+          : [],
+    }));
+    const driftState =
+      hasSyncedLiveOnce && isLiveConnected()
+        ? detectPositionDrift(driftRows)
+        : { hasDrift: false, driftedAccountIds: [], summary: '' };
+    const driftedIdSet = new Set(driftState.driftedAccountIds);
 
     if (isMini) {
       const pill = h(
@@ -1443,12 +1795,22 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
           h('span', { class: `vpt-cm-sync-dot ${isLive ? 'vpt-cm-dot-live vpt-cm-dot-pulse' : 'vpt-cm-dot-dry'}` }),
           h('span', { class: 'vpt-cm-island-mode' }, isLive ? 'LIVE' : 'SIM'),
         ),
+        driftState.hasDrift
+          ? h(
+              'span',
+              {
+                class: 'vpt-cm-drift-badge vpt-cm-pill-drift',
+                title: driftState.summary || tr('cm.driftTitle'),
+              },
+              tr('cm.driftBadge'),
+            )
+          : null,
         h('span', { class: 'vpt-cm-pill-sep' }, '·'),
         h('span', { class: 'vpt-cm-pill-cnt' }, tr('cm.miniCount', { n: summary.accountCount })),
         h('span', { class: 'vpt-cm-pill-sep' }, '·'),
         h('span', { class: `vpt-cm-pill-pnl ${totalPnlCls}` }, `uPnL ${totalPnlText}`),
         h('span', { class: 'vpt-cm-pill-sep' }, '·'),
-        h('span', { class: 'vpt-cm-pill-equity' }, totalEquityText),
+        h('span', { class: `vpt-cm-pill-equity ${isSyncingLive ? 'vpt-cm-pill-syncing' : ''}` }, totalEquityText),
         h(
           'span',
           {
@@ -1472,6 +1834,8 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
           isLive,
           pollSec,
           isPreview: true,
+          driftState,
+          driftedIdSet,
         });
         const previewCard = h('div', { class: 'vpt-cm-preview-card' }, ...previewNodes);
         const previewPanel = h(
@@ -1503,6 +1867,8 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
       isLive,
       pollSec,
       isPreview: false,
+      driftState,
+      driftedIdSet,
     });
     root.append(...panelNodes);
     applyPosition(localPosition);
@@ -1572,6 +1938,7 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
             role: a.accountId === nextMasterId ? 'master' : 'follower',
           }));
         }
+        discoveredNewAccounts = findUndiscoveredLiveAccounts(liveAccounts, settings?.copier);
       }
       if (getHasSession()) liveConnected = true;
       localPosition = settings.copyMonitorPosition || null;
@@ -1610,6 +1977,8 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
         clearPostClosePoll();
         liveConnected = false;
         hasFetchedLiveData = false;
+        hasSyncedLiveOnce = false;
+        discoveredNewAccounts = [];
       }
     },
     destroy() {
@@ -1617,6 +1986,8 @@ export function createCopyMonitor({ saveSettings, liveAdapter = null, engines = 
       stopPolling();
       clearPostClosePoll();
       clearConfirmTimers();
+      hasSyncedLiveOnce = false;
+      discoveredNewAccounts = [];
       globalThis.removeEventListener?.('resize', onResize);
       globalThis.document?.removeEventListener?.('visibilitychange', onVisibilityChange);
       if (root) {

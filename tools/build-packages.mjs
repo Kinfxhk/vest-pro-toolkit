@@ -71,14 +71,18 @@ function main() {
   if (chromeManifest.manifest_version !== 3 || firefoxManifest.manifest_version !== 3) {
     throw new Error('Both manifest.json and manifest.firefox.json must be Manifest V3.');
   }
-  if (chromeManifest.version !== firefoxManifest.version || chromeManifest.version !== pkg.version) {
+  const versionTag = getReleaseTag(chromeManifest);
+  const releaseSemver = versionTag.replace(/^v/, '');
+  if (
+    chromeManifest.version !== firefoxManifest.version ||
+    (pkg.version !== chromeManifest.version && pkg.version !== releaseSemver)
+  ) {
     throw new Error(`Version mismatch: manifest.json (${chromeManifest.version}), manifest.firefox.json (${firefoxManifest.version}), package.json (${pkg.version})`);
   }
   const constantsSrc = readFileSync(join(ROOT, 'src/shared/constants.js'), 'utf8');
   if (!constantsSrc.includes(`EXT_VERSION = '${chromeManifest.version}'`)) {
     throw new Error(`Version mismatch: src/shared/constants.js EXT_VERSION does not match manifest.json (${chromeManifest.version})`);
   }
-  const versionTag = getReleaseTag(chromeManifest);
   if (!constantsSrc.includes(`RELEASE_TAG = '${versionTag}'`)) {
     throw new Error(`Version mismatch: src/shared/constants.js RELEASE_TAG does not match manifest.json (${versionTag})`);
   }

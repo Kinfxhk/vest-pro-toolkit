@@ -779,6 +779,37 @@ const ROWS = [
     '127.0.0.1 限定・Vest トークンはブラウザ RAM 外へ出ません・Kill-Switch/口座ロック連動。',
     '127.0.0.1 로컬 전용 · Vest 토큰은 브라우저 RAM 외부 유출 없음 · 킬스위치 및 계좌 잠금 연동.',
   ],
+
+  // ---- v1.3.1-beta.1: Position Drift Warning, Cold-Start Syncing & Safe Auto-Discovery ----
+  ['cm.driftBadge', '⚠ Drift', '⚠ 不同步', '⚠ 不同步', '⚠ 不同步', '⚠ ズレ', '⚠ 불일치'],
+  [
+    'cm.driftTitle',
+    'Position drift detected vs Master (warning only — close/flatten manually if needed)',
+    '偵測到持倉與主賬戶不同步（僅提醒，不會自動下單，請按需手動平倉）',
+    '偵測到持倉與主帳戶不同步（僅提醒，不會自動下單，請按需手動平倉）',
+    '检测到持仓与主账户不同步（仅提醒，不会自动下单，请按需手动平仓）',
+    'マスター口座とポジション不一致を検出（警告のみ・自動決済は行いません）',
+    '마스터 계좌와 포지션 불일치 감지 (경고 전용 — 필요 시 수동 청산)',
+  ],
+  ['cm.syncing', 'Syncing…', '同步中…', '同步中…', '同步中…', '同期中…', '동기화 중…'],
+  [
+    'cm.newAccountsBanner',
+    'Found {n} new account(s) — Click to add',
+    '發現 {n} 個新帳號 — 點此加入',
+    '發現 {n} 個新帳號 — 點此加入',
+    '发现 {n} 个新账号 — 点此加入',
+    '新しい口座を {n} 件検出 — クリックして追加',
+    '새 계좌 {n}개 발견 — 클릭하여 추가',
+  ],
+  [
+    'cm.newAccountsAddedToast',
+    'Added {n} new account(s) as disabled followers (enable manually when ready).',
+    '已加入 {n} 個新帳號（預設關閉跟單，請按需手動啟用）。',
+    '已加入 {n} 個新帳號（預設關閉跟單，請按需手動啟用）。',
+    '已加入 {n} 个新账号（默认关闭跟单，请按需手动启用）。',
+    '新しい口座を {n} 件追加しました（安全のため初期オフ・必要に応じて有効化）。',
+    '새 계좌 {n}개를 비활성 팔로워로 추가했습니다 (준비되면 수동으로 활성화하세요).',
+  ],
 ];
 
 function buildMessages(rows) {

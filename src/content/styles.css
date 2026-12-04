@@ -1122,6 +1122,28 @@ html.vpt-viewport-mobile .vpt-hud:not(.vpt-collapsed) {
     height: 34px;
   }
 }
+/* 1200px–1540px laptop screens: shift capsule & mini pill left and cap mini pill width to avoid right Account N button */
+@media (min-width: 1200px) and (max-width: 1540px) {
+  .vpt-hud.vpt-collapsed:not([data-positioned="1"]) {
+    top: 10px;
+    left: 536px;
+    right: auto;
+    bottom: auto;
+    height: 32px;
+  }
+  .vpt-cm.vpt-cm-mini:not([data-positioned="1"]) {
+    top: 9px;
+    left: 668px;
+    right: auto;
+    bottom: auto;
+    max-width: 240px;
+    height: 34px;
+  }
+  .vpt-cm.vpt-cm-mini .vpt-cm-pill {
+    max-width: 100%;
+    overflow: hidden;
+  }
+}
 .vpt-cm.vpt-dragging {
   user-select: none;
   -webkit-user-select: none;
@@ -1231,6 +1253,30 @@ html.vpt-viewport-mobile .vpt-hud:not(.vpt-collapsed) {
   font-variant-numeric: tabular-nums;
   font-weight: 800;
   color: var(--vpt-text);
+}
+.vpt-cm-pill-syncing {
+  color: var(--vpt-muted);
+  font-weight: 700;
+}
+.vpt-cm-drift-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.2);
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  color: var(--vpt-warn, #f59e0b);
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1.3;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.vpt-cm-pill-drift {
+  font-size: 9.5px;
+  padding: 1px 6px;
 }
 .vpt-cm-pill-chevron {
   color: var(--vpt-muted);
@@ -1416,6 +1462,10 @@ html.vpt-viewport-mobile .vpt-hud:not(.vpt-collapsed) {
   border-left: 3px solid var(--vpt-accent);
 }
 .vpt-cm-row-protected { background: rgba(251, 191, 36, 0.07); }
+.vpt-cm-row-drift {
+  background: rgba(245, 158, 11, 0.08);
+  border-left: 3px solid var(--vpt-warn, #f59e0b);
+}
 .vpt-cm-row-master.vpt-cm-row-protected {
   background: rgba(251, 191, 36, 0.10);
   border-left: 3px solid var(--vpt-accent);
@@ -1523,6 +1573,24 @@ html.vpt-viewport-mobile .vpt-hud:not(.vpt-collapsed) {
 .vpt-cm-guard-input { padding: 3px 6px; font-size: 11px; }
 .vpt-cm-guard-stat { font-size: 10.5px; color: var(--vpt-muted); font-variant-numeric: tabular-nums; padding-bottom: 4px; }
 
+.vpt-cm-discovery-banner {
+  appearance: none;
+  border: none;
+  border-top: 1px dashed var(--vpt-accent-border);
+  background: var(--vpt-accent-soft);
+  color: var(--vpt-accent);
+  width: 100%;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.vpt-cm-discovery-banner:hover {
+  background: var(--vpt-accent);
+  color: var(--vpt-accent-ink);
+}
 .vpt-cm-footer {
   display: flex;
   align-items: center;

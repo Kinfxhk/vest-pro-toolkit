@@ -2244,17 +2244,18 @@ describe('manifest & project hygiene', () => {
     assert.match(bg, /MSG\.checkUpdate/);
   });
 
-  it('version bump consistency across manifests, package.json, popup.html, and constants (1.3.0 / v1.3.0-beta.1)', () => {
+  it('version bump consistency across manifests, package.json, popup.html, and constants (1.3.1 / 1.3.1-beta.1)', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
     const ff = JSON.parse(readFileSync(join(ROOT, 'manifest.firefox.json'), 'utf8'));
     const popupHtml = readFileSync(join(ROOT, 'src/popup/popup.html'), 'utf8');
-    assert.equal(manifest.version, '1.3.0');
-    assert.equal(manifest.version_name, '1.3.0-beta.1 (Public Beta)');
-    assert.equal(ff.version, '1.3.0');
-    assert.equal(pkg.version, '1.3.0');
-    assert.equal(constants.EXT_VERSION, '1.3.0');
-    assert.equal(constants.RELEASE_TAG, 'v1.3.0-beta.1');
-    assert.match(popupHtml, /v1\.3\.0-beta\.1/);
+    assert.equal(manifest.version, '1.3.1');
+    assert.equal(manifest.version_name, '1.3.1-beta.1');
+    assert.equal(ff.version, '1.3.1');
+    assert.equal(pkg.version, '1.3.1-beta.1');
+    assert.equal(constants.EXT_VERSION, '1.3.1');
+    assert.equal(constants.EXTENSION_VERSION, '1.3.1-beta.1');
+    assert.equal(constants.RELEASE_TAG, 'v1.3.1-beta.1');
+    assert.match(popupHtml, /v1\.3\.1-beta\.1/);
     assert.ok(manifest.web_accessible_resources[0].resources.includes('src/content/vest-page-bridge.js'));
     assert.ok(ff.web_accessible_resources[0].resources.includes('src/content/vest-page-bridge.js'));
   });
@@ -6972,5 +6973,215 @@ describe('v1.3.0-beta.1 live-device polish: /v3/accounts amount, 1-based numberi
       }
     }
     assert.match(i18n.t('en', 'cm.toast.masterSwitched', { account: 'Account 15 ($500)' }), /Account 15 \(\$500\)/);
+  });
+});
+
+// ====================================================================== v1.3.1-beta.1: P1 Live-Trading Safety & UI Polish
+describe('v1.3.1-beta.1: Position Drift Warning, Cold-Start Syncing, Safe Auto-Discovery & 1200–1540px Responsive Dock', () => {
+  it('detectPositionDrift: matched flat and matched same symbol+side produce zero drift', () => {
+    const flatRes = copyMonitorMod.detectPositionDrift([
+      { accountId: 'm1', role: 'master', enabled: true, paused: false, positions: [] },
+      { accountId: 'f1', role: 'follower', enabled: true, paused: false, positions: [] },
+      { accountId: 'f2', role: 'follower', enabled: true, paused: false, positions: [{ symbol: 'BTC-PERP', side: 'long', qty: 0 }] },
+    ]);
+    assert.equal(flatRes.hasDrift, false);
+    assert.deepEqual(flatRes.driftedAccountIds, []);
+    assert.equal(flatRes.summary, '');
+
+    const matchedRes = copyMonitorMod.detectPositionDrift([
+      {
+        accountId: 'm1',
+        role: 'master',
+        enabled: true,
+        paused: false,
+        positions: [
+          { symbol: 'BTC-PERP', side: 'long', qty: 1.5 },
+          { symbol: 'NDX-USD-PERP', side: 'short', qty: 2 },
+        ],
+      },
+      {
+        accountId: 'f1',
+        role: 'follower',
+        enabled: true,
+        paused: false,
+        positions: [
+          { symbol: 'ndx-usd-perp', side: 'SHORT', qty: 0.5 },
+          { symbol: 'btc-perp', side: 'LONG', qty: 0.75 },
+        ],
+      },
+    ]);
+    assert.equal(matchedRes.hasDrift, false);
+    assert.deepEqual(matchedRes.driftedAccountIds, []);
+    assert.equal(matchedRes.summary, '');
+  });
+
+  it('detectPositionDrift: flags drift when master is flat while follower is open, or master is open while follower is flat / opposite side', () => {
+    const masterFlatFollowerOpen = copyMonitorMod.detectPositionDrift([
+      { accountId: 'm1', role: 'master', enabled: true, paused: false, positions: [] },
+      {
+        accountId: 'f1',
+        role: 'follower',
+        enabled: true,
+        paused: false,
+        positions: [{ symbol: 'BTC-PERP', side: 'long', qty: 0.25 }],
+      },
+      { accountId: 'f2', role: 'follower', enabled: true, paused: false, positions: [] },
+    ]);
+    assert.equal(masterFlatFollowerOpen.hasDrift, true);
+    assert.deepEqual(masterFlatFollowerOpen.driftedAccountIds, ['f1']);
+    assert.match(masterFlatFollowerOpen.summary, /f1/);
+
+    const masterOpenFollowerFlat = copyMonitorMod.detectPositionDrift([
+      {
+        accountId: 'm1',
+        role: 'master',
+        enabled: true,
+        paused: false,
+        positions: [{ symbol: 'GC-PERP', side: 'short', qty: 3 }],
+      },
+      { accountId: 'f1', role: 'follower', enabled: true, paused: false, positions: [] },
+      {
+        accountId: 'f2',
+        role: 'follower',
+        enabled: true,
+        paused: false,
+        positions: [{ symbol: 'GC-PERP', side: 'long', qty: 3 }],
+      },
+    ]);
+    assert.equal(masterOpenFollowerFlat.hasDrift, true);
+    assert.deepEqual(masterOpenFollowerFlat.driftedAccountIds, ['f1', 'f2']);
+    assert.match(masterOpenFollowerFlat.summary, /GC-PERP:SHORT/);
+  });
+
+  it('detectPositionDrift: ignores paused or disabled followers (no false drift) and handles missing master', () => {
+    const res = copyMonitorMod.detectPositionDrift([
+      { accountId: 'm1', role: 'master', enabled: true, paused: false, positions: [] },
+      {
+        accountId: 'f-paused',
+        role: 'follower',
+        enabled: true,
+        paused: true,
+        positions: [{ symbol: 'BTC-PERP', side: 'long', qty: 1 }],
+      },
+      {
+        accountId: 'f-disabled',
+        role: 'follower',
+        enabled: false,
+        paused: false,
+        positions: [{ symbol: 'ETH-PERP', side: 'short', qty: 2 }],
+      },
+    ]);
+    assert.equal(res.hasDrift, false);
+    assert.deepEqual(res.driftedAccountIds, []);
+
+    const noMaster = copyMonitorMod.detectPositionDrift([
+      { accountId: 'f1', role: 'follower', enabled: true, paused: false, positions: [{ symbol: 'BTC-PERP', side: 'long', qty: 1 }] },
+    ]);
+    assert.equal(noMaster.hasDrift, false);
+    assert.deepEqual(noMaster.driftedAccountIds, []);
+  });
+
+  it('safe cold-start auto-discovery populates masterAccountId and disabled followers (enabled: false) once, and detects newly added accounts', () => {
+    const liveAccounts = [
+      { accountId: 'acc-1', name: 'Account 1 ($500)', initialCapital: 500, balanceUsd: 500 },
+      { accountId: 'acc-2', name: 'Account 2 ($500)', initialCapital: 500, balanceUsd: 501 },
+      { accountId: 'acc-3', name: 'Account 3 ($10K)', initialCapital: 10000, balanceUsd: 10050 },
+    ];
+
+    // First-time install with empty masterAccountId -> selects activeAccountId as Master, rest disabled followers
+    const discoveredEmpty = copyMonitorMod.buildAutoDiscoverCopierPatch(liveAccounts, {
+      activeAccountId: 'acc-2',
+      currentCopier: { masterAccountId: '', followers: [], maxSlippageBps: 15, liveExecution: true },
+    });
+    assert.ok(discoveredEmpty);
+    assert.equal(discoveredEmpty.masterAccountId, 'acc-2');
+    assert.equal(discoveredEmpty.followers.length, 2);
+    assert.deepEqual(
+      discoveredEmpty.followers.map((f) => f.accountId),
+      ['acc-1', 'acc-3'],
+    );
+    assert.ok(discoveredEmpty.followers.every((f) => f.enabled === false), 'Auto-discovered followers MUST default to enabled: false');
+
+    // First-time install with default placeholder 'master' -> falls back to first account when activeAccountId is empty
+    const discoveredDefault = copyMonitorMod.buildAutoDiscoverCopierPatch(liveAccounts, {
+      activeAccountId: '',
+      currentCopier: { ...settingsMod.DEFAULT_COPIER },
+    });
+    assert.ok(discoveredDefault);
+    assert.equal(discoveredDefault.masterAccountId, 'acc-1');
+    assert.ok(discoveredDefault.followers.every((f) => f.enabled === false));
+
+    // Already configured masterAccountId -> never overwrites user config
+    const alreadyConfigured = copyMonitorMod.buildAutoDiscoverCopierPatch(liveAccounts, {
+      activeAccountId: 'acc-2',
+      currentCopier: { masterAccountId: 'acc-1', followers: [] },
+    });
+    assert.equal(alreadyConfigured, null);
+
+    // Extra active account purchased later -> detected and added with enabled: false
+    const configuredCopier = {
+      masterAccountId: 'acc-1',
+      masterEquity: 500,
+      followers: [{ accountId: 'acc-2', label: 'Account 2 ($500)', enabled: true, paused: false, sizingMode: 'multiplier', multiplier: 1, equity: 500 }],
+    };
+    const extra = copyMonitorMod.findUndiscoveredLiveAccounts(liveAccounts, configuredCopier);
+    assert.deepEqual(
+      extra.map((a) => a.accountId),
+      ['acc-3'],
+    );
+
+    const addRes = copyMonitorMod.buildAddDiscoveredFollowersPatch(configuredCopier, extra);
+    assert.ok(addRes);
+    assert.equal(addRes.addedCount, 1);
+    assert.equal(addRes.copier.followers.length, 2);
+    const existingF = addRes.copier.followers.find((f) => f.accountId === 'acc-2');
+    const addedF = addRes.copier.followers.find((f) => f.accountId === 'acc-3');
+    assert.equal(existingF.enabled, true, 'Existing enabled follower stays enabled');
+    assert.equal(addedF.enabled, false, 'Newly added follower MUST default to enabled: false');
+    assert.equal(addedF.label, 'Account 3 ($10K)');
+  });
+
+  it('1200px–1540px responsive CSS rule exists while preserving >= 1541px zero-collision coordinates', () => {
+    const css = readFileSync(join(ROOT, 'src/content/styles.css'), 'utf8');
+    // Existing >= 1541px coordinates preserved
+    assert.match(css, /@media\s*\(min-width:\s*1200px\)/);
+    assert.match(css, /top:\s*10px;\s*left:\s*572px;/);
+    assert.match(css, /top:\s*9px;\s*left:\s*730px;/);
+
+    // New 1200px–1540px laptop rule
+    const laptopMatch = css.match(/@media\s*\(min-width:\s*1200px\)\s*and\s*\(max-width:\s*1540px\)\s*\{([\s\S]*?)\n\}/);
+    assert.ok(laptopMatch, 'Expected @media (min-width: 1200px) and (max-width: 1540px) block in styles.css');
+    const block = laptopMatch[1];
+    assert.match(block, /\.vpt-hud\.vpt-collapsed[^{]*\{[^}]*top:\s*10px;[^}]*left:\s*536px;[^}]*height:\s*32px;/);
+    assert.match(block, /\.vpt-cm\.vpt-cm-mini[^{]*\{[^}]*top:\s*9px;[^}]*left:\s*668px;[^}]*max-width:\s*240px;[^}]*height:\s*34px;/);
+  });
+
+  it('v1.3.1-beta.1 version constants, 6-locale i18n keys, and Copy Monitor UI safety invariants', () => {
+    assert.equal(constants.EXT_VERSION, '1.3.1');
+    assert.equal(constants.EXTENSION_VERSION, '1.3.1-beta.1');
+    assert.equal(constants.RELEASE_TAG, 'v1.3.1-beta.1');
+
+    const v131Keys = ['cm.driftBadge', 'cm.driftTitle', 'cm.syncing', 'cm.newAccountsBanner', 'cm.newAccountsAddedToast'];
+    for (const loc of i18n.SUPPORTED_LOCALES) {
+      for (const k of v131Keys) {
+        const val = i18n.MESSAGES[loc]?.[k];
+        assert.ok(typeof val === 'string' && val.trim().length > 0, `Missing v1.3.1 i18n key ${k} for locale ${loc}`);
+      }
+    }
+    assert.equal(i18n.t('zh-HK', 'cm.driftBadge'), '⚠ 不同步');
+    assert.equal(i18n.t('en', 'cm.driftBadge'), '⚠ Drift');
+    assert.equal(i18n.t('zh-HK', 'cm.syncing'), '同步中…');
+    assert.equal(i18n.t('en', 'cm.syncing'), 'Syncing…');
+    assert.equal(i18n.t('zh-HK', 'cm.newAccountsBanner', { n: 2 }), '發現 2 個新帳號 — 點此加入');
+
+    const cmSrc = readFileSync(join(ROOT, 'src/content/copy-monitor.js'), 'utf8');
+    assert.match(cmSrc, /let hasSyncedLiveOnce = false;/);
+    assert.match(cmSrc, /let autoDiscoveredOnce = false;/);
+    assert.match(cmSrc, /detectPositionDrift/);
+    assert.match(cmSrc, /vpt-cm-drift-badge/);
+    assert.match(cmSrc, /vpt-cm-discovery-banner/);
+    assert.match(cmSrc, /cm\.syncing/);
+    assert.doesNotMatch(cmSrc, /\.innerHTML\s*=/);
+    assert.doesNotMatch(cmSrc, /insertAdjacentHTML/);
   });
 });
