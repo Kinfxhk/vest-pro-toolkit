@@ -279,34 +279,32 @@ const PAIRED_TOP_TO_FEAT = Object.freeze({
   autoBeEnabled: 'autoBe',
 });
 
-/** Build a synchronized settings patch when toggling any top-level flag or features.* key. */
+/** Build a minimal synchronized settings patch (ONLY the changed flag) so stale UI snapshots can never clobber other toggles. */
 export function buildFeatureTogglePatch(currentSettings, key, enabled) {
   const val = enabled === true;
-  const curFeatures = sanitizeFeatures(currentSettings?.features);
   if (key in PAIRED_TOP_TO_FEAT) {
     const featKey = PAIRED_TOP_TO_FEAT[key];
     return {
       [key]: val,
-      features: { ...curFeatures, [featKey]: val },
+      features: { [featKey]: val },
     };
   }
   const matchedTop = Object.entries(PAIRED_TOP_TO_FEAT).find(([, f]) => f === key)?.[0];
   if (matchedTop) {
     return {
       [matchedTop]: val,
-      features: { ...curFeatures, [key]: val },
+      features: { [key]: val },
     };
   }
   if (key === 'mcpBridge') {
-    const curMcp = sanitizeMcpSettings(currentSettings?.mcp);
     return {
-      features: { ...curFeatures, mcpBridge: val },
-      mcp: { ...curMcp, enabled: val },
+      features: { mcpBridge: val },
+      mcp: { enabled: val },
     };
   }
   if (key in DEFAULT_FEATURES) {
     return {
-      features: { ...curFeatures, [key]: val },
+      features: { [key]: val },
     };
   }
   return { [key]: val };
@@ -558,7 +556,23 @@ export async function loadSettings(area = defaultArea()) {
   return mergeSettings(stored);
 }
 
-export async function saveSettings(patch, area = defaultArea()) {
-  if (!area) throw new Error('storage area unavailable');
-  await area.set(patch);
+const NESTED_MERGE_KEYS = Object.freeze(['features', 'uiTweaks', 'chartVisuals', 'mcp', 'autoBe', 'copier']);
+let saveQueue = Promise.resolve();
+
+export function saveSettings(patch, area = defaultArea()) {
+  if (!area) return Promise.reject(new Error('storage area unavailable'));
+  const task = async () => {
+    const p = patch && typeof patch === 'object' ? { ...patch } : {};
+    const nestedKeysPresent = NESTED_MERGE_KEYS.filter((k) => p[k] && typeof p[k] === 'object' && !Array.isArray(p[k]));
+    if (nestedKeysPresent.length > 0 && typeof area.get === 'function') {
+      const existing = (await area.get(nestedKeysPresent)) || {};
+      for (const k of nestedKeysPresent) {
+        const prevObj = existing[k] && typeof existing[k] === 'object' ? existing[k] : {};
+        p[k] = { ...prevObj, ...p[k] };
+      }
+    }
+    await area.set(p);
+  };
+  saveQueue = saveQueue.then(task, task);
+  return saveQueue;
 }
