@@ -1276,6 +1276,29 @@ html.vpt-tweak-compact .vpt-tab {
   padding: 4px 7px;
 }
 
+/* ---------- Chart Visuals Settings Controls ---------- */
+.vpt-cv-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.vpt-cv-disabled {
+  opacity: 0.48;
+  pointer-events: none;
+}
+.vpt-range {
+  width: 100%;
+  accent-color: var(--vpt-accent);
+  cursor: pointer;
+  margin: 2px 0;
+}
+.vpt-range-val {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--vpt-accent);
+  font-variant-numeric: tabular-nums;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .vpt-rf-danger, .vpt-kill-banner, .vpt-toast, .vpt-cm-armed { animation: none; }
 }

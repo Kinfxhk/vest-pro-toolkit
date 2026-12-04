@@ -13,6 +13,7 @@ import {
   DEFAULT_EXECUTION_MODE,
 } from './constants.js';
 import { normalizeLocale, DEFAULT_LOCALE } from './i18n.js';
+import { DEFAULT_CHART_VISUALS, normalizeChartVisuals } from './chart-visuals.js';
 
 export const DEFAULT_WATCHLIST_SYMBOLS = Object.freeze([
   'NDX-USD-PERP',
@@ -57,6 +58,7 @@ export const DEFAULT_FEATURES = Object.freeze({
   updateNotifier: true,
   workspaces: true,
   accountLock: true,
+  chartVisuals: true,
 });
 
 export const DEFAULT_UI_TWEAKS = Object.freeze({
@@ -104,6 +106,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
 
   features: DEFAULT_FEATURES,
   uiTweaks: DEFAULT_UI_TWEAKS,
+  chartVisuals: DEFAULT_CHART_VISUALS,
   dismissedUpdateVersion: '',
 
   autoBe: DEFAULT_AUTO_BE,
@@ -191,7 +194,12 @@ export function sanitizeFeatures(raw) {
     updateNotifier: bool(r.updateNotifier, DEFAULT_FEATURES.updateNotifier),
     workspaces: bool(r.workspaces, DEFAULT_FEATURES.workspaces),
     accountLock: bool(r.accountLock, DEFAULT_FEATURES.accountLock),
+    chartVisuals: bool(r.chartVisuals, DEFAULT_FEATURES.chartVisuals),
   };
+}
+
+export function sanitizeChartVisuals(raw) {
+  return normalizeChartVisuals(raw);
 }
 
 export function sanitizeUiTweaks(raw) {
@@ -211,6 +219,7 @@ export function mergeSettings(stored) {
   const rawCopier = sanitizeCopier(s.copier);
   const features = sanitizeFeatures(s.features);
   const uiTweaks = sanitizeUiTweaks(s.uiTweaks);
+  const chartVisuals = sanitizeChartVisuals(s.chartVisuals);
   const dismissedUpdateVersion =
     typeof s.dismissedUpdateVersion === 'string' ? s.dismissedUpdateVersion.trim().slice(0, 64) : d.dismissedUpdateVersion;
   let liveExecution;
@@ -272,6 +281,7 @@ export function mergeSettings(stored) {
 
     features,
     uiTweaks,
+    chartVisuals,
     dismissedUpdateVersion,
 
     autoBe,
@@ -299,7 +309,7 @@ const FEATURE_FLAGS = {
 
 /** Every feature (including coupon swap) is blocked until consent is valid. */
 export function isFeatureActive(settings, feature) {
-  if (feature === 'updateNotifier' || feature === 'workspaces' || feature === 'accountLock') {
+  if (feature === 'updateNotifier' || feature === 'workspaces' || feature === 'accountLock' || feature === 'chartVisuals') {
     return isConsentValid(settings) && settings?.features?.[feature] === true;
   }
   const flag = FEATURE_FLAGS[feature];

@@ -38,6 +38,8 @@ const updateChecker = await src('shared/update-checker.js');
 const workspacesMod = await src('shared/workspaces.js');
 const workspacePanel = await src('content/workspace-panel.js');
 const accountLock = await src('content/account-lock.js');
+const chartVisuals = await src('shared/chart-visuals.js');
+const phase2Panels = await src('content/phase2-panels.js');
 
 const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) <= eps, `expected ${a} ≈ ${b}`);
 
@@ -2146,7 +2148,7 @@ describe('manifest & project hygiene', () => {
       'src/content/workspace-panel.js', 'src/content/account-lock.js',
       'src/content/viewport-mode.js', 'src/content/red-folder.js', 'src/content/translator.js',
       'src/content/auto-be.js', 'src/content/trade-copier.js', 'src/content/styles.css',
-      'src/shared/workspaces.js', 'src/shared/copy-monitor-state.js', 'src/shared/watchlist-presets.js', 'src/shared/news-translate.js',
+      'src/shared/workspaces.js', 'src/shared/chart-visuals.js', 'src/shared/copy-monitor-state.js', 'src/shared/watchlist-presets.js', 'src/shared/news-translate.js',
       'src/shared/diagnostics.js', 'src/shared/error-log.js', 'src/shared/risk-math.js', 'src/shared/econ-calendar.js',
       'src/shared/update-checker.js', 'src/shared/i18n.js', 'src/shared/glossary.js', 'src/popup/popup.html', 'src/popup/popup.js',
       'src/popup/popup.css', 'tests/run-tests.mjs',
@@ -2200,17 +2202,17 @@ describe('manifest & project hygiene', () => {
     assert.match(bg, /MSG\.checkUpdate/);
   });
 
-  it('version bump consistency across manifests, package.json, popup.html, and constants (1.1.0 / v1.1.0-beta.1)', () => {
+  it('version bump consistency across manifests, package.json, popup.html, and constants (1.2.0 / v1.2.0-beta.1)', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
     const ff = JSON.parse(readFileSync(join(ROOT, 'manifest.firefox.json'), 'utf8'));
     const popupHtml = readFileSync(join(ROOT, 'src/popup/popup.html'), 'utf8');
-    assert.equal(manifest.version, '1.1.0');
-    assert.equal(manifest.version_name, '1.1.0-beta.1 (Public Beta)');
-    assert.equal(ff.version, '1.1.0');
-    assert.equal(pkg.version, '1.1.0');
-    assert.equal(constants.EXT_VERSION, '1.1.0');
-    assert.equal(constants.RELEASE_TAG, 'v1.1.0-beta.1');
-    assert.match(popupHtml, /v1\.1\.0-beta\.1/);
+    assert.equal(manifest.version, '1.2.0');
+    assert.equal(manifest.version_name, '1.2.0-beta.1 (Public Beta)');
+    assert.equal(ff.version, '1.2.0');
+    assert.equal(pkg.version, '1.2.0');
+    assert.equal(constants.EXT_VERSION, '1.2.0');
+    assert.equal(constants.RELEASE_TAG, 'v1.2.0-beta.1');
+    assert.match(popupHtml, /v1\.2\.0-beta\.1/);
     assert.ok(manifest.web_accessible_resources[0].resources.includes('src/content/vest-page-bridge.js'));
     assert.ok(ff.web_accessible_resources[0].resources.includes('src/content/vest-page-bridge.js'));
   });
@@ -3155,5 +3157,253 @@ describe('v1.1.0-beta.1: vest-live-adapter chart state (fetchChartState & saveCh
     const css = readFileSync(join(ROOT, 'src/content/styles.css'), 'utf8');
     assert.match(css, /html\.vpt-tweak-compact/);
     assert.match(css, /html\.vpt-tweak-accent-bar/);
+  });
+});
+
+// ====================================================================== v1.2.0-beta.1: Chart Visuals
+describe('v1.2.0-beta.1: chart-visuals.js (color alpha, mark parsing, transforms & clamping)', () => {
+  const CV = chartVisuals;
+
+  it('applyAlphaToColor converts #RGB, #RGBA, #RRGGBB, #RRGGBBAA, rgb(), rgba(), oklch() & handles edge cases', () => {
+    assert.equal(CV.applyAlphaToColor('#2c5', 0.5), 'rgba(34, 204, 85, 0.5)');
+    assert.equal(CV.applyAlphaToColor('#2c5f', 0.4), 'rgba(34, 204, 85, 0.4)');
+    assert.equal(CV.applyAlphaToColor('#22c55e', 0.85), 'rgba(34, 197, 94, 0.85)');
+    assert.equal(CV.applyAlphaToColor('#f43f5eff', 0.45), 'rgba(244, 63, 94, 0.45)');
+    assert.equal(CV.applyAlphaToColor('rgb(34, 197, 94)', 0.55), 'rgba(34, 197, 94, 0.55)');
+    assert.equal(CV.applyAlphaToColor('rgba(244, 63, 94, 0.9)', 0.35), 'rgba(244, 63, 94, 0.35)');
+    assert.equal(CV.applyAlphaToColor('rgb(34 197 94 / 0.8)', 0.6), 'rgba(34, 197, 94, 0.6)');
+    assert.equal(CV.applyAlphaToColor('oklch(72% .12 160)', 0.45), 'oklch(72% .12 160 / 0.45)');
+    assert.equal(CV.applyAlphaToColor('oklch(19.81% .0097 159.06 / 0.9)', 0.35), 'oklch(19.81% .0097 159.06 / 0.35)');
+
+    // Alpha clamping & edge cases
+    assert.equal(CV.applyAlphaToColor('#22c55e', -0.5), 'rgba(34, 197, 94, 0)');
+    assert.equal(CV.applyAlphaToColor('#22c55e', 2.5), 'rgba(34, 197, 94, 1)');
+    assert.equal(CV.applyAlphaToColor('transparent', 0.45), 'transparent');
+    assert.equal(CV.applyAlphaToColor('', 0.5), '');
+    assert.equal(CV.applyAlphaToColor(null, 0.5), '');
+  });
+
+  it('parseVestMark extracts buy/sell side, numeric price & clean formattedPrice with fallbacks', () => {
+    const buy = CV.parseVestMark({
+      id: 'm1',
+      time: 1733300000,
+      label: 'B',
+      text: 'Bought 0.5 BTC at $96,420.50',
+    });
+    assert.deepEqual(buy, {
+      id: 'm1',
+      time: 1733300000,
+      side: 'buy',
+      price: 96420.5,
+      formattedPrice: '96,420.5',
+    });
+
+    const sell = CV.parseVestMark({
+      id: 42,
+      time: 1733300600,
+      label: 'S',
+      text: 'Sold 0.5 BTC at $96,580.00',
+    });
+    assert.deepEqual(sell, {
+      id: '42',
+      time: 1733300600,
+      side: 'sell',
+      price: 96580,
+      formattedPrice: '96,580',
+    });
+
+    // Small decimal price & array text fallback
+    const micro = CV.parseVestMark({
+      id: 'm3',
+      time: 1733301200,
+      text: ['Sold 1000 PEPE', '@ $0.00450'],
+    });
+    assert.equal(micro.side, 'sell');
+    assert.equal(micro.price, 0.0045);
+    assert.equal(micro.formattedPrice, '0.0045');
+
+    // Missing price falls back gracefully without throwing
+    const noPrice = CV.parseVestMark({ id: 'm4', time: 1733301800, label: 'B', text: 'Filled market order' });
+    assert.equal(noPrice.side, 'buy');
+    assert.equal(noPrice.price, null);
+    assert.equal(noPrice.formattedPrice, '');
+
+    assert.equal(CV.parseVestMark(null), null);
+    assert.equal(CV.parseVestMark('bad'), null);
+  });
+
+  it('transformVestMarks handles all 5 marker styles accurately', () => {
+    const sampleMarks = [
+      { id: '1', time: 1733300000, label: 'B', text: 'Bought 0.5 BTC at $96,420.50', color: 'green', minSize: 22 },
+      { id: '2', time: 1733300600, label: 'S', text: 'Sold 0.5 BTC at $96,580.00', color: 'red', minSize: 22 },
+    ];
+
+    // 1. hidden
+    assert.deepEqual(CV.transformVestMarks(sampleMarks, { markerStyle: 'hidden' }), []);
+
+    // 2. default_bs (original untouched)
+    const def = CV.transformVestMarks(sampleMarks, { markerStyle: 'default_bs' });
+    assert.equal(def, sampleMarks);
+
+    // 3. mini_dot
+    const dots = CV.transformVestMarks(sampleMarks, { markerStyle: 'mini_dot', markerOpacity: 0.8 });
+    assert.equal(dots.length, 2);
+    assert.equal(dots[0].label, '');
+    assert.equal(dots[0].minSize, 10);
+    assert.equal(dots[0].color.background, 'rgba(34, 197, 94, 0.8)');
+    assert.equal(dots[1].color.background, 'rgba(244, 63, 94, 0.8)');
+
+    // 4. arrow_price (with passThroughMarks, executions & fallbackMarks)
+    const arrowPrice = CV.transformVestMarks(sampleMarks, {
+      markerStyle: 'arrow_price',
+      showExecPrice: true,
+      execPriceFontSize: 11,
+      markerOpacity: 0.85,
+    });
+    assert.deepEqual(arrowPrice.passThroughMarks, []);
+    assert.equal(arrowPrice.executions.length, 2);
+    assert.equal(arrowPrice.executions[0].side, 'buy');
+    assert.equal(arrowPrice.executions[0].price, 96420.5);
+    assert.equal(arrowPrice.executions[0].text, '96,420.5');
+    assert.match(arrowPrice.executions[0].font, /^600 11px /);
+    assert.equal(arrowPrice.executions[0].arrowColor, 'rgba(34, 197, 94, 0.85)');
+    assert.equal(arrowPrice.executions[1].side, 'sell');
+    assert.equal(arrowPrice.executions[1].text, '96,580');
+    assert.equal(arrowPrice.fallbackMarks.length, 2);
+    assert.equal(arrowPrice.fallbackMarks[0].label, '▲');
+    assert.equal(arrowPrice.fallbackMarks[1].label, '▼');
+    assert.equal(arrowPrice.fallbackMarks[0].minSize, 16);
+
+    // 5. arrow_only (no price text)
+    const arrowOnly = CV.transformVestMarks(sampleMarks, { markerStyle: 'arrow_only', showExecPrice: true });
+    assert.deepEqual(arrowOnly.passThroughMarks, []);
+    assert.equal(arrowOnly.executions[0].text, '');
+    assert.equal(arrowOnly.executions[1].text, '');
+    assert.equal(arrowOnly.fallbackMarks[0].label, '▲');
+  });
+
+  it('normalizeChartVisuals clamps numeric ranges, validates enums/hex, and integrates with settings & consent gate', () => {
+    const def = CV.normalizeChartVisuals({});
+    assert.deepEqual(def, {
+      markerStyle: 'arrow_price',
+      showExecPrice: true,
+      execPriceFontSize: 10,
+      markerOpacity: 0.85,
+      buyColor: '#22c55e',
+      sellColor: '#f43f5e',
+      positionOpacity: 0.45,
+      lineOpacity: 0.55,
+      positionPlacement: 'left',
+    });
+
+    const clampedLow = CV.normalizeChartVisuals({
+      markerStyle: 'bogus',
+      showExecPrice: 'yes',
+      execPriceFontSize: 4,
+      markerOpacity: 0.05,
+      buyColor: 'not-a-hex',
+      sellColor: '#f00',
+      positionOpacity: 0.01,
+      lineOpacity: 0.01,
+      positionPlacement: 'top',
+    });
+    assert.equal(clampedLow.markerStyle, 'arrow_price');
+    assert.equal(clampedLow.showExecPrice, true);
+    assert.equal(clampedLow.execPriceFontSize, 9);
+    assert.equal(clampedLow.markerOpacity, 0.25);
+    assert.equal(clampedLow.buyColor, '#22c55e');
+    assert.equal(clampedLow.sellColor, '#ff0000');
+    assert.equal(clampedLow.positionOpacity, 0.2);
+    assert.equal(clampedLow.lineOpacity, 0.15);
+    assert.equal(clampedLow.positionPlacement, 'left');
+
+    const clampedHigh = CV.normalizeChartVisuals({
+      execPriceFontSize: 28,
+      markerOpacity: 3,
+      positionOpacity: 5,
+      lineOpacity: 9,
+      positionPlacement: 'default',
+      markerStyle: 'mini_dot',
+    });
+    assert.equal(clampedHigh.execPriceFontSize, 13);
+    assert.equal(clampedHigh.markerOpacity, 1);
+    assert.equal(clampedHigh.positionOpacity, 1);
+    assert.equal(clampedHigh.lineOpacity, 1);
+    assert.equal(clampedHigh.positionPlacement, 'default');
+    assert.equal(clampedHigh.markerStyle, 'mini_dot');
+
+    // Settings schema integration & consent gating
+    const sDef = settingsMod.mergeSettings({});
+    assert.equal(sDef.features.chartVisuals, true);
+    assert.deepEqual(sDef.chartVisuals, CV.DEFAULT_CHART_VISUALS);
+    assert.equal(settingsMod.isFeatureActive(sDef, 'chartVisuals'), false);
+
+    const sConsented = settingsMod.mergeSettings({
+      ...settingsMod.buildConsentRecord({ locale: 'zh-HK' }),
+      chartVisuals: { positionOpacity: 0.35, positionPlacement: 'default' },
+    });
+    assert.equal(settingsMod.isFeatureActive(sConsented, 'chartVisuals'), true);
+    assert.equal(sConsented.chartVisuals.positionOpacity, 0.35);
+    assert.equal(sConsented.chartVisuals.positionPlacement, 'default');
+
+    const sOff = settingsMod.mergeSettings({
+      ...sConsented,
+      features: { chartVisuals: false },
+    });
+    assert.equal(settingsMod.isFeatureActive(sOff, 'chartVisuals'), false);
+  });
+
+  it('6-locale i18n parity & security invariants for Chart Visuals and TradingView bridge hook', () => {
+    const cvKeys = [
+      'popup.feat.chartVisuals',
+      'cv.title',
+      'cv.enable',
+      'cv.markerStyle',
+      'cv.style.arrow_price',
+      'cv.style.arrow_only',
+      'cv.style.mini_dot',
+      'cv.style.default_bs',
+      'cv.style.hidden',
+      'cv.execPriceFontSize',
+      'cv.markerOpacity',
+      'cv.positionOpacity',
+      'cv.preset.translucent',
+      'cv.preset.light',
+      'cv.preset.native',
+      'cv.placement',
+      'cv.placement.left',
+      'cv.placement.default',
+      'cv.note',
+    ];
+    for (const loc of i18n.SUPPORTED_LOCALES) {
+      for (const k of cvKeys) {
+        const val = i18n.t(loc, k);
+        assert.ok(val && val !== k, `missing ${loc}.${k}`);
+      }
+    }
+
+    assert.equal(typeof phase2Panels.buildChartVisualsSection, 'function');
+
+    const bridgeCode = readFileSync(join(ROOT, 'src/content/vest-page-bridge.js'), 'utf8');
+    const cvCode = readFileSync(join(ROOT, 'src/shared/chart-visuals.js'), 'utf8');
+    const mainCode = readFileSync(join(ROOT, 'src/content/main.js'), 'utf8');
+
+    assert.match(bridgeCode, /vpt:chart-visuals/);
+    assert.match(bridgeCode, /createPositionLine/);
+    assert.match(bridgeCode, /createOrderLine/);
+    assert.match(bridgeCode, /createExecutionShape/);
+    assert.match(bridgeCode, /getMarks/);
+    assert.match(bridgeCode, /refreshMarks/);
+    assert.match(bridgeCode, /setLineLength/);
+    assert.match(mainCode, /vpt:chart-visuals/);
+
+    for (const [name, code] of [
+      ['chart-visuals.js', cvCode],
+      ['vest-page-bridge.js', bridgeCode],
+    ]) {
+      assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML/.test(code), `${name}: must never use innerHTML`);
+      assert.ok(!/localStorage|sessionStorage|chrome\.storage|browser\.storage|indexedDB|document\.cookie/i.test(code), `${name}: must never touch storage/cookies`);
+      assert.ok(!/sendBeacon|new WebSocket|EventSource|gtag|sentry|mixpanel/i.test(code), `${name}: zero telemetry`);
+    }
   });
 });

@@ -7,28 +7,28 @@
 **免費、開源、零遙測的 Vest Markets 多功能交易助手與中文跟單監控套件**
 *Free, Open-Source, Zero-Telemetry Multi-Language Toolkit & Copy Monitor for [Vest Markets](https://next.vestmarkets.com/)*
 
-`Public Beta v1.1.0-beta.1` · `Chrome & Firefox Manifest V3` · `MIT License` · `Zero Telemetry` · `181/181 Tests Passing` · `Vest Native Theme` · `Workspaces & Account Lock` · `6 Locales`
+`Public Beta v1.2.0-beta.1` · `Chrome & Firefox Manifest V3` · `MIT License` · `Zero Telemetry` · `186/186 Tests Passing` · `Chart Visuals` · `Vest Native Theme` · `Workspaces & Account Lock` · `6 Locales`
 
 </div>
 
 ---
 
-> **公測版本聲明｜Public Beta Notice（v1.1.0-beta.1）**
-> 本版本為 **v1.1.0-beta.1 公測版**，全新推出 **Vest 官方原生風格主題（`vest_native`，預設主題，精準對齊 `next.vestmarkets.com` `oklch` 深／淺色設計系統）**、**命名工作區（Named Workspaces，支援可選 Vest 圖表佈局與畫線快照 `GET/PUT /v3/user-state/charts/{symbol}` 及 JSON 匯入／匯出）**、**單分頁賬戶鎖定保護（Per-Tab Account Lock Guard，透過 `sessionStorage` 獨立鎖定各分頁賬戶並即時警示跨分頁誤切賬戶）** 以及 **非破壞性官方介面微調（緊湊模式 + 頂部 2px 賬戶／工作區識別色條）**。同時延續 **三按鈕首次同意引導**、**Vest v3 實盤執行橋接與轉接器（RAM-only Token）**、**實盤多賬戶跟單監控與自動保本（Auto-BE）** 及 **一鍵同步至 Vest 官方收藏清單**。任何實盤交易操作均須由使用者自行核對並承擔風險。
+> **公測版本聲明｜Public Beta Notice（v1.2.0-beta.1）**
+> 本版本為 **v1.2.0-beta.1 公測版**，全新推出 **非破壞性圖表視覺優化（Chart Visuals）**：自動將 Vest TradingView 預設粗大 `B`/`S` 圓點替換為**乾淨箭嘴＋細字成交價（`▲/▼ 96,420`）**（另支援純箭嘴、極簡細點、原生 `B/S` 與隱藏五種模式）、支援 **持倉／掛單／TP／SL 標籤通透淡化（20%–100%，內建 35% 通透 / 55% 輕淡 / 100% 原生一鍵預設）** 以及 **靠左停靠讓出右側 K 線**，無需重載即可即時調整並 100% 一鍵還原。同時延續 **Vest 官方原生風格主題（`vest_native`）**、**命名工作區與圖表快照**、**單分頁賬戶鎖定保護**、**非破壞性官方介面微調**、**Vest v3 實盤執行橋接（RAM-only Token）**、**實盤多賬戶跟單監控與自動保本（Auto-BE）** 及 **一鍵同步至 Vest 官方收藏清單**。任何實盤交易操作均須由使用者自行核對並承擔風險。
 >
-> *This is **v1.1.0-beta.1 Public Beta** by **KINFX / Propfirms Drama** (codename Project Usurper). Introduces the **Vest Official Native Theme (`vest_native`, new default)** matching `next.vestmarkets.com`'s exact `oklch` dark/light design tokens, **Named Workspaces** with optional Vest chart layout & drawings snapshots (`GET/PUT /v3/user-state/charts/{symbol}`) + JSON import/export, **Per-Tab Account Lock Guard** preventing cross-tab wrong-account orders, and **Non-Destructive Official UI Tweaks** (pure CSS compact mode & 2px top accent bar).*
+> *This is **v1.2.0-beta.1 Public Beta** by **KINFX / Propfirms Drama** (codename Project Usurper). Introduces the non-destructive, 100% reversible **Chart Visuals** module: replaces bulky default `B`/`S` fill circles with **clean execution arrows + compact price labels (`▲/▼ 96,420`)** (5 styles: Arrows+Price, Arrows Only, Minimal Dot, Vest Native B/S, Hidden), **translucent active Position/Order/TP/SL tags (`20%–100%` with 1-click presets)** so candlesticks shine through, and **left-side tag docking** to keep latest right-edge candles unobstructed—updating live with zero page reload.*
 
 ---
 
 ## 快速下載與安裝 / Quick Download & Install（1 分鐘完成）
 
 ### ⬇️ 第一步：直接下載插件套件（Chrome ZIP / Firefox XPI）
-- 👉 **[一鍵下載 Chrome 公測版 ZIP（vest-pro-toolkit-v1.1.0-beta.1-chrome.zip）](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.1.0-beta.1/vest-pro-toolkit-v1.1.0-beta.1-chrome.zip)**
-- 👉 **[一鍵下載 Firefox 公測版 XPI（vest-pro-toolkit-v1.1.0-beta.1-firefox.xpi）](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.1.0-beta.1/vest-pro-toolkit-v1.1.0-beta.1-firefox.xpi)**
-*(或前往 [Releases 頁面](https://github.com/Kinfxhk/vest-pro-toolkit/releases/tag/v1.1.0-beta.1) 下載；右鍵點擊連結選「另存連結為…」即可直接保存。)*
+- 👉 **[一鍵下載 Chrome 公測版 ZIP（vest-pro-toolkit-v1.2.0-beta.1-chrome.zip）](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.2.0-beta.1/vest-pro-toolkit-v1.2.0-beta.1-chrome.zip)**
+- 👉 **[一鍵下載 Firefox 公測版 XPI（vest-pro-toolkit-v1.2.0-beta.1-firefox.xpi）](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.2.0-beta.1/vest-pro-toolkit-v1.2.0-beta.1-firefox.xpi)**
+*(或前往 [Releases 頁面](https://github.com/Kinfxhk/vest-pro-toolkit/releases/tag/v1.2.0-beta.1) 下載；右鍵點擊連結選「另存連結為…」即可直接保存。)*
 
 ### 🧩 第二步：載入到 Chrome / Brave / Edge
-1. **解壓縮**剛下載的 `vest-pro-toolkit-v1.1.0-beta.1-chrome.zip`（Mac 雙擊 / Windows 右鍵「全部解壓縮」），會出現一個叫 **`vest-pro-toolkit-chrome`** 的資料夾（裡面只有插件檔案，已幫你整理好）。
+1. **解壓縮**剛下載的 `vest-pro-toolkit-v1.2.0-beta.1-chrome.zip`（Mac 雙擊 / Windows 右鍵「全部解壓縮」），會出現一個叫 **`vest-pro-toolkit-chrome`** 的資料夾（裡面只有插件檔案，已幫你整理好）。
 2. 在瀏覽器網址列輸入 **`chrome://extensions`** 並按 Enter。
 3. 打開頁面右上角的 **「開發人員模式（Developer mode）」** 開關。
 4. 點擊左上角的 **「載入未封裝項目（Load unpacked）」**，直接選取剛才解壓出來的整個 **`vest-pro-toolkit-chrome`** 資料夾（不用再點進子資料夾）→ 按「選取」。
@@ -37,7 +37,7 @@
    - **「先看一下（安全模擬模式）/ Preview First (Dry-Run Mode)」**：啟用所有介面、計算器、翻譯、自選與紅色新聞功能，跟單與自動保本維持安全模擬模式，隨時可一鍵切換為實盤。
    - **「暫時退出 / Decline & Exit」**：關閉彈窗，本次不啟用任何功能（隨時可由彈窗或右下角膠囊重新開啟）。
 
-> *Quick English Install (Chrome/Brave/Edge): Download [`vest-pro-toolkit-v1.1.0-beta.1-chrome.zip`](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.1.0-beta.1/vest-pro-toolkit-v1.1.0-beta.1-chrome.zip) → unzip to get `vest-pro-toolkit-chrome/` → open `chrome://extensions` → toggle **Developer mode** ON → click **Load unpacked** and select `vest-pro-toolkit-chrome/` → visit `next.vestmarkets.com` and choose **Accept & Enable Live**, **Preview First (Dry-Run Mode)**, or **Decline & Exit**. For **Firefox 121+**, download [`vest-pro-toolkit-v1.1.0-beta.1-firefox.xpi`](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.1.0-beta.1/vest-pro-toolkit-v1.1.0-beta.1-firefox.xpi) or see the Firefox installation section below.*
+> *Quick English Install (Chrome/Brave/Edge): Download [`vest-pro-toolkit-v1.2.0-beta.1-chrome.zip`](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.2.0-beta.1/vest-pro-toolkit-v1.2.0-beta.1-chrome.zip) → unzip to get `vest-pro-toolkit-chrome/` → open `chrome://extensions` → toggle **Developer mode** ON → click **Load unpacked** and select `vest-pro-toolkit-chrome/` → visit `next.vestmarkets.com` and choose **Accept & Enable Live**, **Preview First (Dry-Run Mode)**, or **Decline & Exit**. For **Firefox 121+**, download [`vest-pro-toolkit-v1.2.0-beta.1-firefox.xpi`](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.2.0-beta.1/vest-pro-toolkit-v1.2.0-beta.1-firefox.xpi) or see the Firefox installation section below.*
 
 ---
 
@@ -94,6 +94,7 @@ An open-source Chrome & Firefox WebExtension (Manifest V3) for [Vest Markets](ht
 
 | 功能 / Feature | 檔案 / Files | 說明 / Details |
 |---|---|---|
+| **非破壞性圖表視覺優化**<br>Chart Visuals (Arrows & Translucent Tags) | `src/shared/chart-visuals.js`, `src/content/vest-page-bridge.js`, `src/content/phase2-panels.js` | 於 MAIN world 非破壞性掛接 Vest TradingView 圖表實例：將預設 `B`/`S` 圓點換成乾淨成交箭嘴＋細字成交價（`▲/▼ 96,420`，5 種樣式可選，字級 9–13px 與透明度可調），並將持倉／掛單／TP／SL 標籤設為通透（20%–100%，附 35% / 55% / 100% 預設）及靠左停靠讓出右側 K 線；100% 即時可逆免重載。 |
 | **可拖曳浮動膠囊 + 快捷設定分頁**<br>Draggable Floating Capsule & Settings Tab | `src/content/risk-panel.js`, `src/content/styles.css` | 收合時顯示精緻可拖曳膠囊（`KINFX · Vest`、即時狀態燈、風險徽章），一鍵展開／收合並於 `chrome.storage.local` 記住拖曳座標（自動視窗邊界限制）。展開面板內建 **設定 / Settings** 分頁，免離開交易畫面即時切換語言、主題、視窗模式、功能開關、賬戶結餘及問題回報。 |
 | **Vest 官方原生主題 + 6 款精選配色**<br>Vest Native Theme & 6 Visual Themes | `src/shared/constants.js`, `src/content/styles.css`, `src/popup/popup.css` | 新增預設主題 `vest_native`（Vest 原生風格），直接引用 Vest 線上 `oklch` 深／淺色設計變數、8px 圓角、1px 極細邊框、薄荷翡翠主色與等寬數字（`tabular-nums`），自動隨 Vest 深淺色切換；另保留 `midnight`、`oled`、`institutional`、`emerald`、`light`。 |
 | **命名工作區與圖表快照**<br>Named Workspaces & Chart Snapshots | `src/shared/workspaces.js`, `src/content/workspace-panel.js`, `src/content/vest-live-adapter.js` | 最多儲存 16 個工作區（本機 `vpt_workspaces`），記錄賬戶鎖定、合約、風險預設、主題、視窗模式、緊湊模式與可選 Vest 圖表佈局及畫線快照（`GET/PUT /v3/user-state/charts/{symbol}`，單筆上限 120KB）。提供 HUD 工作區分頁、浮動膠囊一鍵切換器與嚴格驗證的 JSON 匯入／匯出。 |
@@ -136,7 +137,7 @@ node tools/build-packages.mjs
 
 這會於 `dist/` 建立：
 - `dist/vest-pro-toolkit-firefox/`（已將 `manifest.firefox.json` 複製為 `manifest.json` 的乾淨插件資料夾）
-- `dist/vest-pro-toolkit-v1.1.0-beta.1-firefox.xpi`（Firefox 封裝檔）
+- `dist/vest-pro-toolkit-v1.2.0-beta.1-firefox.xpi`（Firefox 封裝檔）
 
 ### 方式一：標準版 Firefox 121+（載入暫用附加元件 / Load Temporary Add-on）
 1. 在 Firefox 網址列輸入 **`about:debugging#/runtime/this-firefox`** 並按 Enter。
@@ -146,7 +147,7 @@ node tools/build-packages.mjs
 
 ### 方式二：Firefox Developer Edition / Nightly（安裝 `.xpi` 檔）
 1. 於 `about:config` 將 `xpinstall.signatures.required` 設為 `false`（未簽署公測包所需）。
-2. 開啟 **`about:addons`** → 點擊右上角齒輪圖示 → **「從檔案安裝附加元件…（Install Add-on From File…）」** → 選取 **`dist/vest-pro-toolkit-v1.1.0-beta.1-firefox.xpi`**（或直接拖曳 `.xpi` 至視窗）。
+2. 開啟 **`about:addons`** → 點擊右上角齒輪圖示 → **「從檔案安裝附加元件…（Install Add-on From File…）」** → 選取 **`dist/vest-pro-toolkit-v1.2.0-beta.1-firefox.xpi`**（或直接拖曳 `.xpi` 至視窗）。
 
 > **Firefox 公告翻譯提示 / Note on Announcement Translation in Firefox:**
 > Firefox 並未內建 Chrome 的本機 `Translator` API；於 Firefox 開啟公告／新聞翻譯時，插件會自動提示並引導你於設定中切換為可選的 **Google Free** 或 **DeepL Free**（並於擴充功能彈出視窗點按授權可選網域權限）。
@@ -177,7 +178,8 @@ manifest.firefox.json                 Firefox 121+ MV3; background.scripts (modu
 src/background.js                     Background worker/event page: alarms -> cache exchangeInfo (60m) & econ calendar (6h)
 src/shared/                           Pure ES modules (Node unit-testable, zero top-level DOM/chrome)
   constants.js                        URLs, themes (6, default vest_native), viewport modes (3), versions, support code
-  settings.js                         Schema, consent record, feature gating, uiTweaks, HUD position sanitization
+  chart-visuals.js                    Pure Chart Visuals normalization, alpha color conversion & Vest mark transforms
+  settings.js                         Schema, consent record, feature gating, uiTweaks, chartVisuals, HUD position sanitization
   workspaces.js                       Named Workspaces schema (max 16), 120KB chart snapshot cap, strict JSON import/export
   diagnostics.js                      Privacy-preserving diagnostics sanitizer & GitHub issue URL builder
   error-log.js                        Local PII-scrubbed 50-entry error ring buffer & extension-only global capture

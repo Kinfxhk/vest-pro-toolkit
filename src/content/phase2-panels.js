@@ -7,6 +7,7 @@ import { AutoBeEngine } from './auto-be.js';
 import { TradeCopierEngine } from './trade-copier.js';
 import { sanitizeFollower } from '../shared/settings.js';
 import { shouldShowUpdateBanner, sanitizeReleaseUrl } from '../shared/update-checker.js';
+import { CHART_MARKER_STYLES, DEFAULT_CHART_VISUALS, normalizeChartVisuals } from '../shared/chart-visuals.js';
 
 const SIM_POSITION_ID = 'sim-1';
 
@@ -374,6 +375,198 @@ export function buildUpdateBanner({ getSettings, getUpdateState, saveSettings })
 
     el.append(textEl, h('div', { class: 'vpt-update-actions' }, openLink, skipBtn, disableBtn));
     el.style.display = 'flex';
+  }
+
+  sync();
+  return { el, sync, destroy() {} };
+}
+
+/**
+ * Vest-Native Chart Visuals settings section (pure DOM via h()/textContent only).
+ * Controls execution marker styling, font size, opacity, active position/order fading & placement.
+ * @param {{ getSettings:()=>object, saveSettings:(patch:object)=>Promise<void> }} deps
+ */
+export function buildChartVisualsSection({ getSettings, saveSettings }) {
+  const loc = () => getSettings().locale;
+  const tr = (k, v) => t(loc(), k, v);
+  const cfg = () => normalizeChartVisuals(getSettings()?.chartVisuals || DEFAULT_CHART_VISUALS);
+  const patchCfg = (p) => saveSettings({ chartVisuals: normalizeChartVisuals({ ...cfg(), ...p }) });
+
+  const masterBox = h('input', { type: 'checkbox' });
+  masterBox.addEventListener('change', () => {
+    const s = getSettings();
+    saveSettings({ features: { ...(s.features || {}), chartVisuals: masterBox.checked } });
+  });
+
+  const styleOptions = [
+    ['arrow_price', tr('cv.style.arrow_price')],
+    ['arrow_only', tr('cv.style.arrow_only')],
+    ['mini_dot', tr('cv.style.mini_dot')],
+    ['default_bs', tr('cv.style.default_bs')],
+    ['hidden', tr('cv.style.hidden')],
+  ].filter(([v]) => CHART_MARKER_STYLES.includes(v));
+
+  const styleSel = select(styleOptions, cfg().markerStyle, (v) => patchCfg({ markerStyle: v }));
+
+  // Execution price font size (9px - 13px)
+  const fontValEl = h('span', { class: 'vpt-range-val' }, `${cfg().execPriceFontSize}px`);
+  const fontRange = h('input', {
+    class: 'vpt-range',
+    type: 'range',
+    min: '9',
+    max: '13',
+    step: '1',
+    value: String(cfg().execPriceFontSize),
+  });
+  fontRange.addEventListener('input', () => {
+    const px = Math.round(Number(fontRange.value));
+    fontValEl.textContent = `${px}px`;
+    patchCfg({ execPriceFontSize: px });
+  });
+
+  // Marker opacity (25% - 100%)
+  const markerOpValEl = h('span', { class: 'vpt-range-val' }, `${Math.round(cfg().markerOpacity * 100)}%`);
+  const markerOpRange = h('input', {
+    class: 'vpt-range',
+    type: 'range',
+    min: '25',
+    max: '100',
+    step: '5',
+    value: String(Math.round(cfg().markerOpacity * 100)),
+  });
+  markerOpRange.addEventListener('input', () => {
+    const pct = Math.round(Number(markerOpRange.value));
+    markerOpValEl.textContent = `${pct}%`;
+    patchCfg({ markerOpacity: pct / 100 });
+  });
+
+  // Active Position / Order tag opacity (20% - 100%) + 1-click presets
+  const posOpValEl = h('span', { class: 'vpt-range-val' }, `${Math.round(cfg().positionOpacity * 100)}%`);
+  const posOpRange = h('input', {
+    class: 'vpt-range',
+    type: 'range',
+    min: '20',
+    max: '100',
+    step: '5',
+    value: String(Math.round(cfg().positionOpacity * 100)),
+  });
+  posOpRange.addEventListener('input', () => {
+    const pct = Math.round(Number(posOpRange.value));
+    const posOp = pct / 100;
+    const lineOp = Math.min(1, Math.max(0.15, Number((posOp + 0.1).toFixed(2))));
+    posOpValEl.textContent = `${pct}%`;
+    patchCfg({ positionOpacity: posOp, lineOpacity: lineOp });
+  });
+
+  const posPresets = [
+    { pos: 0.35, line: 0.45, key: 'cv.preset.translucent' },
+    { pos: 0.55, line: 0.65, key: 'cv.preset.light' },
+    { pos: 1.0, line: 1.0, key: 'cv.preset.native' },
+  ];
+  const presetBtns = posPresets.map((p) => {
+    const btn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'vpt-chip',
+        onClick: () => patchCfg({ positionOpacity: p.pos, lineOpacity: p.line }),
+      },
+      tr(p.key),
+    );
+    return { ...p, btn };
+  });
+
+  // Active tag placement toggle: Left (clear candles) vs Default
+  const leftBtn = h(
+    'button',
+    {
+      type: 'button',
+      class: 'vpt-seg-btn',
+      onClick: () => patchCfg({ positionPlacement: 'left' }),
+    },
+    tr('cv.placement.left'),
+  );
+  const defaultBtn = h(
+    'button',
+    {
+      type: 'button',
+      class: 'vpt-seg-btn',
+      onClick: () => patchCfg({ positionPlacement: 'default' }),
+    },
+    tr('cv.placement.default'),
+  );
+
+  const controlsBox = h(
+    'div',
+    { class: 'vpt-cv-controls' },
+    field(tr('cv.markerStyle'), styleSel),
+    h(
+      'div',
+      { class: 'vpt-grid' },
+      h(
+        'label',
+        { class: 'vpt-field' },
+        h('div', { class: 'vpt-row vpt-row-between' }, h('span', { class: 'vpt-field-label' }, tr('cv.execPriceFontSize')), fontValEl),
+        fontRange,
+      ),
+      h(
+        'label',
+        { class: 'vpt-field' },
+        h('div', { class: 'vpt-row vpt-row-between' }, h('span', { class: 'vpt-field-label' }, tr('cv.markerOpacity')), markerOpValEl),
+        markerOpRange,
+      ),
+    ),
+    h(
+      'div',
+      { class: 'vpt-field' },
+      h('div', { class: 'vpt-row vpt-row-between' }, h('span', { class: 'vpt-field-label' }, tr('cv.positionOpacity')), posOpValEl),
+      posOpRange,
+      h('div', { class: 'vpt-row vpt-row-wrap' }, ...presetBtns.map((p) => p.btn)),
+    ),
+    h(
+      'div',
+      { class: 'vpt-field' },
+      h('span', { class: 'vpt-field-label' }, tr('cv.placement')),
+      h('div', { class: 'vpt-seg vpt-seg-2', role: 'group' }, leftBtn, defaultBtn),
+    ),
+  );
+
+  const el = h(
+    'div',
+    { class: 'vpt-section-card vpt-cv-card' },
+    h('h4', { class: 'vpt-section-title' }, tr('cv.title')),
+    h('label', { class: 'vpt-check' }, masterBox, h('span', {}, tr('cv.enable'))),
+    controlsBox,
+    h('p', { class: 'vpt-note' }, tr('cv.note')),
+  );
+
+  function sync() {
+    const s = getSettings();
+    const enabled = s?.features?.chartVisuals !== false;
+    const c = cfg();
+    masterBox.checked = enabled;
+    controlsBox.classList.toggle('vpt-cv-disabled', !enabled);
+    styleSel.value = c.markerStyle;
+    styleSel.disabled = !enabled;
+    fontRange.value = String(c.execPriceFontSize);
+    fontRange.disabled = !enabled || c.markerStyle !== 'arrow_price';
+    fontValEl.textContent = `${c.execPriceFontSize}px`;
+    const mPct = Math.round(c.markerOpacity * 100);
+    markerOpRange.value = String(mPct);
+    markerOpRange.disabled = !enabled || c.markerStyle === 'default_bs' || c.markerStyle === 'hidden';
+    markerOpValEl.textContent = `${mPct}%`;
+    const pPct = Math.round(c.positionOpacity * 100);
+    posOpRange.value = String(pPct);
+    posOpRange.disabled = !enabled;
+    posOpValEl.textContent = `${pPct}%`;
+    for (const p of presetBtns) {
+      p.btn.disabled = !enabled;
+      p.btn.classList.toggle('vpt-chip-on', Math.abs(c.positionOpacity - p.pos) < 0.02);
+    }
+    leftBtn.disabled = !enabled;
+    defaultBtn.disabled = !enabled;
+    leftBtn.classList.toggle('vpt-seg-btn-on', c.positionPlacement === 'left');
+    defaultBtn.classList.toggle('vpt-seg-btn-on', c.positionPlacement === 'default');
   }
 
   sync();

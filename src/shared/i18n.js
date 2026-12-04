@@ -641,6 +641,27 @@ const ROWS = [
   ['tweaks.title', 'Non-Destructive UI Tweaks', '非破壞性介面微調', '非破壞性介面微調', '非破坏性界面微调', '非破壊 UI 調整', '비파괴 UI 미세 조정'],
   ['tweaks.compactMode', 'Compact Mode (tighter padding, more chart height)', '緊湊模式（縮減非關鍵間距，釋放圖表空間）', '緊湊模式（縮減非關鍵間距，釋放圖表空間）', '紧凑模式（缩减非关键间距，释放图表空间）', 'コンパクトモード（余白を詰めチャート表示領域を拡大）', '컴팩트 모드 (여백 축소, 차트 높이 확보)'],
   ['tweaks.accountAccentBar', 'Account / Workspace 2px Top Accent Bar', '頂部 2px 賬戶／工作區識別色條', '頂部 2px 帳戶／工作區識別色條', '顶部 2px 账户／工作区识别色条', '上部 2px 口座／ワークスペース識別バー', '상단 2px 계좌/워크스페이스 색상 바'],
+
+  // ---- v1.2.0-beta.1: Chart Visuals ----
+  ['popup.feat.chartVisuals', 'Chart Visuals (Clean Arrows & Translucent Tags)', '圖表視覺優化（乾淨箭嘴與通透持倉標籤）', '圖表視覺優化（乾淨箭頭與通透持倉標籤）', '图表视觉优化（简洁箭头与通透持仓标签）', 'チャート表示最適化（矢印＋透過タグ）', '차트 비주얼 최적화 (깔끔한 화살표 및 반투명 태그)'],
+  ['cv.title', 'Chart Visuals', '圖表視覺', '圖表視覺', '图表视觉', 'チャート表示', '차트 비주얼'],
+  ['cv.enable', 'Enable Chart Visuals (non-destructive, instant toggle)', '啟用圖表視覺優化（非破壞性，隨時即時還原）', '啟用圖表視覺優化（非破壞性，隨時即時還原）', '启用图表视觉优化（非破坏性，随时即时还原）', 'チャート表示最適化を有効化（非破壊・即時復元）', '차트 비주얼 활성화 (비파괴, 즉시 복원)'],
+  ['cv.markerStyle', 'Execution marker style', '成交標記樣式', '成交標記樣式', '成交标记样式', '約定マーカースタイル', '체결 마커 스타일'],
+  ['cv.style.arrow_price', 'Arrows + Small Price (▲/▼ 96,420)', '箭嘴＋細字成交價 (▲/▼ 96,420)', '箭頭＋細字成交價 (▲/▼ 96,420)', '箭头＋小字成交价 (▲/▼ 96,420)', '矢印＋小文字約定価格 (▲/▼ 96,420)', '화살표 + 작은 체결가 (▲/▼ 96,420)'],
+  ['cv.style.arrow_only', 'Arrows Only (▲/▼)', '純箭嘴 (▲/▼)', '純箭頭 (▲/▼)', '纯箭头 (▲/▼)', '矢印のみ (▲/▼)', '화살표만 (▲/▼)'],
+  ['cv.style.mini_dot', 'Minimal Dot', '極簡細點', '極簡細點', '极简细点', 'ミニマルドット', '미니멀 도트'],
+  ['cv.style.default_bs', 'Vest Native B/S', 'Vest 原生 B/S', 'Vest 原生 B/S', 'Vest 原生 B/S', 'Vest 標準 B/S', 'Vest 기본 B/S'],
+  ['cv.style.hidden', 'Hidden', '隱藏', '隱藏', '隐藏', '非表示', '숨기기'],
+  ['cv.execPriceFontSize', 'Execution price font size', '成交價細字大小', '成交價細字大小', '成交价小字大小', '約定価格フォントサイズ', '체결가 글꼴 크기'],
+  ['cv.markerOpacity', 'Marker opacity', '標記透明度', '標記透明度', '标记透明度', 'マーカー不透明度', '마커 불투명도'],
+  ['cv.positionOpacity', 'Active Position / Order tag opacity', '持倉／掛單標籤透明度', '持倉／委託標籤透明度', '持仓／挂单标签透明度', '建玉・注文タグ不透明度', '포지션/주문 태그 불투명도'],
+  ['cv.preset.translucent', '35% Translucent', '35% 通透', '35% 通透', '35% 通透', '35% 透過', '35% 반투명'],
+  ['cv.preset.light', '55% Soft', '55% 輕淡', '55% 輕淡', '55% 轻淡', '55% 軽め', '55% 연하게'],
+  ['cv.preset.native', '100% Native', '100% 原生', '100% 原生', '100% 原生', '100% 標準', '100% 기본'],
+  ['cv.placement', 'Active tag placement', '持倉／止盈止蝕標籤位置', '持倉／停利停損標籤位置', '持仓／止盈止损标签位置', 'タグ配置位置', '활성 태그 위치'],
+  ['cv.placement.left', 'Dock Left (Clear Candles)', '靠左讓出 K 線', '靠左讓出 K 線', '靠左让出 K 线', '左寄せ（ローソク足を確保）', '왼쪽 정렬 (캔들 확보)'],
+  ['cv.placement.default', 'Default Position', '預設位置', '預設位置', '默认位置', 'デフォルト位置', '기본 위치'],
+  ['cv.note', 'Applies live to Vest charts with zero reload. Turn off anytime to restore native visuals.', '即時套用於 Vest 圖表無需重載；關閉開關即刻還原原生樣式。', '即時套用於 Vest 圖表無需重載；關閉開關即刻還原原生樣式。', '即时应用于 Vest 图表无需重载；关闭开关即刻还原原生样式。', 'リロード不要で即時反映。オフにすると標準表示へ即座に戻ります。', '새로고침 없이 차트에 즉시 적용됩니다. 끄면 기본 차트로 즉시 복원됩니다.'],
 ];
 
 function buildMessages(rows) {

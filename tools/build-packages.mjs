@@ -81,6 +81,9 @@ function main() {
   if (!hasBridge(chromeManifest) || !hasBridge(firefoxManifest)) {
     throw new Error('Both manifests must expose src/content/vest-page-bridge.js in web_accessible_resources.');
   }
+  if (!existsSync(join(ROOT, 'src/shared/chart-visuals.js'))) {
+    throw new Error('Missing required Chart Visuals module: src/shared/chart-visuals.js');
+  }
 
   const versionTag = getReleaseTag(chromeManifest);
   const chromeDirName = 'vest-pro-toolkit-chrome';

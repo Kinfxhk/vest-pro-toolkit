@@ -31,7 +31,7 @@ import {
 } from '../shared/watchlist-presets.js';
 import { h, setNativeValue, debounce, showToast } from './dom-utils.js';
 import { findOrderInputs, detectSymbolFromPage } from './page-readers.js';
-import { buildAutoBeTab, buildCopierTab, buildUpdateBanner } from './phase2-panels.js';
+import { buildAutoBeTab, buildCopierTab, buildUpdateBanner, buildChartVisualsSection } from './phase2-panels.js';
 import {
   buildWorkspacesTab,
   buildCapsuleWorkspaceSwitcher,
@@ -783,11 +783,21 @@ export function createHud({
     accountLockFeatBox.addEventListener('change', () =>
       saveSettings({ features: { ...(ctx.settings?.features || {}), accountLock: accountLockFeatBox.checked } }),
     );
+    const chartVisualsFeatBox = h('input', { type: 'checkbox' });
+    chartVisualsFeatBox.addEventListener('change', () =>
+      saveSettings({ features: { ...(ctx.settings?.features || {}), chartVisuals: chartVisualsFeatBox.checked } }),
+    );
     toggleEls.push(
+      h('label', { class: 'vpt-check' }, chartVisualsFeatBox, h('span', {}, tr('popup.feat.chartVisuals'))),
       h('label', { class: 'vpt-check' }, workspacesFeatBox, h('span', {}, tr('popup.feat.workspaces'))),
       h('label', { class: 'vpt-check' }, accountLockFeatBox, h('span', {}, tr('popup.feat.accountLock'))),
       h('label', { class: 'vpt-check' }, updateNotifierBox, h('span', {}, tr('popup.feat.updateNotifier'))),
     );
+
+    const chartVisualsSection = buildChartVisualsSection({
+      getSettings: () => ctx.settings,
+      saveSettings,
+    });
 
     // Non-destructive official UI tweaks
     const compactModeBox = h('input', { type: 'checkbox' });
@@ -993,6 +1003,8 @@ export function createHud({
       updateNotifierBox.checked = s.features?.updateNotifier === true;
       workspacesFeatBox.checked = s.features?.workspaces === true;
       accountLockFeatBox.checked = s.features?.accountLock === true;
+      chartVisualsFeatBox.checked = s.features?.chartVisuals === true;
+      chartVisualsSection.sync();
       compactModeBox.checked = s.uiTweaks?.compactMode === true;
       accountAccentBarBox.checked = s.uiTweaks?.accountAccentBar !== false;
       const lockCtrl = getAccountLock?.();
@@ -1040,6 +1052,7 @@ export function createHud({
         h('label', { class: 'vpt-check' }, compactModeBox, h('span', {}, tr('tweaks.compactMode'))),
         h('label', { class: 'vpt-check' }, accountAccentBarBox, h('span', {}, tr('tweaks.accountAccentBar'))),
       ),
+      chartVisualsSection.el,
       h(
         'div',
         { class: 'vpt-section-card' },

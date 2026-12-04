@@ -3,6 +3,7 @@
 import { CACHE_KEYS, MSG } from '../shared/constants.js';
 import { ERROR_LOG_KEY, installGlobalErrorCapture, recordError } from '../shared/error-log.js';
 import { loadSettings, saveSettings, isConsentValid, isFeatureActive } from '../shared/settings.js';
+import { DEFAULT_CHART_VISUALS, normalizeChartVisuals } from '../shared/chart-visuals.js';
 import { WORKSPACES_STORAGE_KEY, loadWorkspaces, saveWorkspaces, getWorkspaceColorHex } from '../shared/workspaces.js';
 import { findSymbolSpec } from '../shared/data-sources.js';
 import { evaluateAccountGuards } from '../shared/copy-monitor-state.js';
@@ -91,6 +92,21 @@ export function createController() {
     syncUiTweaks(settings.uiTweaks, { accentColor: getEffectiveAccentBarColor() });
   }
 
+  function syncChartVisuals(forceDisable = false) {
+    if (typeof globalThis.window?.dispatchEvent !== 'function' || typeof globalThis.CustomEvent !== 'function') return;
+    const enabled = !forceDisable && !!settings && isFeatureActive(settings, 'chartVisuals');
+    const config = normalizeChartVisuals(settings?.chartVisuals || DEFAULT_CHART_VISUALS);
+    globalThis.window.dispatchEvent(
+      new globalThis.CustomEvent('vpt:chart-visuals', {
+        detail: { enabled, config },
+      }),
+    );
+  }
+
+  function onBridgeReady() {
+    syncChartVisuals();
+  }
+
   function syncEngineAdapters() {
     if (!settings) return;
     const copierLive = (settings.copier?.liveExecution === true || settings.liveExecution === true) && hasVestSession && !!liveAdapter;
@@ -168,6 +184,7 @@ export function createController() {
     if (!bridgeListenersAttached && typeof globalThis.window?.addEventListener === 'function') {
       globalThis.window.addEventListener('vpt:session-state', onSessionState);
       globalThis.window.addEventListener('vpt:master-order', onMasterOrder);
+      globalThis.window.addEventListener('vpt:bridge-ready', onBridgeReady);
       bridgeListenersAttached = true;
     }
     if (liveAdapter && !hasVestSession) {
@@ -196,8 +213,10 @@ export function createController() {
     if (bridgeListenersAttached && typeof globalThis.window?.removeEventListener === 'function') {
       globalThis.window.removeEventListener('vpt:session-state', onSessionState);
       globalThis.window.removeEventListener('vpt:master-order', onMasterOrder);
+      globalThis.window.removeEventListener('vpt:bridge-ready', onBridgeReady);
       bridgeListenersAttached = false;
     }
+    syncChartVisuals(true);
     clearDocumentTheme();
     f.translator = f.newsTranslator = f.coupon = f.redFolder = f.hud = f.copyMonitor = f.viewport = f.accountLock = null;
     lastNewsTranslateKey = '';
@@ -249,6 +268,7 @@ export function createController() {
     }
     hideConsent();
     ensureLiveBridge();
+    syncChartVisuals();
     syncDocumentTheme(settings.theme);
     requestDataRefreshIfNeeded();
     syncEngineAdapters();
