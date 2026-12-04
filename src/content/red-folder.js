@@ -105,10 +105,11 @@ export function createRedFolder() {
       const ms = status.msUntilStart;
       const countdownText =
         status.phase === 'active'
-          ? t(loc, 'rf.live', { time: formatCountdown(status.msSinceStart) })
+          ? t(loc, 'rf.live', { time: '' }).replace(/\s+$/, '')
           : status.phase === 'alert_after'
-            ? t(loc, 'rf.after', { time: formatCountdown(status.msSinceStart) })
+            ? (loc.startsWith('zh') ? '已公佈' : loc === 'ja' ? '発表済' : loc === 'ko' ? '발표 완료' : 'Released')
             : t(loc, 'rf.in', { time: formatCountdown(ms) });
+      const isActiveDanger = status.inDanger && status.phase !== 'alert_after';
       const moreText = list.length > 1 ? t(loc, 'rf.more', { n: list.length - 1 }) : '';
       refs.badge.textContent = t(loc, 'rf.badge');
       refs.name.textContent = name.primary;
@@ -128,11 +129,11 @@ export function createRedFolder() {
       ]
         .filter(Boolean)
         .join(' · ');
-      bar.classList.toggle('vpt-rf-danger', status.inDanger);
+      bar.classList.toggle('vpt-rf-danger', isActiveDanger);
     }
 
-    // soft warning badge near the order area (informational only)
-    if (status.inDanger && settings.redFolderWarnBadge) {
+    // soft warning badge near the bottom-left bar (only before/during release, never after finished)
+    if (status.inDanger && status.phase !== 'alert_after' && settings.redFolderWarnBadge) {
       if (!badge || !badge.isConnected) {
         badge = h('div', { class: 'vpt-rf-warn', 'data-vpt-ui': '1', 'data-vpt-theme': settings.theme || DEFAULT_THEME });
         document.documentElement.append(badge);
