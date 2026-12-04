@@ -6,8 +6,6 @@ import {
   SUPPORT_CODE,
   THEMES,
   DEFAULT_THEME,
-  VIEWPORT_MODES,
-  DEFAULT_VIEWPORT_MODE,
   NEWS_TRANSLATE_ENGINES,
   DEFAULT_NEWS_TRANSLATE_ENGINE,
   ZERO_OBSTRUCTION_LAYOUT,
@@ -784,25 +782,6 @@ export function createHud({
       }),
     );
 
-    const vpBtns = {};
-    const vpSeg = h(
-      'div',
-      { class: 'vpt-seg', role: 'group', 'aria-label': tr('viewport.label') },
-      ...VIEWPORT_MODES.map((m) => {
-        const btn = h(
-          'button',
-          {
-            type: 'button',
-            class: 'vpt-seg-btn',
-            onClick: () => saveSettings({ viewportMode: m }),
-          },
-          tr(`viewport.${m}`),
-        );
-        vpBtns[m] = btn;
-        return btn;
-      }),
-    );
-
     const resetPosBtn = h(
       'button',
       {
@@ -1080,8 +1059,6 @@ export function createHud({
         h('div', { class: 'vpt-field-row' }, h('h4', { class: 'vpt-section-title' }, tr('hud.settings.appearance')), resetPosBtn),
         h('label', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('popup.language')), langSel),
         h('div', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('theme.label')), themeGrid),
-        h('div', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('viewport.label')), vpSeg),
-        h('p', { class: 'vpt-note' }, tr('viewport.shortcutHint')),
       ),
       layoutAndDeviceSection.el,
       keepAwakeSection.el,
@@ -1189,10 +1166,6 @@ export function createHud({
       langSel.value = s.locale;
       for (const [id, btn] of Object.entries(themeBtns)) {
         btn.classList.toggle('vpt-theme-pill-on', (s.theme || DEFAULT_THEME) === id);
-      }
-      const mode = s.viewportMode || DEFAULT_VIEWPORT_MODE;
-      for (const [m, btn] of Object.entries(vpBtns)) {
-        btn.classList.toggle('vpt-seg-btn-on', mode === m);
       }
       for (const [flag, box] of Object.entries(toggleBoxes)) {
         box.checked = s[flag] === true;

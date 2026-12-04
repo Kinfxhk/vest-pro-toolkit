@@ -7975,3 +7975,79 @@ describe('PnL polling reliability: bridge AbortController timeout, 401 eviction 
     assert.equal(appliedFonts.at(-1), '22px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif');
   });
 });
+
+// ====================================================================== Real Device Window Only (Remove CSS-Simulated Viewport Mode UI)
+describe('real device window UI simplification (remove CSS-simulated Viewport Mode controls & squeezing)', () => {
+  it('removes CSS-simulated Viewport Mode button row and Alt+V hint from HUD Settings & Popup while keeping Real Device Window buttons', () => {
+    const rpSrc = readFileSync(join(ROOT, 'src/content/risk-panel.js'), 'utf8');
+    const popupHtml = readFileSync(join(ROOT, 'src/popup/popup.html'), 'utf8');
+    const popupJs = readFileSync(join(ROOT, 'src/popup/popup.js'), 'utf8');
+
+    // HUD Settings (risk-panel.js): no CSS-simulated Viewport Mode selector or Alt+V hint, Real Device Window section intact
+    assert.doesNotMatch(rpSrc, /viewport\.label/);
+    assert.doesNotMatch(rpSrc, /viewport\.shortcutHint/);
+    assert.doesNotMatch(rpSrc, /VIEWPORT_MODES/);
+    assert.match(rpSrc, /buildLayoutAndDeviceSection/);
+
+    // Popup (popup.html & popup.js): no #viewport-seg / viewport.label / shortcutHint, Real Device Window 390x844 & 768x1024 intact
+    assert.doesNotMatch(popupHtml, /id="viewport-seg"/);
+    assert.doesNotMatch(popupHtml, /data-i18n="viewport\.label"/);
+    assert.doesNotMatch(popupHtml, /data-i18n="viewport\.shortcutHint"/);
+    assert.match(popupHtml, /id="open-mobile-window"/);
+    assert.match(popupHtml, /id="open-tablet-window"/);
+    assert.doesNotMatch(popupJs, /#viewport-seg/);
+    assert.doesNotMatch(popupJs, /VIEWPORT_MODES/);
+    assert.match(popupJs, /MSG\.openDeviceWindow/);
+    assert.match(popupJs, /open-mobile-window/);
+    assert.match(popupJs, /open-tablet-window/);
+  });
+
+  it('main.js disables CSS viewport squeezing / Alt+V cycling and clears legacy viewport attributes, classes, and pill', async () => {
+    const mainSrc = readFileSync(join(ROOT, 'src/content/main.js'), 'utf8');
+    assert.doesNotMatch(mainSrc, /createViewportMode/);
+    assert.match(mainSrc, /clearLegacyViewportState/);
+
+    const mainMod = await src('content/main.js');
+    assert.equal(typeof mainMod.clearLegacyViewportState, 'function');
+
+    const removedAttrs = [];
+    const htmlClasses = new Set(['vpt-viewport-tablet', 'vpt-viewport-mobile', 'keep-me']);
+    const bodyClasses = new Set(['vpt-viewport-tablet', 'vpt-viewport-mobile', 'keep-body']);
+    let pillRemoved = false;
+    const fakeDoc = {
+      documentElement: {
+        removeAttribute(name) {
+          removedAttrs.push(name);
+        },
+        classList: {
+          remove(...names) {
+            for (const n of names) htmlClasses.delete(n);
+          },
+        },
+      },
+      body: {
+        classList: {
+          remove(...names) {
+            for (const n of names) bodyClasses.delete(n);
+          },
+        },
+      },
+      getElementById(id) {
+        if (id === 'vpt-vp-pill') {
+          return {
+            remove() {
+              pillRemoved = true;
+            },
+          };
+        }
+        return null;
+      },
+    };
+
+    mainMod.clearLegacyViewportState(fakeDoc);
+    assert.deepEqual(removedAttrs, ['data-vpt-viewport']);
+    assert.deepEqual([...htmlClasses], ['keep-me']);
+    assert.deepEqual([...bodyClasses], ['keep-body']);
+    assert.equal(pillRemoved, true);
+  });
+});

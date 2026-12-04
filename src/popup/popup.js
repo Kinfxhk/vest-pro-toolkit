@@ -1,4 +1,4 @@
-// Popup: language, themes, viewport mode, feature toggles, account settings, issue reporting, terms review.
+// Popup: language, themes, real device windows, feature toggles, account settings, issue reporting, terms review.
 // Reads/writes chrome.storage.local only. Zero telemetry, pure DOM construction.
 import { t, SUPPORTED_LOCALES, LOCALE_LABELS, getTermsSections, normalizeLocale } from '../shared/i18n.js';
 import {
@@ -10,9 +10,7 @@ import {
   URLS,
   THEMES,
   DEFAULT_THEME,
-  VIEWPORT_MODES,
   DEVICE_WINDOW_SIZES,
-  DEFAULT_VIEWPORT_MODE,
   NEWS_TRANSLATE_ENGINES,
   DEFAULT_NEWS_TRANSLATE_ENGINE,
   isValidVestWindowUrl,
@@ -78,7 +76,7 @@ function setIfNotFocused(el, value) {
   if (document.activeElement !== el) el.value = value;
 }
 
-function renderThemeAndViewport() {
+function renderThemes() {
   const themeGrid = $('#theme-grid');
   themeGrid.textContent = '';
   const activeTheme = settings.theme || DEFAULT_THEME;
@@ -94,18 +92,6 @@ function renderThemeAndViewport() {
     btn.append(dot, label);
     btn.addEventListener('click', () => saveSettings({ theme: id }));
     themeGrid.append(btn);
-  }
-
-  const vpSeg = $('#viewport-seg');
-  vpSeg.textContent = '';
-  const activeMode = settings.viewportMode || DEFAULT_VIEWPORT_MODE;
-  for (const mode of VIEWPORT_MODES) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `seg-btn${activeMode === mode ? ' seg-btn-on' : ''}`;
-    btn.textContent = t(loc(), `viewport.${mode}`);
-    btn.addEventListener('click', () => saveSettings({ viewportMode: mode }));
-    vpSeg.append(btn);
   }
 }
 
@@ -247,7 +233,7 @@ function renderPartnerCard() {
 
 function render() {
   applyStaticText();
-  renderThemeAndViewport();
+  renderThemes();
   renderUpdateBanner();
   renderPartnerCard();
   const consent = isConsentValid(settings);

@@ -17,7 +17,6 @@ import { createCouponSwap } from './coupon-swap.js';
 import { createRedFolder } from './red-folder.js';
 import { createHud } from './risk-panel.js';
 import { createCopyMonitor } from './copy-monitor.js';
-import { createViewportMode } from './viewport-mode.js';
 import { createAccountLock } from './account-lock.js';
 import { createKeepAwake } from './keep-awake.js';
 import { createMcpBridge } from './mcp-bridge.js';
@@ -38,6 +37,20 @@ import {
 } from './vest-live-adapter.js';
 
 const CONTEXT_CHECK_INTERVAL_MS = 3000;
+
+/** Remove any legacy CSS-simulated viewport squeezing attributes, classes, or top pill. */
+export function clearLegacyViewportState(doc = globalThis.document) {
+  const html = doc?.documentElement;
+  if (html) {
+    html.removeAttribute?.('data-vpt-viewport');
+    html.classList?.remove('vpt-viewport-tablet', 'vpt-viewport-mobile');
+  }
+  const body = doc?.body;
+  if (body) {
+    body.classList?.remove('vpt-viewport-tablet', 'vpt-viewport-mobile');
+  }
+  doc?.getElementById?.('vpt-vp-pill')?.remove?.();
+}
 
 export function createController() {
   let settings = null;
@@ -71,7 +84,6 @@ export function createController() {
     redFolder: null,
     hud: null,
     copyMonitor: null,
-    viewport: null,
     accountLock: null,
     keepAwake: null,
     mcpBridge: null,
@@ -376,7 +388,7 @@ export function createController() {
     f.redFolder?.destroy();
     f.hud?.destroy();
     f.copyMonitor?.destroy();
-    f.viewport?.destroy();
+    clearLegacyViewportState();
     f.accountLock?.destroy();
     f.keepAwake?.stop();
     f.mcpBridge?.stop();
@@ -390,7 +402,7 @@ export function createController() {
       syncChartVisuals(true);
     }
     clearDocumentTheme();
-    f.translator = f.newsTranslator = f.coupon = f.redFolder = f.hud = f.copyMonitor = f.viewport = f.accountLock = f.keepAwake = f.mcpBridge = null;
+    f.translator = f.newsTranslator = f.coupon = f.redFolder = f.hud = f.copyMonitor = f.accountLock = f.keepAwake = f.mcpBridge = null;
     lastNewsTranslateKey = '';
   }
 
@@ -436,6 +448,7 @@ export function createController() {
   }
 
   function apply() {
+    clearLegacyViewportState();
     if (!ensureContextOrTeardown()) return;
     if (!isConsentValid(settings)) {
       teardownFeatures();
@@ -449,9 +462,9 @@ export function createController() {
     requestDataRefreshIfNeeded();
     syncEngineAdapters();
 
-    // Viewport switcher (Desktop / Tablet / Mobile + Alt+V)
-    f.viewport ||= createViewportMode({ getSettings: () => settings, saveSettings: save });
-    f.viewport.update(settings);
+    // Always restore full native desktop layout (CSS-simulated viewport squeezing & Alt+V cycle removed;
+    // users open genuine 390×844 / 768×1024 popup windows via vpt:open-device-window instead).
+    clearLegacyViewportState();
 
     // Per-Tab Account Lock Guard
     if (isFeatureActive(settings, 'accountLock')) {
@@ -617,6 +630,7 @@ export function createController() {
   return {
     engines,
     async start() {
+      clearLegacyViewportState();
       if (!ensureContextOrTeardown()) return;
       if (hadRuntimeAtStart && !contextCheckTimer) {
         contextCheckTimer = setInterval(() => {
