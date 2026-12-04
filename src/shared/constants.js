@@ -74,6 +74,7 @@ export const COPY_MONITOR_POLL_PRESETS = Object.freeze([1, 2, 3, 5, 10, 15, 30])
 export const DEFAULT_COPY_MONITOR_POLL_SEC = 5;
 export const COPY_MONITOR_POLL_MIN_SEC = 1;
 export const COPY_MONITOR_POLL_MAX_SEC = 60;
+export const MAX_FOLLOWERS = 30;
 
 export const REFRESH_MINUTES = Object.freeze({
   exchangeInfo: 60,

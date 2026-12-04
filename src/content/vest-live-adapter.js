@@ -5,7 +5,7 @@
 // - Never reads, persists, or logs Bearer tokens (tokens remain strictly inside vest-page-bridge.js RAM closure).
 // - Uses JSON-string CustomEvent payloads (Firefox XrayWrapper safe) authenticated with a one-time 128-bit random nonce.
 // - Only targets verified Vest v3 endpoints on https://api-gateway.hz.vestmarkets.com
-import { URLS } from '../shared/constants.js';
+import { URLS, MAX_FOLLOWERS } from '../shared/constants.js';
 import { normalizeSide, toNum } from '../shared/risk-math.js';
 import { SYMBOL_META, normalizeWatchlistSymbol } from '../shared/watchlist-presets.js';
 
@@ -873,10 +873,37 @@ export function formatVestAccountLabel(acc) {
 }
 
 /**
- * Fetch opened positions across up to `maxAccounts` active Vest accounts in parallel (`Promise.allSettled`),
+ * Map an async function across `items` with a strict upper bound on concurrent in-flight promises.
+ * Preserves input order. Pure helper (unit-testable in Node).
+ */
+export async function mapWithConcurrency(items, limit, fn) {
+  const list = Array.isArray(items) ? items : [];
+  if (list.length === 0) return [];
+  const concurrency = Math.max(1, Math.min(Math.floor(Number(limit) || 1), list.length));
+  const results = new Array(list.length);
+  let nextIdx = 0;
+
+  async function worker() {
+    while (nextIdx < list.length) {
+      const idx = nextIdx;
+      nextIdx += 1;
+      results[idx] = await fn(list[idx], idx);
+    }
+  }
+
+  await Promise.all(Array.from({ length: concurrency }, () => worker()));
+  return results;
+}
+
+/**
+ * Fetch opened positions across up to `maxAccounts` active Vest accounts with bounded concurrency (default 6),
  * tagging every returned position with its originating `accountId`.
  */
-export async function fetchAllAccountsPositions(liveAdapter, accountsResp, { maxAccounts = 8 } = {}) {
+export async function fetchAllAccountsPositions(
+  liveAdapter,
+  accountsResp,
+  { maxAccounts = MAX_FOLLOWERS + 1, concurrency = 6 } = {},
+) {
   if (!liveAdapter?.fetchOpenedPositions) return [];
   const rawAccounts = unwrapArray(accountsResp, ['accounts', 'items', 'results']);
   const seen = new Set();
@@ -895,7 +922,14 @@ export async function fetchAllAccountsPositions(liveAdapter, accountsResp, { max
     return res?.ok && res.data ? unwrapArray(res.data, ['positions', 'items', 'results']) : [];
   }
 
-  const settled = await Promise.allSettled(accountIds.map((id) => liveAdapter.fetchOpenedPositions(id)));
+  const settled = await mapWithConcurrency(accountIds, concurrency, async (id) => {
+    try {
+      const value = await liveAdapter.fetchOpenedPositions(id);
+      return { status: 'fulfilled', value };
+    } catch (reason) {
+      return { status: 'rejected', reason };
+    }
+  });
   const merged = [];
   settled.forEach((entry, idx) => {
     if (entry.status !== 'fulfilled') return;
@@ -949,7 +983,7 @@ export function buildSyncedCopierAccountsPatch(accountsResp, { activeAccountId =
 
   const followers = valid
     .filter((entry) => entry.id !== masterEntry.id)
-    .slice(0, 10)
+    .slice(0, MAX_FOLLOWERS)
     .map((entry) => {
       const prev = existingMap.get(entry.id);
       const eq = toNum(entry.raw.initial_capital ?? entry.raw.initialCapital ?? entry.raw.equity ?? entry.raw.balance);

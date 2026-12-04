@@ -9,6 +9,7 @@ import {
   DEFAULT_COPY_MONITOR_MODE,
   COPY_MONITOR_POLL_PRESETS,
   DEFAULT_COPY_MONITOR_POLL_SEC,
+  MAX_FOLLOWERS,
   ZERO_OBSTRUCTION_LAYOUT,
 } from '../shared/constants.js';
 import { t } from '../shared/i18n.js';
@@ -42,6 +43,47 @@ const MAX_POLL_BACKOFF_MS = 30000;
 const POST_CLOSE_POLL_DELAY_MS = 1200;
 const TICKER_CACHE_TTL_MS = 15000;
 export const DYNAMIC_ISLAND_LEAVE_DELAY_MS = 260;
+
+/**
+ * Compact USD formatting strictly for the collapsed Dynamic Island pill so 20x $100K ($2M+)
+ * multi-account portfolios stay compact without colliding with Vest's top header buttons.
+ * - |n| >= 1,000,000 -> $2.30M / -$1.25M
+ * - |n| >= 10,000    -> $128.4K / -$45.2K
+ * - |n| < 10,000     -> exact 2-decimal comma format ($2,098.24 / -$0.09)
+ */
+export function formatCompactUsd(n) {
+  if (typeof n !== 'number' || !Number.isFinite(n)) return '—';
+  const abs = Math.abs(n);
+  const sign = n < 0 ? '-' : '';
+  if (abs >= 1_000_000) return `${sign}$${(abs / 1_000_000).toFixed(2)}M`;
+  if (abs >= 10_000) return `${sign}$${(abs / 1_000).toFixed(1)}K`;
+  return fmtUsd(n);
+}
+
+/**
+ * Compact signed USD formatting strictly for the collapsed Dynamic Island pill uPnL readout.
+ * - |n| >= 1,000,000 -> +$2.30M / -$1.25M
+ * - |n| >= 10,000    -> +$297.0K / -$45.2K
+ * - |n| < 10,000     -> exact 2-decimal signed comma format (+$125.50 / -$0.09)
+ */
+export function formatCompactSignedUsd(n) {
+  if (typeof n !== 'number' || !Number.isFinite(n)) return '—';
+  const abs = Math.abs(n);
+  const sign = n < 0 ? '-' : n > 0 ? '+' : '';
+  if (abs >= 1_000_000) return `${sign}$${(abs / 1_000_000).toFixed(2)}M`;
+  if (abs >= 10_000) return `${sign}$${(abs / 1_000).toFixed(1)}K`;
+  return fmtUsd(n, { sign: true });
+}
+
+/**
+ * Rate-limit protection for large multi-account fleets: when polling >= 12 accounts,
+ * floor the poll interval at 3000ms to prevent Vest API gateway HTTP 429 throttling.
+ */
+export function computeEffectivePollMs(requestedMs, accountCount) {
+  const base = Math.max(1000, Number.isFinite(requestedMs) ? requestedMs : DEFAULT_COPY_MONITOR_POLL_SEC * 1000);
+  const count = Number.isFinite(accountCount) ? accountCount : 0;
+  return count >= 12 ? Math.max(base, 3000) : base;
+}
 
 /**
  * Pure zero-obstruction default dock coordinates for Copy Monitor (unit-testable in Node).
@@ -344,7 +386,7 @@ export function buildSwitchMasterCopierPatch(currentCopier = {}, targetAccount =
     ...copier,
     masterAccountId: targetId,
     masterEquity: nextMasterEquity,
-    followers: nextFollowers.slice(0, 10),
+    followers: nextFollowers.slice(0, MAX_FOLLOWERS),
   };
 }
 
@@ -485,7 +527,7 @@ export function buildAutoDiscoverCopierPatch(liveAccounts, { activeAccountId = '
     if (!id || seen.has(id)) continue;
     seen.add(id);
     followers.push(makeDisabledFollowerEntry(acc));
-    if (followers.length >= 10) break;
+    if (followers.length >= MAX_FOLLOWERS) break;
   }
 
   return {
@@ -539,7 +581,7 @@ export function buildAddDiscoveredFollowersPatch(currentCopier = {}, newAccounts
   }
   let addedCount = 0;
   for (const acc of Array.isArray(newAccounts) ? newAccounts : []) {
-    if (nextFollowers.length >= 10) break;
+    if (nextFollowers.length >= MAX_FOLLOWERS) break;
     const id = String(acc?.accountId || '').trim();
     if (!id || known.has(id)) continue;
     known.add(id);
@@ -550,7 +592,7 @@ export function buildAddDiscoveredFollowersPatch(currentCopier = {}, newAccounts
   return {
     copier: {
       ...copier,
-      followers: nextFollowers.slice(0, 10),
+      followers: nextFollowers.slice(0, MAX_FOLLOWERS),
     },
     addedCount,
   };
@@ -668,8 +710,15 @@ export function createCopyMonitor({
     return sanitizeCopyMonitorPollSec(settings?.copyMonitorPollSec ?? DEFAULT_COPY_MONITOR_POLL_SEC);
   }
 
+  function getTrackedAccountCount() {
+    const liveLen = Array.isArray(liveAccounts) ? liveAccounts.length : 0;
+    const configuredLen = 1 + (Array.isArray(settings?.copier?.followers) ? settings.copier.followers.length : 0);
+    return Math.max(liveLen, configuredLen);
+  }
+
   function getPollMs() {
-    return Math.max(1000, getPollSec() * 1000);
+    const requestedMs = Math.max(1000, getPollSec() * 1000);
+    return computeEffectivePollMs(requestedMs, getTrackedAccountCount());
   }
 
   function stopPolling() {
@@ -755,7 +804,7 @@ export function createCopyMonitor({
         typeof liveAdapter.fetchTicker24hr === 'function' && now - lastTickerFetchAt >= TICKER_CACHE_TTL_MS;
 
       const [mergedPositions, tickerRes] = await Promise.all([
-        fetchAllAccountsPositions(liveAdapter, acctRes.data, { maxAccounts: 8 }),
+        fetchAllAccountsPositions(liveAdapter, acctRes.data, { maxAccounts: MAX_FOLLOWERS + 1 }),
         shouldRefreshTicker ? liveAdapter.fetchTicker24hr().catch(() => null) : Promise.resolve(null),
       ]);
 
@@ -886,10 +935,10 @@ export function createCopyMonitor({
     if (!root || !previewEl) return;
     const pillEl = root.querySelector?.('.vpt-cm-pill') || root;
     const pillRect = pillEl.getBoundingClientRect?.() || { left: 730, top: 9, width: 260, height: 34, bottom: 43 };
-    const panelRect = previewEl.getBoundingClientRect?.() || { width: 600, height: 320 };
+    const panelRect = previewEl.getBoundingClientRect?.() || { width: 680, height: 320 };
     const offset = computePreviewPanelOffset({
       pillRect,
-      panelWidth: panelRect.width || 600,
+      panelWidth: panelRect.width || 680,
       panelHeight: panelRect.height || 320,
       viewportWidth: globalThis.window?.innerWidth || 1440,
       viewportHeight: globalThis.window?.innerHeight || 860,
@@ -1639,9 +1688,10 @@ export function createCopyMonitor({
     );
     attachDrag(header, { promotePreviewOnDrag: isPreview });
 
+    const isDenseRows = summary.accountCount > 8;
     const rowsEl = h(
       'div',
-      { class: 'vpt-cm-rows' },
+      { class: isDenseRows ? 'vpt-cm-rows vpt-cm-rows-dense' : 'vpt-cm-rows' },
       ...summary.accounts.map((acc) =>
         renderAccountRow(acc, {
           isDrifted: driftedIdSet?.has(acc.accountId) === true,
@@ -1771,6 +1821,8 @@ export function createCopyMonitor({
     const driftedIdSet = new Set(driftState.driftedAccountIds);
 
     if (isMini) {
+      const pillPnlText = rawUpnl === 0 ? '+$0.00' : formatCompactSignedUsd(rawUpnl);
+      const pillEquityText = isSyncingLive ? tr('cm.syncing') : formatCompactUsd(summary.totalEquityUsd);
       const pill = h(
         'div',
         {
@@ -1808,9 +1860,9 @@ export function createCopyMonitor({
         h('span', { class: 'vpt-cm-pill-sep' }, '·'),
         h('span', { class: 'vpt-cm-pill-cnt' }, tr('cm.miniCount', { n: summary.accountCount })),
         h('span', { class: 'vpt-cm-pill-sep' }, '·'),
-        h('span', { class: `vpt-cm-pill-pnl ${totalPnlCls}` }, `uPnL ${totalPnlText}`),
+        h('span', { class: `vpt-cm-pill-pnl ${totalPnlCls}` }, `uPnL ${pillPnlText}`),
         h('span', { class: 'vpt-cm-pill-sep' }, '·'),
-        h('span', { class: `vpt-cm-pill-equity ${isSyncingLive ? 'vpt-cm-pill-syncing' : ''}` }, totalEquityText),
+        h('span', { class: `vpt-cm-pill-equity ${isSyncingLive ? 'vpt-cm-pill-syncing' : ''}` }, pillEquityText),
         h(
           'span',
           {

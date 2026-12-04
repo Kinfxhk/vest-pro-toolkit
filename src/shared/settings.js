@@ -13,6 +13,7 @@ import {
   DEFAULT_COPY_MONITOR_POLL_SEC,
   COPY_MONITOR_POLL_MIN_SEC,
   COPY_MONITOR_POLL_MAX_SEC,
+  MAX_FOLLOWERS,
   EXECUTION_MODES,
   DEFAULT_EXECUTION_MODE,
 } from './constants.js';
@@ -207,7 +208,7 @@ export function sanitizeFollower(raw, index = 0) {
 export function sanitizeCopier(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
   const d = DEFAULT_COPIER;
-  const followers = Array.isArray(r.followers) ? r.followers.slice(0, 10).map(sanitizeFollower) : d.followers.map(sanitizeFollower);
+  const followers = Array.isArray(r.followers) ? r.followers.slice(0, MAX_FOLLOWERS).map(sanitizeFollower) : d.followers.map(sanitizeFollower);
   return {
     masterAccountId: str(r.masterAccountId, d.masterAccountId),
     masterEquity: num(r.masterEquity, d.masterEquity, 0),

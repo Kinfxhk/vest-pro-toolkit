@@ -1062,10 +1062,10 @@ describe('settings, consent & feature gating', () => {
     assert.deepEqual(S.mergeSettings({ hudPosition: { x: 120.4, y: 240.6 } }).hudPosition, { x: 120, y: 241 });
   });
 
-  it('copier follower sanitising (cap 10, ids, modes)', () => {
-    const many = Array.from({ length: 15 }, (_, i) => ({ accountId: `f${i}`, sizingMode: 'equity_ratio', equity: 500 }));
+  it('copier follower sanitising (cap MAX_FOLLOWERS=30, ids, modes)', () => {
+    const many = Array.from({ length: 35 }, (_, i) => ({ accountId: `f${i}`, sizingMode: 'equity_ratio', equity: 500 }));
     const s = S.mergeSettings({ copier: { followers: many } });
-    assert.equal(s.copier.followers.length, 10);
+    assert.equal(s.copier.followers.length, constants.MAX_FOLLOWERS);
     assert.equal(s.copier.followers[0].sizingMode, 'equity_ratio');
     assert.equal(S.sanitizeFollower({ sizingMode: 'nope' }, 3).sizingMode, 'multiplier');
     assert.equal(S.sanitizeFollower({}, 3).accountId, 'follower-4');
@@ -7183,5 +7183,133 @@ describe('v1.3.1-beta.1: Position Drift Warning, Cold-Start Syncing, Safe Auto-D
     assert.match(cmSrc, /cm\.syncing/);
     assert.doesNotMatch(cmSrc, /\.innerHTML\s*=/);
     assert.doesNotMatch(cmSrc, /insertAdjacentHTML/);
+  });
+});
+
+describe('multi-account prop-trader hardening (30 followers, compact pill, dense 20-acct layout, rate-limit protection)', () => {
+  it('exports MAX_FOLLOWERS === 30 and sanitizeCopier accepts 20 followers without truncating to 10', () => {
+    assert.equal(constants.MAX_FOLLOWERS, 30);
+
+    const twenty = Array.from({ length: 20 }, (_, i) => ({
+      accountId: `acct-100k-${i + 1}`,
+      label: `Account ${i + 1} ($100K)`,
+      enabled: true,
+      sizingMode: 'multiplier',
+      multiplier: 1,
+      equity: 100_000,
+    }));
+    const sanitized20 = settingsMod.sanitizeCopier({ masterAccountId: 'master-100k', masterEquity: 100_000, followers: twenty });
+    assert.equal(sanitized20.followers.length, 20);
+    assert.equal(sanitized20.followers[19].accountId, 'acct-100k-20');
+
+    // Hard upper cap at MAX_FOLLOWERS (30) when given 35 followers
+    const thirtyFive = Array.from({ length: 35 }, (_, i) => ({ accountId: `acct-${i + 1}`, equity: 100_000 }));
+    const sanitized35 = settingsMod.sanitizeCopier({ masterAccountId: 'master-1', followers: thirtyFive });
+    assert.equal(sanitized35.followers.length, constants.MAX_FOLLOWERS);
+
+    // Sync / auto-discover / switch-master / add-discovered also honor MAX_FOLLOWERS (no 10 cap)
+    const twentyOneLive = Array.from({ length: 21 }, (_, i) => ({
+      accountId: `live-${i + 1}`,
+      name: `Account ${i + 1} ($100K)`,
+      initialCapital: 100_000,
+      balanceUsd: 100_000,
+    }));
+    const autoDisc = copyMonitorMod.buildAutoDiscoverCopierPatch(twentyOneLive, { activeAccountId: 'live-1' });
+    assert.equal(autoDisc.followers.length, 20);
+    const synced = vestLiveAdapter.buildSyncedCopierAccountsPatch({ accounts: twentyOneLive }, { activeAccountId: 'live-1' });
+    assert.equal(synced.followers.length, 20);
+    const switched = copyMonitorMod.buildSwitchMasterCopierPatch(
+      { masterAccountId: 'live-1', masterEquity: 100_000, followers: twenty },
+      { accountId: 'acct-100k-5', initialCapital: 100_000 },
+      twentyOneLive,
+    );
+    assert.equal(switched.followers.length, 20);
+  });
+
+  it('formatCompactUsd and formatCompactSignedUsd format small, K, and M figures cleanly for the Dynamic Island pill', () => {
+    assert.equal(copyMonitorMod.formatCompactUsd(500), '$500.00');
+    assert.equal(copyMonitorMod.formatCompactSignedUsd(500), '+$500.00');
+    assert.equal(copyMonitorMod.formatCompactSignedUsd(-0.09), '-$0.09');
+
+    assert.equal(copyMonitorMod.formatCompactUsd(2098.24), '$2,098.24');
+    assert.equal(copyMonitorMod.formatCompactSignedUsd(2098.24), '+$2,098.24');
+
+    assert.equal(copyMonitorMod.formatCompactUsd(14850.25), '$14.9K');
+    assert.equal(copyMonitorMod.formatCompactSignedUsd(14850.25), '+$14.9K');
+    assert.equal(copyMonitorMod.formatCompactSignedUsd(-45200), '-$45.2K');
+
+    assert.equal(copyMonitorMod.formatCompactUsd(297005), '$297.0K');
+    assert.equal(copyMonitorMod.formatCompactSignedUsd(297005), '+$297.0K');
+
+    assert.equal(copyMonitorMod.formatCompactUsd(2297005), '$2.30M');
+    assert.equal(copyMonitorMod.formatCompactSignedUsd(2297005), '+$2.30M');
+    assert.equal(copyMonitorMod.formatCompactUsd(-1250000), '-$1.25M');
+    assert.equal(copyMonitorMod.formatCompactSignedUsd(-1250000), '-$1.25M');
+
+    assert.equal(copyMonitorMod.formatCompactUsd(NaN), '—');
+    assert.equal(copyMonitorMod.formatCompactSignedUsd(Infinity), '—');
+  });
+
+  it('computeEffectivePollMs floors >=12 accounts at 3000ms and mapWithConcurrency enforces concurrency=6 across 20 accounts', async () => {
+    assert.equal(copyMonitorMod.computeEffectivePollMs(1000, 4), 1000);
+    assert.equal(copyMonitorMod.computeEffectivePollMs(1000, 11), 1000);
+    assert.equal(copyMonitorMod.computeEffectivePollMs(1000, 12), 3000);
+    assert.equal(copyMonitorMod.computeEffectivePollMs(1000, 20), 3000);
+    assert.equal(copyMonitorMod.computeEffectivePollMs(5000, 20), 5000);
+
+    // Concurrency limiter never exceeds limit=6 across 20 accounts and preserves order
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const ids = Array.from({ length: 20 }, (_, i) => `acc-${i + 1}`);
+    const out = await vestLiveAdapter.mapWithConcurrency(ids, 6, async (id) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, 4));
+      inFlight -= 1;
+      return `ok:${id}`;
+    });
+    assert.equal(out.length, 20);
+    assert.equal(out[0], 'ok:acc-1');
+    assert.equal(out[19], 'ok:acc-20');
+    assert.ok(maxInFlight <= 6 && maxInFlight >= 2, `Expected concurrency in [2..6], got ${maxInFlight}`);
+
+    // fetchAllAccountsPositions polls all 20 accounts with concurrency <= 6
+    let posInFlight = 0;
+    let posMaxInFlight = 0;
+    const polledIds = [];
+    const mockAdapter = {
+      async fetchOpenedPositions(accountId) {
+        posInFlight += 1;
+        posMaxInFlight = Math.max(posMaxInFlight, posInFlight);
+        polledIds.push(accountId);
+        await new Promise((r) => setTimeout(r, 3));
+        posInFlight -= 1;
+        return { ok: true, data: [{ positionId: `p-${accountId}`, symbol: 'BTC-PERP', quantity: '1', side: 'long' }] };
+      },
+    };
+    const accounts20 = { accounts: ids.map((id) => ({ accountId: id })) };
+    const positions = await vestLiveAdapter.fetchAllAccountsPositions(mockAdapter, accounts20);
+    assert.equal(polledIds.length, 20);
+    assert.equal(positions.length, 20);
+    assert.ok(posMaxInFlight <= 6, `Expected fetchAllAccountsPositions concurrency <= 6, got ${posMaxInFlight}`);
+  });
+
+  it('styles.css includes 680px widened panel, zero-overflow grid, overflow-x: hidden, nowrap actions, and .vpt-cm-rows-dense', () => {
+    const css = readFileSync(join(ROOT, 'src/content/styles.css'), 'utf8');
+    assert.match(css, /\.vpt-cm\s*\{[^}]*width:\s*min\(680px,\s*calc\(100vw - 24px\)\)/);
+    assert.match(css, /\.vpt-cm-preview-panel\s*\{[^}]*width:\s*min\(680px,\s*calc\(100vw - 24px\)\)/);
+    assert.match(
+      css,
+      /\.vpt-cm-row-main\s*\{[^}]*grid-template-columns:\s*minmax\(190px,\s*1\.55fr\)\s+minmax\(105px,\s*0\.9fr\)\s+minmax\(92px,\s*0\.72fr\)\s+auto/,
+    );
+    assert.match(css, /\.vpt-cm-rows\s*\{[^}]*overflow-y:\s*auto;\s*overflow-x:\s*hidden;/);
+    assert.match(css, /\.vpt-cm-rows-dense\s+\.vpt-cm-row\s*\{[^}]*padding:\s*4px 8px 4px 6px;[^}]*gap:\s*3px;/);
+    assert.match(css, /\.vpt-cm-col-acts\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*flex-shrink:\s*0;/);
+
+    const cmSrc = readFileSync(join(ROOT, 'src/content/copy-monitor.js'), 'utf8');
+    assert.match(cmSrc, /vpt-cm-rows-dense/);
+    assert.match(cmSrc, /formatCompactSignedUsd/);
+    assert.match(cmSrc, /formatCompactUsd/);
+    assert.match(cmSrc, /computeEffectivePollMs/);
   });
 });

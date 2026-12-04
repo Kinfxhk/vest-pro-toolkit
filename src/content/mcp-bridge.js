@@ -6,6 +6,7 @@
 // - Connects STRICTLY to ws://127.0.0.1:<port>/?token=... (never any remote host or 0.0.0.0).
 // - Vest Bearer tokens NEVER leave vest-page-bridge.js RAM closure; all Vest calls go through liveAdapter.
 // - Trade tools require settings.mcp.allowTrade === true and enforce maxOrderNotionalUsd, Kill-Switch & Account Lock.
+import { MAX_FOLLOWERS } from '../shared/constants.js';
 import { isConsentValid, sanitizeCopier, sanitizeFollower } from '../shared/settings.js';
 import {
   buildMcpWsUrl,
@@ -122,7 +123,7 @@ export async function handleMcpToolCall(name, args = {}, deps = {}) {
     let nextFollowers = curCopier.followers.map((f, i) => sanitizeFollower(f, i));
     if (Array.isArray(safeArgs.followers)) {
       if (safeArgs.replace === true) {
-        nextFollowers = safeArgs.followers.slice(0, 10).map((f, i) => sanitizeFollower(f, i));
+        nextFollowers = safeArgs.followers.slice(0, MAX_FOLLOWERS).map((f, i) => sanitizeFollower(f, i));
       } else {
         const byId = new Map(nextFollowers.map((f) => [String(f.accountId), { ...f }]));
         for (const patchItem of safeArgs.followers) {
@@ -132,7 +133,7 @@ export async function handleMcpToolCall(name, args = {}, deps = {}) {
           const prev = byId.get(accId);
           if (prev) {
             byId.set(accId, sanitizeFollower({ ...prev, ...patchItem, accountId: accId }));
-          } else if (byId.size < 10) {
+          } else if (byId.size < MAX_FOLLOWERS) {
             byId.set(accId, sanitizeFollower({ ...patchItem, accountId: accId }, byId.size));
           }
         }

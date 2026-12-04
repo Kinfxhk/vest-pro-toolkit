@@ -1,5 +1,6 @@
 // HUD tabs for the Phase 2 engines (Auto-BE / Trade Copier). The sandboxes here ALWAYS run in dry-run
 // with their own engine instances, so testing in the HUD can never send anything to Vest.
+import { MAX_FOLLOWERS } from '../shared/constants.js';
 import { t } from '../shared/i18n.js';
 import { parseNumber, fmtNum } from '../shared/format.js';
 import { h, showToast } from './dom-utils.js';
@@ -499,7 +500,7 @@ export function buildCopierTab({ getSettings, saveSettings, getSymbol, getSymbol
     ),
     h('h4', { class: 'vpt-sub' }, tr('cp.followers')),
     followersEl,
-    h('button', { type: 'button', class: 'vpt-btn vpt-btn-ghost', onClick: () => { if (localFollowers.length < 10) { localFollowers.push(sanitizeFollower({ accountId: `follower-${localFollowers.length + 1}` }, localFollowers.length)); saveFollowers(); renderFollowers(); } } }, `+ ${tr('cp.addFollower')}`),
+    h('button', { type: 'button', class: 'vpt-btn vpt-btn-ghost', onClick: () => { if (localFollowers.length < MAX_FOLLOWERS) { localFollowers.push(sanitizeFollower({ accountId: `follower-${localFollowers.length + 1}` }, localFollowers.length)); saveFollowers(); renderFollowers(); } } }, `+ ${tr('cp.addFollower')}`),
     liveBox,
     h('h4', { class: 'vpt-sub' }, tr('cp.sim')),
     h(
