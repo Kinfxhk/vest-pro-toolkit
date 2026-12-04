@@ -70,6 +70,9 @@ function main() {
   if (chromeManifest.manifest_version !== 3 || firefoxManifest.manifest_version !== 3) {
     throw new Error('Both manifest.json and manifest.firefox.json must be Manifest V3.');
   }
+  if (chromeManifest.version !== firefoxManifest.version) {
+    throw new Error(`Version mismatch: manifest.json (${chromeManifest.version}) !== manifest.firefox.json (${firefoxManifest.version})`);
+  }
   if (!firefoxManifest.browser_specific_settings?.gecko?.id) {
     throw new Error('manifest.firefox.json is missing browser_specific_settings.gecko.id');
   }

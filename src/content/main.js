@@ -1,6 +1,7 @@
 // Content-script entry point (loaded by loader.js). Orchestrates features strictly behind the consent gate.
 // Zero telemetry: the only chrome.* usage is local storage, plus one refresh message to our own service worker.
 import { CACHE_KEYS, MSG } from '../shared/constants.js';
+import { ERROR_LOG_KEY, installGlobalErrorCapture, recordError } from '../shared/error-log.js';
 import { loadSettings, saveSettings, isConsentValid, isFeatureActive } from '../shared/settings.js';
 import { findSymbolSpec } from '../shared/data-sources.js';
 import { t } from '../shared/i18n.js';
@@ -197,9 +198,19 @@ export function createController() {
     engines,
     async start() {
       await reload();
-      const onChange = debounce(() => reload().catch((e) => console.warn('[Vest Pro Toolkit] reload failed', e)), 60);
+      const onChange = debounce(
+        () =>
+          reload().catch((e) => {
+            console.warn('[Vest Pro Toolkit] reload failed', e);
+            void recordError('global', e);
+          }),
+        60,
+      );
       chrome.storage.onChanged.addListener((changes, area) => {
-        if (area === 'local') onChange();
+        if (area !== 'local') return;
+        const keys = Object.keys(changes || {});
+        if (keys.length === 1 && keys[0] === ERROR_LOG_KEY) return;
+        onChange();
       });
     },
     reload,
@@ -207,6 +218,10 @@ export function createController() {
 }
 
 if (typeof chrome !== 'undefined' && chrome.runtime?.id && typeof document !== 'undefined' && !globalThis.__vptController) {
+  installGlobalErrorCapture('global');
   globalThis.__vptController = createController();
-  globalThis.__vptController.start().catch((e) => console.error('[Vest Pro Toolkit] start failed', e));
+  globalThis.__vptController.start().catch((e) => {
+    console.error('[Vest Pro Toolkit] start failed', e);
+    void recordError('global', e);
+  });
 }

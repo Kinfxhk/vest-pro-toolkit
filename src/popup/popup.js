@@ -2,6 +2,7 @@
 // Reads/writes chrome.storage.local only. Zero telemetry, pure DOM construction.
 import { t, SUPPORTED_LOCALES, LOCALE_LABELS, getTermsSections, normalizeLocale } from '../shared/i18n.js';
 import {
+  EXT_VERSION,
   SUPPORT_CODE,
   TERMS_VERSION,
   CACHE_KEYS,
@@ -16,11 +17,15 @@ import {
 } from '../shared/constants.js';
 import { loadSettings, saveSettings, isConsentValid, buildWithdrawPatch } from '../shared/settings.js';
 import { parseNumber } from '../shared/format.js';
-import { buildSanitizedDiagnostics, formatDiagnosticsMarkdown, buildGitHubIssueUrl } from '../shared/diagnostics.js';
+import { buildSanitizedDiagnostics, formatDiagnosticsMarkdown, buildGitHubIssueUrl, MAX_DIAGNOSTICS_ERRORS } from '../shared/diagnostics.js';
+import { ERROR_LOG_KEY, getErrorLog, clearErrorLog, installGlobalErrorCapture } from '../shared/error-log.js';
 import { getRequiredOriginForEngine } from '../shared/news-translate.js';
+
+installGlobalErrorCapture('popup');
 
 const $ = (sel) => document.querySelector(sel);
 let settings = null;
+let errorLogOpen = false;
 
 const THEME_SWATCHES = Object.freeze({
   midnight: 'linear-gradient(135deg, #0d121e 45%, #22d3ee 45%)',
@@ -158,20 +163,55 @@ function flashMessage(text) {
   }, 4000);
 }
 
-function makeDiagnostics() {
-  const manifestVersion = chrome.runtime?.getManifest?.()?.version || '1.0.0';
+async function renderErrorLog() {
+  const entries = await getErrorLog();
+  const count = entries.length;
+  const toggleBtn = $('#toggle-error-log');
+  const clearBtn = $('#clear-error-log');
+  const list = $('#error-log-list');
+  if (!toggleBtn || !clearBtn || !list) return;
+  toggleBtn.textContent = t(loc(), errorLogOpen ? 'errlog.hide' : 'errlog.view', { n: count });
+  clearBtn.disabled = count === 0;
+  list.hidden = !errorLogOpen;
+  if (!errorLogOpen) return;
+  list.textContent = '';
+  if (!count) {
+    const empty = document.createElement('li');
+    empty.className = 'errlog-empty';
+    empty.textContent = t(loc(), 'errlog.empty');
+    list.append(empty);
+    return;
+  }
+  for (const entry of entries.slice(-MAX_DIAGNOSTICS_ERRORS).reverse()) {
+    const li = document.createElement('li');
+    li.className = 'errlog-item';
+    const meta = document.createElement('div');
+    meta.className = 'errlog-meta';
+    meta.textContent = `${entry.ts.slice(11, 19)} [${entry.module}] ${entry.type}${entry.source ? ` · ${entry.source}` : ''}`;
+    const msg = document.createElement('div');
+    msg.className = 'errlog-msg';
+    msg.textContent = entry.message || '—';
+    li.append(meta, msg);
+    list.append(li);
+  }
+}
+
+async function makeDiagnostics() {
+  const manifestVersion = chrome.runtime?.getManifest?.()?.version || EXT_VERSION;
+  const recentErrors = await getErrorLog(MAX_DIAGNOSTICS_ERRORS);
   return buildSanitizedDiagnostics({
     settings,
     manifestVersion,
     userAgent: navigator.userAgent,
     currentPath: '',
+    recentErrors,
   });
 }
 
 async function reload() {
   settings = await loadSettings();
   render();
-  await renderDataStatus();
+  await Promise.all([renderDataStatus(), renderErrorLog()]);
 }
 
 function wire() {
@@ -209,18 +249,27 @@ function wire() {
   });
   $('#isFunded').addEventListener('change', (e) => saveSettings({ isFunded: e.target.value === 'funded' }));
 
-  $('#report-github').addEventListener('click', () => {
-    const url = buildGitHubIssueUrl(makeDiagnostics());
+  $('#report-github').addEventListener('click', async () => {
+    const url = buildGitHubIssueUrl(await makeDiagnostics());
     chrome.tabs.create({ url });
   });
   $('#copy-diagnostics').addEventListener('click', async () => {
     try {
-      const md = formatDiagnosticsMarkdown(makeDiagnostics());
+      const md = formatDiagnosticsMarkdown(await makeDiagnostics());
       await navigator.clipboard.writeText(md);
       flashMessage(t(loc(), 'report.copied'));
     } catch {
       flashMessage(t(loc(), 'report.copyFailed'));
     }
+  });
+  $('#toggle-error-log').addEventListener('click', async () => {
+    errorLogOpen = !errorLogOpen;
+    await renderErrorLog();
+  });
+  $('#clear-error-log').addEventListener('click', async () => {
+    await clearErrorLog();
+    await renderErrorLog();
+    flashMessage(t(loc(), 'errlog.cleared'));
   });
 
   $('#review-terms').addEventListener('click', () => {
@@ -245,7 +294,13 @@ function wire() {
     renderDataStatus();
   });
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local') reload();
+    if (area !== 'local') return;
+    const keys = Object.keys(changes || {});
+    if (keys.length === 1 && keys[0] === ERROR_LOG_KEY) {
+      void renderErrorLog();
+      return;
+    }
+    reload();
   });
 }
 

@@ -1,6 +1,7 @@
 // Service worker: caches public data (contract specs 60m, econ calendar 6h) so pages never hit CORS.
 // Zero telemetry: only public read-only GETs, sent without cookies. Nothing is gated on or sent with user data.
 import { ALARMS, CACHE_KEYS, MSG, REFRESH_MINUTES, EXT_NAME } from './shared/constants.js';
+import { installGlobalErrorCapture, recordError } from './shared/error-log.js';
 import { refreshExchangeInfo, refreshEconCalendar, fetchOptInTranslationJson } from './shared/data-sources.js';
 import { loadSettings, isConsentValid } from './shared/settings.js';
 import { normalizeEvents, selectNotifiable, localizedEventName, formatLocalTime } from './shared/econ-calendar.js';
@@ -13,6 +14,8 @@ import {
   parseDeepLResponse,
   MAX_NEWS_BLOCK_CHARS,
 } from './shared/news-translate.js';
+
+installGlobalErrorCapture('background');
 
 async function consentGiven() {
   try {
@@ -27,6 +30,7 @@ async function safe(label, fn) {
     return { ok: true, value: await fn() };
   } catch (err) {
     console.warn(`[${EXT_NAME}] ${label} failed:`, err?.message || err);
+    void recordError('background', err);
     return { ok: false, error: String(err?.message || err) };
   }
 }

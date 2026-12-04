@@ -95,6 +95,14 @@
         <button id="copy-diagnostics" class="btn" type="button" data-i18n="report.copy">Copy Anonymous Diagnostics</button>
       </div>
       <p class="hint" data-i18n="report.privacyHint"></p>
+      <div class="errlog-box">
+        <div class="row">
+          <button id="toggle-error-log" class="btn" type="button">View Local Error Log (0)</button>
+          <button id="clear-error-log" class="btn errlog-clear" type="button" data-i18n="errlog.clear" disabled>Clear</button>
+        </div>
+        <ul id="error-log-list" class="errlog-list" hidden></ul>
+        <p class="hint" data-i18n="errlog.privacyNote"></p>
+      </div>
     </section>
 
     <section class="card">
@@ -115,7 +123,7 @@
       <div data-i18n="popup.privacyNote"></div>
       <div data-i18n="legal.hkCompliance"></div>
       <div data-i18n="legal.mtCompact"></div>
-      <div class="ver">v1.0.0 · MIT</div>
+      <div class="ver">v0.9.1-beta.1 · MIT</div>
     </footer>
     <script type="module" src="popup.js"></script>
   </body>

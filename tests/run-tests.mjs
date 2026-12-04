@@ -17,6 +17,7 @@ const glossary = await src('shared/glossary.js');
 const settingsMod = await src('shared/settings.js');
 const dataSources = await src('shared/data-sources.js');
 const diagnostics = await src('shared/diagnostics.js');
+const errorLog = await src('shared/error-log.js');
 const format = await src('shared/format.js');
 const constants = await src('shared/constants.js');
 const autoBe = await src('content/auto-be.js');
@@ -27,6 +28,7 @@ const coupon = await src('content/coupon-swap.js');
 const consent = await src('content/consent.js');
 const viewportMode = await src('content/viewport-mode.js');
 const riskPanel = await src('content/risk-panel.js');
+const translatorMod = await src('content/translator.js');
 const copyMonitorState = await src('shared/copy-monitor-state.js');
 const watchlistPresets = await src('shared/watchlist-presets.js');
 const newsTranslate = await src('shared/news-translate.js');
@@ -1350,6 +1352,437 @@ describe('privacy-preserving diagnostics & GitHub issue reporting', () => {
     const invalidSlug = new URL(diagnostics.buildGitHubIssueUrl(d, 'https://evil.com/x'));
     assert.equal(invalidSlug.pathname, '/Kinfxhk/vest-pro-toolkit/issues/new');
   });
+
+  it('attaches scrubbed recentErrors capped at 8 entries and formats compact Recent Local Errors section', () => {
+    const rawErrors = Array.from({ length: 12 }, (_, idx) => ({
+      ts: new Date(Date.UTC(2026, 11, 4, 12, 0, idx)).toISOString(),
+      module: 'translator',
+      type: 'TypeError',
+      message: `Err #${idx} for trader@example.com Bearer eyJhbGciOiJIUzI1NiJ9.payload1234.sig5678 acct 987654321 0x71C7656EC7ab88b098defB751B7401B5f6d8976F https://next.vestmarkets.com/trade?secret=xyz`,
+      source: `chrome-extension://abcdefghijklmnopabcdefghijklmnop/src/content/translator.js:${idx + 10}:5`,
+      extraSecret: 'MUST_NOT_APPEAR',
+    }));
+
+    const d = diagnostics.buildSanitizedDiagnostics({
+      settings: settingsMod.mergeSettings({ locale: 'zh-HK' }),
+      manifestVersion: '0.9.1',
+      userAgent: 'Chrome/131.0.0.0',
+      currentPath: '/trade/BTC-PERP',
+      recentErrors: rawErrors,
+    });
+
+    assert.equal(d.recentErrors.length, 8);
+    assert.equal(diagnostics.MAX_DIAGNOSTICS_ERRORS, 8);
+    // Kept the last 8 entries (#4 .. #11)
+    assert.match(d.recentErrors[0].message, /Err #4/);
+    assert.match(d.recentErrors[7].message, /Err #11/);
+    assert.equal(d.recentErrors[0].source, 'src/content/translator.js:14');
+    assert.deepEqual(Object.keys(d.recentErrors[0]).sort(), ['message', 'module', 'source', 'ts', 'type']);
+
+    const md = diagnostics.formatDiagnosticsMarkdown(d);
+    assert.match(md, /Recent Local Errors \(scrubbed\)/);
+    assert.match(md, /\[translator\] TypeError:/);
+    assert.match(md, /src\/content\/translator\.js:21/);
+
+    const issueBody = new URL(diagnostics.buildGitHubIssueUrl(d)).searchParams.get('body');
+    assert.match(issueBody, /Recent Local Errors \(scrubbed\)/);
+
+    const combined = JSON.stringify(d) + '\n' + md + '\n' + issueBody;
+    for (const leaked of [
+      'trader@example.com',
+      'eyJhbGci',
+      '987654321',
+      '0x71C7656EC7ab88b098defB751B7401B5f6d8976F',
+      'secret=xyz',
+      'abcdefghijklmnopabcdefghijklmnop',
+      'MUST_NOT_APPEAR',
+    ]) {
+      assert.ok(!combined.includes(leaked), `diagnostics leaked sensitive error text: ${leaked}`);
+    }
+
+    // Empty recentErrors omits the Recent Local Errors section cleanly
+    const clean = diagnostics.buildSanitizedDiagnostics({ manifestVersion: '0.9.1', recentErrors: [] });
+    assert.equal('recentErrors' in clean, false);
+    assert.ok(!diagnostics.formatDiagnosticsMarkdown(clean).includes('Recent Local Errors'));
+  });
+});
+
+// ====================================================================== v0.9.1: Local PII-Scrubbed Error Log
+describe('error-log: PII scrubbing, 50-entry ring buffer, extension-only filter, anti-loop guards', () => {
+  const memArea = () => {
+    const mem = {};
+    return {
+      mem,
+      async get(keys) {
+        const list = Array.isArray(keys) ? keys : [keys];
+        return Object.fromEntries(list.filter((k) => k in mem).map((k) => [k, mem[k]]));
+      },
+      async set(obj) {
+        Object.assign(mem, obj);
+      },
+      async remove(key) {
+        delete mem[key];
+      },
+    };
+  };
+
+  it('scrubErrorText redacts Bearer/JWT/opaque tokens, emails, query strings, 0x addresses, and 6+ digit numbers', () => {
+    const raw =
+      'Fail user.name+1@vest.io Bearer abcDEF1234567890+/= jwt eyJhbGciOiJIUzI1NiJ9.abcdef123456.sig789012 ' +
+      'tok_abcdefghijklmnopqrstuvwxyz1234 12345678-1234-1234-1234-1234567890ab:fx ' +
+      'wallet 0xAbCdEf0123456789abcdef0123456789ABCDEF01 order 987654321 ' +
+      'url https://next.vestmarkets.com/trade?session=secret&bal=500000';
+    const scrubbed = errorLog.scrubErrorText(raw, 500);
+    for (const secret of [
+      'user.name+1@vest.io',
+      'abcDEF1234567890',
+      'eyJhbGci',
+      'tok_abcdefghijklmnopqrstuvwxyz1234',
+      '12345678-1234-1234-1234-1234567890ab',
+      '0xAbCdEf0123456789',
+      '987654321',
+      'session=secret',
+      'bal=500000',
+    ]) {
+      assert.ok(!scrubbed.includes(secret), `scrubErrorText leaked: ${secret}`);
+    }
+    assert.ok(scrubbed.includes('[REDACTED]'));
+    // Truncates messages at 200 chars by default
+    const longMsg = errorLog.scrubErrorText('a '.repeat(200));
+    assert.ok(longMsg.length <= 200);
+  });
+
+  it('sanitizeErrorEntry enforces strict 5-key schema and 120-char source cap', () => {
+    const e = errorLog.sanitizeErrorEntry({
+      module: 'Risk-Panel!',
+      type: 'TypeError',
+      message: 'Failed on acct 123456789',
+      source: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop/src/content/risk-panel.js:88:12',
+      balance: 99999,
+      cookie: 'session=abc',
+    });
+    assert.deepEqual(Object.keys(e).sort(), ['message', 'module', 'source', 'ts', 'type']);
+    assert.equal(e.module, 'risk-panel');
+    assert.equal(e.type, 'TypeError');
+    assert.equal(e.source, 'src/content/risk-panel.js:88');
+    assert.ok(!e.message.includes('123456789'));
+    assert.ok(e.source.length <= 120);
+  });
+
+  it('enforces 50-entry FIFO ring buffer eviction and supports getErrorLog(limit) + clearErrorLog', async () => {
+    errorLog.resetErrorLogGuards();
+    const area = memArea();
+    let clock = 1_700_000_000_000;
+    for (let i = 1; i <= 65; i += 1) {
+      clock += 2000; // advance 2s per write so rate limit (10 / 10s) does not drop entries
+      const res = await errorLog.recordError('translator', new Error(`err-${i}`), { area, now: () => clock });
+      assert.equal(res.recorded, true);
+    }
+    const all = await errorLog.getErrorLog(50, { area });
+    assert.equal(all.length, 50);
+    assert.equal(all[0].message, 'err-16');
+    assert.equal(all[49].message, 'err-65');
+
+    const last8 = await errorLog.getErrorLog(8, { area });
+    assert.equal(last8.length, 8);
+    assert.equal(last8[0].message, 'err-58');
+    assert.equal(last8[7].message, 'err-65');
+
+    await errorLog.clearErrorLog({ area });
+    assert.deepEqual(await errorLog.getErrorLog(50, { area }), []);
+  });
+
+  it('extension-only filter accepts chrome-extension://, moz-extension://, internal paths and rejects Vest/3rd-party errors', async () => {
+    assert.equal(errorLog.isExtensionError({ filename: 'chrome-extension://abcdef/src/content/translator.js' }), true);
+    assert.equal(errorLog.isExtensionError({ filename: 'moz-extension://1234-5678/src/background.js' }), true);
+    assert.equal(errorLog.isExtensionError({ stack: 'Error: x\n    at walk (src/content/translator.js:42:9)' }), true);
+    assert.equal(errorLog.isExtensionError({ filename: 'https://next.vestmarkets.com/assets/app.js', stack: 'Error: y\n    at https://next.vestmarkets.com/assets/app.js:10:5' }), false);
+    assert.equal(errorLog.isExtensionError({ filename: 'https://cdn.example.com/chart.js' }), false);
+    assert.equal(errorLog.isExtensionError(new Error('no extension frame')), false);
+
+    // End-to-end global capture test via lightweight EventTarget mock
+    errorLog.resetErrorLogGuards();
+    const area = memArea();
+    const listeners = {};
+    const target = {
+      addEventListener(type, fn) { listeners[type] = fn; },
+      removeEventListener(type, fn) { if (listeners[type] === fn) delete listeners[type]; },
+    };
+    let clock = 1_700_100_000_000;
+    const handle = errorLog.installGlobalErrorCapture('global', { target, area, now: () => (clock += 2000) });
+
+    // Non-extension Vest page error -> ignored
+    listeners.error({
+      message: 'Vest chart hiccup',
+      filename: 'https://next.vestmarkets.com/static/chart.js',
+      lineno: 12,
+      error: Object.assign(new Error('Vest chart hiccup'), { stack: 'Error: Vest chart hiccup\n    at https://next.vestmarkets.com/static/chart.js:12:4' }),
+    });
+    // Non-extension unhandled rejection -> ignored
+    listeners.unhandledrejection({
+      reason: Object.assign(new Error('3rd party reject'), { stack: 'Error: 3rd party reject\n    at https://cdn.example.com/lib.js:5:1' }),
+    });
+    // Extension error -> recorded & scrubbed
+    listeners.error({
+      message: 'Failed for user@vest.com',
+      filename: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop/src/content/risk-panel.js',
+      lineno: 77,
+      error: Object.assign(new TypeError('Failed for user@vest.com'), {
+        stack: 'TypeError: Failed for user@vest.com\n    at compute (chrome-extension://abcdefghijklmnopabcdefghijklmnop/src/content/risk-panel.js:77:9)',
+      }),
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    // Extension unhandled rejection -> recorded
+    listeners.unhandledrejection({
+      reason: Object.assign(new Error('BG timeout 987654321'), {
+        stack: 'Error: BG timeout 987654321\n    at refresh (moz-extension://uuid-1234/src/background.js:33:4)',
+      }),
+    });
+
+    // Wait a tick for async storage writes
+    await new Promise((r) => setTimeout(r, 10));
+    handle.uninstall();
+
+    const entries = await errorLog.getErrorLog(50, { area });
+    assert.equal(entries.length, 2);
+    assert.equal(entries[0].type, 'TypeError');
+    assert.equal(entries[0].source, 'src/content/risk-panel.js:77');
+    assert.ok(!entries[0].message.includes('user@vest.com'));
+    assert.equal(entries[1].source, 'src/background.js:33');
+    assert.ok(!entries[1].message.includes('987654321'));
+  });
+
+  it('enforces rate-limit guard (max 10 writes / 10s) and re-entrancy guard without throwing', async () => {
+    errorLog.resetErrorLogGuards();
+    const area = memArea();
+    let clock = 1_700_200_000_000;
+    for (let i = 0; i < 10; i += 1) {
+      const r = await errorLog.recordError('global', new Error(`burst-${i}`), { area, now: () => clock });
+      assert.equal(r.recorded, true);
+    }
+    // 11th write in same 10s window is rate-limited
+    const blocked = await errorLog.recordError('global', new Error('burst-11'), { area, now: () => clock });
+    assert.equal(blocked.recorded, false);
+    assert.equal(blocked.reason, 'rate_limited');
+
+    // After 10s window elapses, writes resume
+    clock += 10_001;
+    const resumed = await errorLog.recordError('global', new Error('after-window'), { area, now: () => clock });
+    assert.equal(resumed.recorded, true);
+
+    // Re-entrancy guard: nested recordError during storage.get is dropped immediately
+    let nestedResult = null;
+    const reentrantArea = {
+      async get() {
+        nestedResult = await errorLog.recordError('global', new Error('recursive-err'), { area: reentrantArea, now: () => clock });
+        return {};
+      },
+      async set() {},
+    };
+    const outer = await errorLog.recordError('global', new Error('outer-err'), { area: reentrantArea, now: () => (clock += 2000) });
+    assert.equal(outer.recorded, true);
+    assert.equal(nestedResult?.recorded, false);
+    assert.equal(nestedResult?.reason, 'reentrant');
+
+    // Storage errors never throw
+    const brokenArea = {
+      async get() { throw new Error('quota exceeded'); },
+      async set() {},
+    };
+    const safeFail = await errorLog.recordError('global', new Error('x'), { area: brokenArea, now: () => (clock += 2000) });
+    assert.equal(safeFail.recorded, false);
+    assert.equal(safeFail.reason, 'storage_error');
+  });
+});
+
+// ====================================================================== v0.9.1: translator.js loop protection
+describe('translator.js: self-mutation suppression, debounce, node cap & safe error handling', () => {
+  function makeFakeDom() {
+    const observers = [];
+    class FakeMutationObserver {
+      constructor(cb) {
+        this.cb = cb;
+        this.connected = false;
+        this.records = [];
+        observers.push(this);
+      }
+      observe() { this.connected = true; }
+      disconnect() { this.connected = false; }
+      takeRecords() {
+        const out = this.records;
+        this.records = [];
+        return out;
+      }
+      emit(mutations) {
+        if (this.connected) this.cb(mutations);
+      }
+    }
+
+    function makeEl(tag, { id = '', className = '', attrs = {}, parent = null } = {}) {
+      const classes = new Set(className ? className.split(/\s+/).filter(Boolean) : []);
+      const el = {
+        nodeType: 1,
+        tagName: tag.toUpperCase(),
+        id,
+        className,
+        classList: classes,
+        dataset: {},
+        parentElement: parent,
+        parentNode: parent,
+        isConnected: true,
+        childNodes: [],
+        hasAttribute(k) { return k in attrs; },
+        matches(sel) {
+          if (attrs['data-vpt-ui'] !== undefined && sel.includes('[data-vpt-ui]')) return true;
+          return sel.split(',').some((p) => p.trim().toLowerCase() === tag.toLowerCase());
+        },
+        closest(sel) {
+          let cur = el;
+          while (cur) {
+            if (cur.matches(sel)) return cur;
+            cur = cur.parentElement;
+          }
+          return null;
+        },
+        append(child) {
+          child.parentElement = el;
+          child.parentNode = el;
+          el.childNodes.push(child);
+          return child;
+        },
+      };
+      return el;
+    }
+
+    function makeText(initial, parent) {
+      let val = initial;
+      const node = {
+        nodeType: 3,
+        parentElement: parent,
+        parentNode: parent,
+        isConnected: true,
+        mutationsFired: 0,
+        get data() { return val; },
+        set data(next) {
+          val = next;
+          node.mutationsFired += 1;
+          // Synchronously fire MutationObserver to test self-trigger suppression!
+          for (const obs of observers) {
+            obs.emit([{ type: 'characterData', target: node }]);
+          }
+        },
+      };
+      if (parent) parent.append(node);
+      return node;
+    }
+
+    return { observers, FakeMutationObserver, makeEl, makeText };
+  }
+
+  it('suppresses self-triggered MutationObserver loops and skips .vpt-* extension nodes', async () => {
+    const { observers, FakeMutationObserver, makeEl, makeText } = makeFakeDom();
+    const body = makeEl('body');
+    const pageSpan = makeEl('span');
+    body.append(pageSpan);
+    const pageText = makeText('Mark Price', pageSpan);
+
+    const ownRoot = makeEl('div', { className: 'vpt-hud', attrs: { 'data-vpt-ui': '1' } });
+    body.append(ownRoot);
+    const ownText = makeText('Mark Price', ownRoot);
+
+    let localeReads = 0;
+    const tr = translatorMod.createTranslator({
+      getLocale: () => { localeReads += 1; return 'zh-HK'; },
+      root: () => body,
+      doc: () => null,
+      debounceMs: 20,
+      MutationObserverImpl: FakeMutationObserver,
+    });
+
+    tr.start();
+    assert.equal(pageText.data, '標記價格');
+    assert.equal(ownText.data, 'Mark Price'); // own .vpt-* node untouched
+    assert.equal(pageText.mutationsFired, 1);
+    const readsAfterInitial = localeReads;
+
+    // Emit mutation inside .vpt-* extension UI -> completely ignored
+    observers[0].emit([{ type: 'characterData', target: ownText }]);
+    await new Promise((r) => setTimeout(r, 45));
+    assert.equal(localeReads, readsAfterInitial);
+    assert.equal(ownText.data, 'Mark Price');
+    assert.equal(translatorMod.isOwnExtensionNode(ownText), true);
+    assert.equal(translatorMod.isOwnExtensionNode(pageText), false);
+
+    // Stop restores original without self-triggering
+    tr.stop();
+    assert.equal(pageText.data, 'Mark Price');
+  });
+
+  it('enforces per-batch node cap (MAX_NODES_PER_SCAN = 200) and debounces rapid mutations', async () => {
+    assert.equal(translatorMod.MAX_NODES_PER_SCAN, 200);
+    assert.equal(translatorMod.OBSERVER_DEBOUNCE_MS, 150);
+
+    const { observers, FakeMutationObserver, makeEl, makeText } = makeFakeDom();
+    const body = makeEl('body');
+    const list = makeEl('div');
+    body.append(list);
+
+    const texts = [];
+    for (let i = 0; i < 260; i += 1) {
+      const span = makeEl('span');
+      list.append(span);
+      texts.push(makeText('Mark Price', span));
+    }
+
+    const tr = translatorMod.createTranslator({
+      getLocale: () => 'zh-HK',
+      root: () => body,
+      doc: () => null,
+      debounceMs: 30,
+      MutationObserverImpl: FakeMutationObserver,
+    });
+
+    tr.start();
+    const translatedCount = texts.filter((n) => n.data === '標記價格').length;
+    const untouchedCount = texts.filter((n) => n.data === 'Mark Price').length;
+    assert.equal(translatedCount, 200);
+    assert.equal(untouchedCount, 60);
+
+    // Debounce test: rapid bursts of mutations coalesce into a single scan
+    const dynamicSpan = makeEl('span');
+    body.append(dynamicSpan);
+    const dynamicText = makeText('Funding Rate', dynamicSpan);
+    for (let i = 0; i < 5; i += 1) {
+      observers[0].emit([{ type: 'characterData', target: dynamicText }]);
+    }
+    // Not yet translated synchronously before debounce window
+    assert.equal(dynamicText.data, 'Funding Rate');
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(dynamicText.data, '資金費率');
+    tr.stop();
+  });
+
+  it('catches translation errors safely and forwards to error logger without throwing into the page', () => {
+    const { FakeMutationObserver, makeEl, makeText } = makeFakeDom();
+    const body = makeEl('body');
+    const span = makeEl('span');
+    body.append(span);
+    makeText('Mark Price', span);
+
+    const captured = [];
+    const tr = translatorMod.createTranslator({
+      getLocale: () => { throw new Error('boom from locale'); },
+      root: () => body,
+      doc: () => null,
+      MutationObserverImpl: FakeMutationObserver,
+      onError: (err) => { captured.push(err); },
+    });
+
+    assert.doesNotThrow(() => tr.start());
+    assert.equal(captured.length, 1);
+    assert.match(captured[0].message, /boom from locale/);
+    assert.doesNotThrow(() => tr.stop());
+  });
 });
 
 // ====================================================================== Phase 3: SYMBOL_ALIASES
@@ -1702,7 +2135,7 @@ describe('manifest & project hygiene', () => {
       'src/content/viewport-mode.js', 'src/content/red-folder.js', 'src/content/translator.js',
       'src/content/auto-be.js', 'src/content/trade-copier.js', 'src/content/styles.css',
       'src/shared/copy-monitor-state.js', 'src/shared/watchlist-presets.js', 'src/shared/news-translate.js',
-      'src/shared/diagnostics.js', 'src/shared/risk-math.js', 'src/shared/econ-calendar.js',
+      'src/shared/diagnostics.js', 'src/shared/error-log.js', 'src/shared/risk-math.js', 'src/shared/econ-calendar.js',
       'src/shared/i18n.js', 'src/shared/glossary.js', 'src/popup/popup.html', 'src/popup/popup.js',
       'src/popup/popup.css', 'tests/run-tests.mjs',
     ]) {
@@ -1743,6 +2176,17 @@ describe('manifest & project hygiene', () => {
     assert.match(bg, /consentGiven\(\)/);
     assert.match(bg, /REFRESH_MINUTES\.exchangeInfo/);
     assert.match(bg, /REFRESH_MINUTES\.econCalendar/);
+  });
+
+  it('version bump consistency across manifests, package.json, and constants (0.9.1 / v0.9.1-beta.1)', () => {
+    const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
+    const ff = JSON.parse(readFileSync(join(ROOT, 'manifest.firefox.json'), 'utf8'));
+    assert.equal(manifest.version, '0.9.1');
+    assert.equal(manifest.version_name, '0.9.1-beta.1 (Public Beta)');
+    assert.equal(ff.version, '0.9.1');
+    assert.equal(pkg.version, '0.9.1');
+    assert.equal(constants.EXT_VERSION, '0.9.1');
+    assert.equal(constants.RELEASE_TAG, 'v0.9.1-beta.1');
   });
 
   it('all content modules import cleanly in Node (no top-level DOM/chrome access)', async () => {

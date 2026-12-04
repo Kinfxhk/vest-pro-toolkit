@@ -792,6 +792,39 @@ html.vpt-has-rf .vpt-cm:not([data-positioned="1"]) { top: 86px; }
   opacity: 0.85;
 }
 
+/* ---------- Local PII-Scrubbed Error Log ---------- */
+.vpt-errlog-box {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--vpt-border);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.vpt-errlog-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  max-height: 150px;
+  overflow: auto;
+  background: var(--vpt-surface-alt);
+  border: 1px solid var(--vpt-border);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10px;
+}
+.vpt-errlog-item {
+  padding-bottom: 4px;
+  border-bottom: 1px dashed var(--vpt-border);
+}
+.vpt-errlog-item:last-child { border-bottom: none; padding-bottom: 0; }
+.vpt-errlog-meta { color: var(--vpt-accent); font-weight: 700; word-break: break-all; }
+.vpt-errlog-msg { color: var(--vpt-text); word-break: break-word; opacity: 0.92; }
+.vpt-errlog-empty { color: var(--vpt-muted); font-family: inherit; }
+
 @media (prefers-reduced-motion: reduce) {
   .vpt-rf-danger, .vpt-kill-banner, .vpt-toast, .vpt-cm-armed { animation: none; }
 }

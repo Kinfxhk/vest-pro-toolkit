@@ -3,6 +3,9 @@
 // Explicitly excludes all PII, account balances, followers, prices, positions, tokens, emails, and URL query strings.
 import { GITHUB_REPO, THEMES, DEFAULT_THEME, VIEWPORT_MODES, DEFAULT_VIEWPORT_MODE } from './constants.js';
 import { normalizeLocale, DEFAULT_LOCALE } from './i18n.js';
+import { sanitizeErrorEntry } from './error-log.js';
+
+export const MAX_DIAGNOSTICS_ERRORS = 8;
 
 const FEATURE_FLAG_KEYS = Object.freeze([
   'hudVisible',
@@ -68,12 +71,20 @@ export function categorizePath(currentPath) {
   return 'other';
 }
 
+function sanitizeRecentErrors(recentErrors) {
+  if (!Array.isArray(recentErrors) || recentErrors.length === 0) return [];
+  return recentErrors
+    .filter((e) => e && typeof e === 'object')
+    .slice(-MAX_DIAGNOSTICS_ERRORS)
+    .map((e) => sanitizeErrorEntry(e));
+}
+
 /**
  * Build a strictly non-PII diagnostics object.
  * NEVER includes accountBalance, followers, entryPrice, stopPrice, positions,
  * tokens, emails, or URL query strings.
  */
-export function buildSanitizedDiagnostics({ settings = {}, manifestVersion = 'unknown', userAgent = '', currentPath = '' } = {}) {
+export function buildSanitizedDiagnostics({ settings = {}, manifestVersion = 'unknown', userAgent = '', currentPath = '', recentErrors = [] } = {}) {
   const s = settings && typeof settings === 'object' ? settings : {};
   const version = typeof manifestVersion === 'string' && /^[\w.+-]{1,32}$/.test(manifestVersion.trim()) ? manifestVersion.trim() : 'unknown';
   const locale = normalizeLocale(s.locale, DEFAULT_LOCALE);
@@ -85,7 +96,7 @@ export function buildSanitizedDiagnostics({ settings = {}, manifestVersion = 'un
     featureFlags[key] = s[key] === true;
   }
 
-  return {
+  const out = {
     extensionVersion: version,
     browserFamily: parseBrowserFamily(userAgent),
     locale,
@@ -94,15 +105,23 @@ export function buildSanitizedDiagnostics({ settings = {}, manifestVersion = 'un
     featureFlags,
     pathCategory: categorizePath(currentPath),
   };
+
+  const scrubbedErrors = sanitizeRecentErrors(recentErrors);
+  if (scrubbedErrors.length > 0) {
+    out.recentErrors = scrubbedErrors;
+  }
+  return out;
 }
 
 /** Format sanitized diagnostics as a readable markdown block (safe to paste publicly). */
-export function formatDiagnosticsMarkdown(diagnostics) {
+export function formatDiagnosticsMarkdown(diagnostics, recentErrors) {
   const d = diagnostics && typeof diagnostics === 'object' ? diagnostics : buildSanitizedDiagnostics();
   const flags = d.featureFlags && typeof d.featureFlags === 'object' ? d.featureFlags : {};
   const enabledFlags = Object.entries(flags)
     .filter(([, v]) => v === true)
     .map(([k]) => k);
+  const scrubbedErrors = sanitizeRecentErrors(recentErrors !== undefined ? recentErrors : d.recentErrors);
+
   const payload = {
     extensionVersion: d.extensionVersion || 'unknown',
     browserFamily: d.browserFamily || 'Unknown',
@@ -112,7 +131,11 @@ export function formatDiagnosticsMarkdown(diagnostics) {
     pathCategory: d.pathCategory || 'other',
     featureFlags: flags,
   };
-  return [
+  if (scrubbedErrors.length > 0) {
+    payload.recentErrors = scrubbedErrors;
+  }
+
+  const lines = [
     '### Anonymous Diagnostics (No PII / No Account Data)',
     '',
     `- **Extension Version:** ${payload.extensionVersion}`,
@@ -122,11 +145,18 @@ export function formatDiagnosticsMarkdown(diagnostics) {
     `- **Viewport Mode:** ${payload.viewportMode}`,
     `- **Page Area:** ${payload.pathCategory}`,
     `- **Enabled Features:** ${enabledFlags.length ? enabledFlags.join(', ') : 'none'}`,
-    '',
-    '```json',
-    JSON.stringify(payload, null, 2),
-    '```',
-  ].join('\n');
+  ];
+
+  if (scrubbedErrors.length > 0) {
+    lines.push('', '#### Recent Local Errors (scrubbed)', '');
+    for (const err of scrubbedErrors) {
+      const srcSuffix = err.source ? ` (\`${err.source}\`)` : '';
+      lines.push(`- \`${err.ts}\` [${err.module}] ${err.type}: ${err.message}${srcSuffix}`);
+    }
+  }
+
+  lines.push('', '```json', JSON.stringify(payload, null, 2), '```');
+  return lines.join('\n');
 }
 
 const VALID_REPO_SLUG = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;

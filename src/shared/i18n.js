@@ -172,6 +172,13 @@ const ROWS = [
   ['report.copied', 'Anonymous diagnostics copied (no balance, positions, or tokens).', '已複製匿名診斷資料（不含結餘、持倉或 Token）。', '已複製匿名診斷資料（不含餘額、持倉或 Token）。', '已复制匿名诊断数据（不含余额、持仓或 Token）。', '匿名診断情報をコピーしました（残高・ポジション・Tokenは含まれません）。', '익명 진단 정보가 복사되었습니다 (잔고·포지션·토큰 미포함).'],
   ['report.copyFailed', 'Could not copy to clipboard.', '無法複製到剪貼簿。', '無法複製到剪貼簿。', '无法复制到剪贴板。', 'クリップボードへのコピーに失敗しました。', '클립보드에 복사하지 못했습니다.'],
   ['report.privacyHint', 'No telemetry. Diagnostics include only version, browser family, locale, theme, viewport & boolean flags.', '零遙測。診斷僅含版本、瀏覽器系列、語言、主題、視窗模式及功能開關。', '零遙測。診斷僅含版本、瀏覽器系列、語言、主題、視窗模式與功能開關。', '零遥测。诊断仅含版本、浏览器系列、语言、主题、视口模式及功能开关。', 'テレメトリなし。診断にはバージョン・ブラウザ種別・言語・テーマ・表示モード・機能フラグのみ含まれます。', '텔레메트리 없음. 진단 정보에는 버전·브라우저·언어·테마·화면 모드·기능 플래그만 포함됩니다.'],
+  ['errlog.title', 'Local Error Log', '本機錯誤日誌', '本機錯誤日誌', '本地错误日志', 'ローカルエラーログ', '로컬 오류 로그'],
+  ['errlog.view', 'View Local Error Log ({n})', '檢視本機錯誤日誌（{n}）', '檢視本機錯誤日誌（{n}）', '查看本地错误日志（{n}）', 'ローカルエラーログを表示 ({n})', '로컬 오류 로그 보기 ({n})'],
+  ['errlog.hide', 'Hide Local Error Log ({n})', '隱藏本機錯誤日誌（{n}）', '隱藏本機錯誤日誌（{n}）', '隐藏本地错误日志（{n}）', 'ローカルエラーログを隠す ({n})', '로컬 오류 로그 숨기기 ({n})'],
+  ['errlog.clear', 'Clear', '清除', '清除', '清除', '消去', '지우기'],
+  ['errlog.cleared', 'Local error log cleared.', '已清除本機錯誤日誌。', '已清除本機錯誤日誌。', '已清除本地错误日志。', 'ローカルエラーログを消去しました。', '로컬 오류 로그가 삭제되었습니다.'],
+  ['errlog.empty', 'No local extension errors recorded.', '暫無本機擴充功能錯誤記錄。', '暫無本機擴充功能錯誤記錄。', '暂无本地扩展错误记录。', '記録された拡張機能エラーはありません。', '기록된 로컬 확장 오류 없음.'],
+  ['errlog.privacyNote', 'Stored locally only (max 50, PII-scrubbed). Never sent automatically.', '僅存於本機（最多 50 筆，已去敏），絕不會自動傳送。', '僅存於本機（最多 50 筆，已去敏），絕不會自動傳送。', '仅存于本地（最多 50 条，已脱敏），绝不会自动发送。', 'ローカル保存のみ（最大 50 件・個人情報除去済）。自動送信されません。', '로컬에만 저장(최대 50건, 민감정보 제거). 자동 전송되지 않습니다.'],
 
   // ---- risk panel ----
   ['risk.title', 'Stop-Loss Risk Calculator', '止蝕風險計算器', '停損風險計算器', '止损风险计算器', '損切りリスク計算機', '손절 리스크 계산기'],

@@ -1,116 +1,271 @@
 // Safe, React-compatible UI translator. Only mutates the `data` of text nodes (never removes/replaces
 // nodes), remembers originals in a WeakMap, and restores them when the language is switched back to English.
+// Hardened with self-mutation suppression (isApplying + takeRecords), 150ms debounce, per-batch node cap
+// (MAX_NODES_PER_SCAN = 200), own-.vpt-* exclusion, and non-throwing scrubbed error logging.
 import { translateUiString } from '../shared/glossary.js';
+import { recordError } from '../shared/error-log.js';
+import { debounce } from './dom-utils.js';
+
+export const MAX_NODES_PER_SCAN = 200;
+export const OBSERVER_DEBOUNCE_MS = 150;
+
+const ELEMENT_NODE = 1;
+const TEXT_NODE = 3;
+const DOCUMENT_NODE = 9;
 
 const SKIP_SELECTOR = [
   'input', 'textarea', 'select', 'code', 'pre', 'kbd', 'samp', 'canvas', 'svg', 'script', 'style', 'noscript', 'iframe',
   '[contenteditable=""]', '[contenteditable="true"]', '[translate="no"]', '[data-vpt-ui]',
 ].join(',');
 
-export function createTranslator({ getLocale, root = () => document.body }) {
+/** True when a node or any ancestor is part of the extension's own UI ([data-vpt-ui], #vpt-*, or .vpt-*). */
+export function isOwnExtensionNode(node) {
+  let cur = node?.nodeType === ELEMENT_NODE ? node : node?.parentElement || node?.parentNode || null;
+  while (cur && cur.nodeType === ELEMENT_NODE) {
+    if (typeof cur.hasAttribute === 'function' && cur.hasAttribute('data-vpt-ui')) return true;
+    if (cur.dataset?.vptUi !== undefined) return true;
+    if (typeof cur.id === 'string' && cur.id.startsWith('vpt-')) return true;
+    if (cur.classList) {
+      for (const cls of cur.classList) {
+        if (typeof cls === 'string' && cls.startsWith('vpt-')) return true;
+      }
+    } else if (typeof cur.className === 'string' && /(?:^|\s)vpt-/.test(cur.className)) {
+      return true;
+    }
+    cur = cur.parentElement || cur.parentNode || null;
+  }
+  return false;
+}
+
+export function createTranslator({
+  getLocale,
+  root = () => globalThis.document?.body,
+  doc = () => globalThis.document,
+  debounceMs = OBSERVER_DEBOUNCE_MS,
+  maxNodesPerScan = MAX_NODES_PER_SCAN,
+  MutationObserverImpl = undefined,
+  onError = (err) => recordError('translator', err),
+}) {
   const records = new WeakMap(); // Text -> { orig, translated }
-  const refs = new Set(); // WeakRef<Text>, so restoreAll() can iterate
+  const refs = new Set(); // WeakRef<Text>, so restoreTranslations() can iterate
   const queue = new Set();
+  const nodeLimit = Number.isFinite(maxNodesPerScan) && maxNodesPerScan > 0 ? Math.floor(maxNodesPerScan) : MAX_NODES_PER_SCAN;
   let observer = null;
-  let raf = 0;
   let running = false;
+  let isApplying = false;
+
+  function withApplying(fn) {
+    const outer = !isApplying;
+    isApplying = true;
+    try {
+      return fn();
+    } finally {
+      if (outer) {
+        try {
+          observer?.takeRecords?.();
+        } catch {
+          /* ignore observer drain errors */
+        }
+        isApplying = false;
+      }
+    }
+  }
 
   function translateNode(node) {
-    const parent = node.parentElement;
-    if (!parent || parent.closest(SKIP_SELECTOR)) return;
+    if (!node || node.nodeType !== TEXT_NODE) return false;
+    const parent = node.parentElement || node.parentNode;
+    if (!parent || isOwnExtensionNode(node) || parent.closest?.(SKIP_SELECTOR)) return false;
     const locale = getLocale();
     const rec = records.get(node);
     const current = node.data;
+    if (typeof current !== 'string' || !current.trim()) return false;
     // If the text is still our own translation, the original is what we stored;
     // otherwise the app (React) wrote fresh text and that is the new original.
     const orig = rec && current === rec.translated ? rec.orig : current;
     const result = translateUiString(orig, locale);
     if (result === null) {
       if (rec && current === rec.translated) {
-        node.data = orig; // restore (e.g. switched to English)
+        withApplying(() => {
+          node.data = orig; // restore (e.g. switched to English)
+        });
         records.delete(node);
+      }
+      return true;
+    }
+    if (result !== current) {
+      withApplying(() => {
+        node.data = result;
+      });
+    }
+    records.set(node, { orig, translated: result });
+    refs.add(new WeakRef(node));
+    return true;
+  }
+
+  function walkNode(start, budget) {
+    if (!start || budget.scanned >= nodeLimit) return;
+    if (isOwnExtensionNode(start)) return;
+
+    if (start.nodeType === TEXT_NODE) {
+      if (typeof start.data === 'string' && start.data.trim()) {
+        budget.scanned += 1;
+        translateNode(start);
       }
       return;
     }
-    if (result !== current) node.data = result;
-    records.set(node, { orig, translated: result });
-    refs.add(new WeakRef(node));
+    if (start.nodeType !== ELEMENT_NODE && start.nodeType !== DOCUMENT_NODE) return;
+    if (start.nodeType === ELEMENT_NODE && start.closest?.(SKIP_SELECTOR)) return;
+
+    const d = doc();
+    if (d && typeof d.createTreeWalker === 'function' && typeof globalThis.NodeFilter !== 'undefined') {
+      const NF = globalThis.NodeFilter;
+      const walker = d.createTreeWalker(start, NF.SHOW_ELEMENT | NF.SHOW_TEXT, {
+        acceptNode(n) {
+          if (n.nodeType === ELEMENT_NODE) {
+            if (isOwnExtensionNode(n) || n.matches?.(SKIP_SELECTOR)) return NF.FILTER_REJECT;
+            return NF.FILTER_SKIP;
+          }
+          return typeof n.data === 'string' && n.data.trim() ? NF.FILTER_ACCEPT : NF.FILTER_REJECT;
+        },
+      });
+      let n = walker.nextNode();
+      while (n && budget.scanned < nodeLimit) {
+        budget.scanned += 1;
+        translateNode(n);
+        n = walker.nextNode();
+      }
+      return;
+    }
+
+    // Fallback recursive traversal when createTreeWalker is unavailable (e.g. lightweight Node test mocks)
+    const stack = [start];
+    while (stack.length > 0 && budget.scanned < nodeLimit) {
+      const cur = stack.pop();
+      if (!cur || isOwnExtensionNode(cur)) continue;
+      if (cur.nodeType === TEXT_NODE) {
+        if (typeof cur.data === 'string' && cur.data.trim()) {
+          budget.scanned += 1;
+          translateNode(cur);
+        }
+        continue;
+      }
+      if (cur.nodeType === ELEMENT_NODE && cur.matches?.(SKIP_SELECTOR)) continue;
+      const children = cur.childNodes;
+      if (children && children.length) {
+        for (let i = children.length - 1; i >= 0; i -= 1) stack.push(children[i]);
+      }
+    }
   }
 
-  function walk(start) {
-    if (!start) return;
-    if (start.nodeType === Node.TEXT_NODE) return translateNode(start);
-    if (start.nodeType !== Node.ELEMENT_NODE && start.nodeType !== Node.DOCUMENT_NODE) return;
-    if (start.nodeType === Node.ELEMENT_NODE && start.closest(SKIP_SELECTOR)) return;
-    const walker = document.createTreeWalker(start, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
-      acceptNode(n) {
-        if (n.nodeType === Node.ELEMENT_NODE) return n.matches(SKIP_SELECTOR) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
-        return n.data.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
-      },
-    });
-    let n = walker.nextNode();
-    while (n) {
-      translateNode(n);
-      n = walker.nextNode();
+  function applyTranslations(targets) {
+    try {
+      const list = Array.isArray(targets) ? targets : [targets];
+      const budget = { scanned: 0 };
+      withApplying(() => {
+        for (const n of list) {
+          if (budget.scanned >= nodeLimit) break;
+          if (!n || (n.isConnected === false)) continue;
+          walkNode(n, budget);
+        }
+      });
+      return budget.scanned;
+    } catch (err) {
+      void onError(err);
+      return 0;
+    }
+  }
+
+  function restoreTranslations() {
+    try {
+      withApplying(() => {
+        for (const ref of refs) {
+          const node = ref.deref();
+          if (!node) continue;
+          const rec = records.get(node);
+          if (rec && node.data === rec.translated) node.data = rec.orig;
+          records.delete(node);
+        }
+        refs.clear();
+      });
+    } catch (err) {
+      void onError(err);
     }
   }
 
   function flush() {
-    raf = 0;
+    if (!running || queue.size === 0) return;
     const nodes = [...queue];
     queue.clear();
-    for (const n of nodes) if (n.isConnected) walk(n);
+    applyTranslations(nodes);
   }
 
-  function schedule() {
-    if (raf) return;
-    raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(flush) : setTimeout(flush, 50);
-  }
-
-  function restoreAll() {
-    for (const ref of refs) {
-      const node = ref.deref();
-      if (!node) continue;
-      const rec = records.get(node);
-      if (rec && node.data === rec.translated) node.data = rec.orig;
-      records.delete(node);
-    }
-    refs.clear();
-  }
+  const scheduleFlush = debounce(() => {
+    if (!running) return;
+    flush();
+  }, debounceMs);
 
   return {
     start() {
       if (running) return;
       running = true;
-      const body = root();
-      if (!body) return;
-      observer = new MutationObserver((mutations) => {
-        for (const m of mutations) {
-          if (m.type === 'characterData') queue.add(m.target);
-          else for (const added of m.addedNodes) queue.add(added);
+      try {
+        const body = root();
+        if (!body) return;
+        const ObserverCtor = MutationObserverImpl || globalThis.MutationObserver;
+        if (typeof ObserverCtor === 'function') {
+          observer = new ObserverCtor((mutations) => {
+            try {
+              if (!running || isApplying) return;
+              let queued = false;
+              for (const m of mutations || []) {
+                if (!m || isOwnExtensionNode(m.target)) continue;
+                if (m.type === 'characterData') {
+                  queue.add(m.target);
+                  queued = true;
+                } else if (m.addedNodes) {
+                  for (const added of m.addedNodes) {
+                    if (!isOwnExtensionNode(added)) {
+                      queue.add(added);
+                      queued = true;
+                    }
+                  }
+                }
+              }
+              if (queued) scheduleFlush();
+            } catch (err) {
+              void onError(err);
+            }
+          });
+          observer.observe(body, { childList: true, subtree: true, characterData: true });
         }
-        schedule();
-      });
-      observer.observe(body, { childList: true, subtree: true, characterData: true });
-      walk(body);
+        applyTranslations(body);
+      } catch (err) {
+        void onError(err);
+      }
     },
     /** Re-translate everything for the current locale (language switch, or 'en' => restore). */
     refresh() {
       if (!running) return;
-      for (const ref of [...refs]) {
-        const n = ref.deref();
-        if (!n) refs.delete(ref);
+      try {
+        for (const ref of [...refs]) {
+          const n = ref.deref();
+          if (!n) refs.delete(ref);
+        }
+        applyTranslations(root());
+      } catch (err) {
+        void onError(err);
       }
-      walk(root());
     },
     stop() {
       running = false;
-      observer?.disconnect();
+      try {
+        observer?.disconnect();
+      } catch (err) {
+        void onError(err);
+      }
       observer = null;
-      if (raf) (typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : clearTimeout)(raf);
-      raf = 0;
       queue.clear();
-      restoreAll();
+      restoreTranslations();
     },
   };
 }

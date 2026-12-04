@@ -2,6 +2,7 @@
 // Passive by design: reads Vest's order form through ordinary DOM queries and never mutates Vest's React tree.
 // The only write into the page is the explicit "Fill Qty" button, via React's native value setter.
 import {
+  EXT_VERSION,
   SUPPORT_CODE,
   THEMES,
   DEFAULT_THEME,
@@ -15,7 +16,8 @@ import { calcRiskMetrics, calcQtyFromRisk, getSizeDecimals, getPriceDecimals } f
 import { fmtUsd, fmtNum, fmtPct, fmtQty, parseNumber } from '../shared/format.js';
 import { findSymbolSpec } from '../shared/data-sources.js';
 import { isFeatureActive, DOCK_POSITIONS } from '../shared/settings.js';
-import { buildSanitizedDiagnostics, formatDiagnosticsMarkdown, buildGitHubIssueUrl } from '../shared/diagnostics.js';
+import { buildSanitizedDiagnostics, formatDiagnosticsMarkdown, buildGitHubIssueUrl, MAX_DIAGNOSTICS_ERRORS } from '../shared/diagnostics.js';
+import { getErrorLog, clearErrorLog } from '../shared/error-log.js';
 import {
   WATCHLIST_PRESETS,
   applyPresetPack,
@@ -66,9 +68,9 @@ export function clampHudPosition(pos, { viewportWidth = 1280, viewportHeight = 8
 
 function getManifestVersion() {
   try {
-    return globalThis.chrome?.runtime?.getManifest?.()?.version || '1.0.0';
+    return globalThis.chrome?.runtime?.getManifest?.()?.version || EXT_VERSION;
   } catch {
-    return '1.0.0';
+    return EXT_VERSION;
   }
 }
 
@@ -712,21 +714,24 @@ export function createHud({ saveSettings }) {
       tr('hud.resetPos'),
     );
 
-    const makeDiag = () =>
-      buildSanitizedDiagnostics({
+    const makeDiag = async () => {
+      const recentErrors = await getErrorLog(MAX_DIAGNOSTICS_ERRORS);
+      return buildSanitizedDiagnostics({
         settings: ctx.settings,
         manifestVersion: getManifestVersion(),
         userAgent: globalThis.navigator?.userAgent || '',
         currentPath: globalThis.location?.pathname || '',
+        recentErrors,
       });
+    };
 
     const reportGithubBtn = h(
       'button',
       {
         type: 'button',
         class: 'vpt-btn vpt-btn-primary',
-        onClick: () => {
-          const url = buildGitHubIssueUrl(makeDiag());
+        onClick: async () => {
+          const url = buildGitHubIssueUrl(await makeDiag());
           globalThis.open?.(url, '_blank', 'noopener,noreferrer');
         },
       },
@@ -740,7 +745,7 @@ export function createHud({ saveSettings }) {
         class: 'vpt-btn',
         onClick: async () => {
           try {
-            const md = formatDiagnosticsMarkdown(makeDiag());
+            const md = formatDiagnosticsMarkdown(await makeDiag());
             const ok = await copyTextToClipboard(md);
             showToast({
               message: tr(ok ? 'report.copied' : 'report.copyFailed'),
@@ -754,6 +759,62 @@ export function createHud({ saveSettings }) {
       },
       tr('report.copy'),
     );
+
+    // Local PII-scrubbed Error Log viewer & clear control
+    let errLogOpen = false;
+    let errLogEntries = [];
+    const errLogList = h('ul', { class: 'vpt-errlog-list', style: { display: 'none' } });
+    const errLogToggleBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'vpt-btn vpt-btn-ghost vpt-btn-xs',
+        onClick: async () => {
+          errLogOpen = !errLogOpen;
+          await refreshErrorLog();
+        },
+      },
+      tr('errlog.view', { n: 0 }),
+    );
+    const errLogClearBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'vpt-btn vpt-btn-ghost vpt-btn-xs',
+        onClick: async () => {
+          await clearErrorLog();
+          await refreshErrorLog();
+          showToast({ message: tr('errlog.cleared'), tone: 'info', timeoutMs: 3000 });
+        },
+      },
+      tr('errlog.clear'),
+    );
+
+    async function refreshErrorLog() {
+      errLogEntries = await getErrorLog();
+      const count = errLogEntries.length;
+      errLogToggleBtn.textContent = tr(errLogOpen ? 'errlog.hide' : 'errlog.view', { n: count });
+      errLogClearBtn.disabled = count === 0;
+      errLogList.style.display = errLogOpen ? 'block' : 'none';
+      if (!errLogOpen) return;
+      errLogList.textContent = '';
+      if (!count) {
+        errLogList.append(h('li', { class: 'vpt-errlog-empty' }, tr('errlog.empty')));
+        return;
+      }
+      const recent = errLogEntries.slice(-MAX_DIAGNOSTICS_ERRORS).reverse();
+      for (const entry of recent) {
+        const meta = `${entry.ts.slice(11, 19)} [${entry.module}] ${entry.type}`;
+        errLogList.append(
+          h(
+            'li',
+            { class: 'vpt-errlog-item' },
+            h('div', { class: 'vpt-errlog-meta' }, meta, entry.source ? ` · ${entry.source}` : ''),
+            h('div', { class: 'vpt-errlog-msg' }, entry.message || '—'),
+          ),
+        );
+      }
+    }
 
     function sync() {
       const s = ctx.settings;
@@ -775,6 +836,7 @@ export function createHud({ saveSettings }) {
       if (document.activeElement !== deeplKeyInput) deeplKeyInput.value = s.deeplApiKey || '';
       if (document.activeElement !== balanceInput) balanceInput.value = String(s.accountBalance);
       typeSel.value = s.isFunded ? 'funded' : 'primary';
+      void refreshErrorLog();
     }
 
     const el = h(
@@ -822,6 +884,13 @@ export function createHud({ saveSettings }) {
         h('h4', { class: 'vpt-section-title' }, tr('report.title')),
         h('div', { class: 'vpt-report-actions' }, reportGithubBtn, copyDiagBtn),
         h('p', { class: 'vpt-note' }, tr('report.privacyHint')),
+        h(
+          'div',
+          { class: 'vpt-errlog-box' },
+          h('div', { class: 'vpt-row vpt-row-between' }, errLogToggleBtn, errLogClearBtn),
+          errLogList,
+          h('p', { class: 'vpt-note' }, tr('errlog.privacyNote')),
+        ),
       ),
     );
 
