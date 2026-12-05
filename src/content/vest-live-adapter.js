@@ -297,6 +297,7 @@ export function buildPlaceOrderRequest({
   reduceOnly = false,
   positionId,
   action,
+  clientOrderId,
 } = {}) {
   const sym = typeof symbol === 'string' ? symbol.trim().toUpperCase() : '';
   if (!sym) throw new Error('symbol is required');
@@ -313,6 +314,11 @@ export function buildPlaceOrderRequest({
   const levNum = leverage !== undefined && leverage !== null && leverage !== '' ? toNum(leverage) : NaN;
   const hasLeverage = Number.isFinite(levNum) && levNum > 0;
   const levField = hasLeverage ? { leverage: String(levNum) } : {};
+  const cleanClientOrderId =
+    typeof clientOrderId === 'string' && clientOrderId.trim()
+      ? clientOrderId.trim().replace(/[^A-Za-z0-9-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 48)
+      : '';
+  const clientOrderField = cleanClientOrderId ? { clientOrderId: cleanClientOrderId } : {};
 
   if (resolvedAction === 'close') {
     if (!positionId) throw new Error('positionId is required for close');
@@ -320,6 +326,7 @@ export function buildPlaceOrderRequest({
       positionId: String(positionId),
       symbol: sym,
       orderType: normOrderType,
+      ...clientOrderField,
       ...(hasPrice ? { limitPrice: String(price) } : {}),
     };
     return { op: 'positions-close', method: 'POST', path: '/v3/positions/close', accountId: accountId ? String(accountId) : undefined, body };
@@ -336,6 +343,7 @@ export function buildPlaceOrderRequest({
       orderType: normOrderType,
       quantity: String(qty),
       ...levField,
+      ...clientOrderField,
       reduceOnly: true,
       ...(hasPrice ? { price: String(price) } : {}),
     };
@@ -354,6 +362,7 @@ export function buildPlaceOrderRequest({
       orderType: normOrderType,
       quantity: String(qty),
       ...levField,
+      ...clientOrderField,
       ...(hasPrice ? { price: String(price) } : {}),
     };
     return { op: 'positions-append', method: 'POST', path: '/v3/positions/append', accountId: accountId ? String(accountId) : undefined, body };
@@ -367,6 +376,7 @@ export function buildPlaceOrderRequest({
     orderType: normOrderType,
     quantity: String(qty),
     ...levField,
+    ...clientOrderField,
     ...(hasPrice ? { price: String(price) } : {}),
     ...(resolvedTif ? { timeInForce: resolvedTif } : {}),
   };
@@ -540,7 +550,39 @@ export function createVestLiveAdapter({ transport } = {}) {
 
     async placeOrder(params) {
       const req = buildPlaceOrderRequest(params);
-      return call(req);
+      const res = await call(req);
+      if (res.ok && res.data && typeof res.data === 'object') {
+        const d = res.data.order && typeof res.data.order === 'object' ? res.data.order : res.data;
+        const rawStatus = typeof d.status === 'string' ? d.status.trim().toLowerCase() : '';
+        const rawFilled =
+          d.filledQty !== undefined
+            ? d.filledQty
+            : d.filledQuantity !== undefined
+              ? d.filledQuantity
+              : d.executedQty !== undefined
+                ? d.executedQty
+                : undefined;
+        const filledQty =
+          typeof rawFilled === 'number' && Number.isFinite(rawFilled)
+            ? rawFilled
+            : typeof rawFilled === 'string' && rawFilled.trim() !== '' && Number.isFinite(Number(rawFilled))
+              ? Number(rawFilled)
+              : undefined;
+        if (
+          rawStatus === 'canceled' ||
+          rawStatus === 'cancelled' ||
+          rawStatus === 'rejected' ||
+          filledQty === 0
+        ) {
+          return {
+            ...res,
+            ok: false,
+            status: 'unfilled_ioc',
+            error: rawStatus || 'unfilled_ioc',
+          };
+        }
+      }
+      return res;
     },
 
     async modifyStopLoss(params) {
@@ -624,8 +666,7 @@ export function createFollowerPositionResolver(liveAdapter) {
     if (matching.length === 0) return null;
     if (targetSide) {
       const exact = matching.find((m) => m.side === targetSide);
-      if (exact) return exact;
-      if (action !== 'close') return null;
+      return exact || null;
     }
     return matching[0];
   };
@@ -647,7 +688,9 @@ export function normalizeMasterOrderEvent(rawDetail) {
 
   let side = normalizeSide(req.side ?? resp.side);
   if (!side && typeof req.isBuy === 'boolean') side = req.isBuy ? 'long' : 'short';
-  if (!side && action !== 'close' && action !== 'reduce') side = 'long';
+  if (!side && typeof resp.isBuy === 'boolean') side = resp.isBuy ? 'long' : 'short';
+  // NEVER default missing side to 'long' on open/append — reject ambiguous side to prevent wrong-direction fills.
+  if (!side && (action === 'open' || action === 'append')) return null;
 
   const qty = toNum(req.quantity ?? req.qty ?? resp.quantity ?? resp.qty);
   const price = toNum(req.price ?? req.limitPrice ?? resp.price ?? resp.entryPrice ?? resp.fillPrice ?? resp.avgPrice);
@@ -906,7 +949,15 @@ export async function fetchAllAccountsPositions(
   accountsResp,
   { maxAccounts = MAX_FOLLOWERS + 1, concurrency = 6 } = {},
 ) {
-  if (!liveAdapter?.fetchOpenedPositions) return [];
+  const attachFailed = (arr, failed) => {
+    Object.defineProperty(arr, 'failedAccountIds', {
+      value: failed,
+      enumerable: false,
+      configurable: true,
+    });
+    return arr;
+  };
+  if (!liveAdapter?.fetchOpenedPositions) return attachFailed([], []);
   const rawAccounts = unwrapArray(accountsResp, ['accounts', 'items', 'results']);
   const seen = new Set();
   const accountIds = [];
@@ -921,7 +972,8 @@ export async function fetchAllAccountsPositions(
 
   if (accountIds.length === 0) {
     const res = await liveAdapter.fetchOpenedPositions();
-    return res?.ok && res.data ? unwrapArray(res.data, ['positions', 'items', 'results']) : [];
+    const list = res?.ok && res.data ? unwrapArray(res.data, ['positions', 'items', 'results']) : [];
+    return attachFailed(list, []);
   }
 
   const settled = await mapWithConcurrency(accountIds, concurrency, async (id) => {
@@ -933,12 +985,19 @@ export async function fetchAllAccountsPositions(
     }
   });
   const merged = [];
+  const failedAccountIds = [];
   settled.forEach((entry, idx) => {
-    if (entry.status !== 'fulfilled') return;
-    const res = entry.value;
-    if (!res?.ok || !res.data) return;
-    const list = unwrapArray(res.data, ['positions', 'items', 'results']);
     const fallbackAccountId = accountIds[idx];
+    if (entry.status !== 'fulfilled') {
+      failedAccountIds.push(fallbackAccountId);
+      return;
+    }
+    const res = entry.value;
+    if (!res?.ok || !res.data) {
+      failedAccountIds.push(fallbackAccountId);
+      return;
+    }
+    const list = unwrapArray(res.data, ['positions', 'items', 'results']);
     for (const p of list) {
       if (!p || typeof p !== 'object') continue;
       const taggedAccId = p.accountId ?? p.account_id ?? p.capitalAccountId ?? fallbackAccountId;
@@ -948,7 +1007,7 @@ export async function fetchAllAccountsPositions(
       });
     }
   });
-  return merged;
+  return attachFailed(merged, failedAccountIds);
 }
 
 /**
@@ -1111,7 +1170,7 @@ export function buildSyncedCopierAccountsPatch(accountsResp, { activeAccountId =
       return {
         accountId: entry.id,
         label: entry.label,
-        enabled: true,
+        enabled: prev ? prev.enabled === true : false,
         paused: prev?.paused === true,
         sizingMode: 'multiplier',
         fixedQty: prev && toNum(prev.fixedQty) >= 0 ? toNum(prev.fixedQty) : 0.1,
@@ -1297,12 +1356,18 @@ export function normalizeVestAccountsAndPositions(
     const rawInitCap = toNum(acc.initial_capital ?? acc.initialCapital ?? balRec?.initial_capital ?? balRec?.initialCapital);
     const initialCapital = Number.isFinite(rawInitCap) && rawInitCap > 0 ? rawInitCap : 0;
 
-    const rawServerBal =
-      balRec !== null
-        ? [balRec.amount, balRec.balance, balRec.availableBalance, balRec.walletBalance].find(
-            (v) => v !== undefined && v !== null && String(v).trim() !== '',
-          )
-        : undefined;
+    let serverBalSource = null;
+    let rawServerBal;
+    if (balRec !== null) {
+      for (const field of ['amount', 'balance', 'availableBalance', 'walletBalance']) {
+        const v = balRec[field];
+        if (v !== undefined && v !== null && String(v).trim() !== '') {
+          rawServerBal = v;
+          serverBalSource = field;
+          break;
+        }
+      }
+    }
     const hasServerBalance = rawServerBal !== undefined && Number.isFinite(toNum(rawServerBal));
     const serverBalNum = hasServerBalance ? toNum(rawServerBal) : NaN;
     const rawCollateral =
@@ -1314,13 +1379,21 @@ export function normalizeVestAccountsAndPositions(
         : 0;
     const balCollateralNum = Number.isFinite(rawCollateral) && rawCollateral > 0 ? rawCollateral : 0;
     // Vest `/v3/accounts` returns available `amount` (with open position & limit order `collateral` deducted).
-    // Sum open positions' + open limit orders' `collateral` when `balRec.collateral` is absent so margin lock is never miscounted as realized loss!
+    // Never add collateral on top of `walletBalance`, and never let `balRec.collateral > 0` short-circuit away
+    // `openOrdersCollateral` so open limit order margin lock is never miscounted as realized loss!
     const positionsCollateralNum = positions.reduce((sum, p) => {
       const c = toNum(p?.collateral ?? p?.initialMargin ?? p?.margin);
       return sum + (Number.isFinite(c) && c > 0 ? c : 0);
     }, 0);
     const openOrdersCollatNum = openOrdersCollateralByAccount.get(accountId) || 0;
-    const collateralNum = balCollateralNum > 0 ? balCollateralNum : positionsCollateralNum + openOrdersCollatNum;
+    let collateralNum = 0;
+    if (serverBalSource !== 'walletBalance') {
+      if (positions.length > 0 && positionsCollateralNum === 0 && balCollateralNum > 0) {
+        collateralNum = balCollateralNum + openOrdersCollatNum;
+      } else {
+        collateralNum = Math.max(balCollateralNum, positionsCollateralNum + openOrdersCollatNum);
+      }
+    }
     const accFallbackBal = toNum(acc.amount ?? acc.balance ?? acc.availableBalance ?? acc.walletBalance);
     const rawBalanceUsd = hasServerBalance
       ? serverBalNum + collateralNum

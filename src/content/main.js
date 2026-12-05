@@ -8,6 +8,7 @@ import { WORKSPACES_STORAGE_KEY, loadWorkspaces, saveWorkspaces, getWorkspaceCol
 import { findSymbolSpec } from '../shared/data-sources.js';
 import { evaluateAccountGuards } from '../shared/copy-monitor-state.js';
 import { normalizeWatchlistSymbol } from '../shared/watchlist-presets.js';
+import { normalizeSide } from '../shared/risk-math.js';
 import { t } from '../shared/i18n.js';
 import { debounce, showToast, syncDocumentTheme, clearDocumentTheme, syncUiTweaks } from './dom-utils.js';
 import { showConsentModal, showConsentPill } from './consent.js';
@@ -249,10 +250,10 @@ export function createController() {
           : [];
       const matching = positions.filter((p) => normalizeWatchlistSymbol(String(p.symbol || '')) === targetSym && p.qty > 0 && p.positionId);
       if (!matching.length) return null;
-      if (side) {
-        const exact = matching.find((m) => m.side === side);
-        if (exact) return { positionId: String(exact.positionId), side: exact.side };
-        if (action !== 'close') return null;
+      const targetSide = normalizeSide(side);
+      if (targetSide) {
+        const exact = matching.find((m) => normalizeSide(m.side) === targetSide);
+        return exact ? { positionId: String(exact.positionId), side: exact.side } : null;
       }
       return { positionId: String(matching[0].positionId), side: matching[0].side };
     };

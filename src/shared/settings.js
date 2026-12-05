@@ -567,10 +567,20 @@ export async function loadSettings(area = defaultArea()) {
 const NESTED_MERGE_KEYS = Object.freeze(['features', 'uiTweaks', 'chartVisuals', 'mcp', 'autoBe', 'copier']);
 let saveQueue = Promise.resolve();
 
+function clonePatchSafe(patch) {
+  if (!patch || typeof patch !== 'object') return {};
+  try {
+    return typeof structuredClone === 'function' ? structuredClone(patch) : JSON.parse(JSON.stringify(patch));
+  } catch {
+    return JSON.parse(JSON.stringify(patch));
+  }
+}
+
 export function saveSettings(patch, area = defaultArea()) {
   if (!area) return Promise.reject(new Error('storage area unavailable'));
+  const clonedPatch = clonePatchSafe(patch);
   const task = async () => {
-    const p = patch && typeof patch === 'object' ? { ...patch } : {};
+    const p = clonedPatch && typeof clonedPatch === 'object' ? { ...clonedPatch } : {};
     const nestedKeysPresent = NESTED_MERGE_KEYS.filter((k) => p[k] && typeof p[k] === 'object' && !Array.isArray(p[k]));
     if (nestedKeysPresent.length > 0 && typeof area.get === 'function') {
       const existing = (await area.get(nestedKeysPresent)) || {};

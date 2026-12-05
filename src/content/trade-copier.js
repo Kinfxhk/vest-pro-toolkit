@@ -27,6 +27,76 @@ export function makeIdempotencyKey(event, followerAccountId) {
   return `${event.id}:${followerAccountId}:${event.symbol}:${sideOrAction}`;
 }
 
+function fnv1aHex32(str) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i += 1) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
+
+function sanitizeClientOrderPart(raw) {
+  return String(raw ?? '')
+    .trim()
+    .replace(/[^A-Za-z0-9-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+
+/**
+ * Deterministic clientOrderId derived from masterEvent.id + follower.accountId + action,
+ * strictly sanitized to <= 48 alphanumeric/hyphen characters.
+ */
+export function makeClientOrderId(event, followerAccountId, action) {
+  const rawAction =
+    typeof action === 'string' && action.trim()
+      ? action.trim().toLowerCase()
+      : typeof event?.action === 'string' && event.action.trim()
+        ? event.action.trim().toLowerCase()
+        : event?.reduceOnly === true
+          ? 'reduce'
+          : 'open';
+  const rawId = String(event?.id ?? '');
+  const rawFollower = String(followerAccountId ?? '');
+
+  const cleanId = sanitizeClientOrderPart(rawId) || 'evt';
+  const cleanFollower = sanitizeClientOrderPart(rawFollower) || 'flw';
+  const cleanAction = sanitizeClientOrderPart(rawAction) || 'open';
+
+  const direct = `${cleanId}-${cleanFollower}-${cleanAction}`;
+  if (direct.length <= 48) return direct;
+
+  const hash8 = fnv1aHex32(`${rawId}:${rawFollower}:${rawAction}`);
+  const actPart = cleanAction.slice(0, 8);
+  const idPart = cleanId.slice(0, 14).replace(/-+$/g, '') || 'e';
+  const flwPart = cleanFollower.slice(0, 14).replace(/-+$/g, '') || 'f';
+  return `${actPart}-${idPart}-${flwPart}-${hash8}`.slice(0, 48).replace(/-+$/g, '');
+}
+
+const AMBIGUOUS_HTTP_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
+const DEFINITIVE_REJECTION_STATUSES = new Set([400, 401, 403, 404, 409, 422]);
+const AMBIGUOUS_ERROR_RE =
+  /BRIDGE_TIMEOUT|REQUEST_TIMEOUT|NETWORK_ERROR|TIMEOUT|ABORT|ECONNRESET|ETIMEDOUT|FAILED TO FETCH/i;
+const DEFINITIVE_REJECTION_ERROR_RE =
+  /NO_VEST_SESSION|AUTH_EXPIRED_NO_RETRY|ACCOUNT_TOKEN_MISMATCH|ACCOUNT_TOKEN_HTTP_401|ACCOUNT_TOKEN_MISSING|UNSUPPORTED_OP|INVALID_BODY|LIVE_ADAPTER_MISSING|UNFILLED_IOC|IS REQUIRED|MUST BE POSITIVE/i;
+
+/**
+ * Returns true ONLY when an order failure is a definitive pre-execution/validation rejection
+ * (safe to clear from `this.seen`). Timeouts, network errors, and 5xx responses return false
+ * so the idempotency key is preserved and orders are never duplicated.
+ */
+export function isDefinitivePreExecutionRejection(res, err) {
+  if (res && res.status === 'unfilled_ioc') return true;
+  const status = Number(res?.status ?? err?.status ?? 0);
+  const msg = String(res?.error ?? err?.code ?? err?.message ?? '');
+  if (AMBIGUOUS_HTTP_STATUSES.has(status)) return false;
+  if (AMBIGUOUS_ERROR_RE.test(msg)) return false;
+  if (DEFINITIVE_REJECTION_STATUSES.has(status)) return true;
+  if (DEFINITIVE_REJECTION_ERROR_RE.test(msg)) return true;
+  return false;
+}
+
 /** Follower qty for a master order, floored to sizeDecimals (0 when not computable). */
 export function computeFollowerQty({ masterQty, follower, masterEquity, sizeDecimals = 4, maxQty }) {
   const mq = toNum(masterQty);
@@ -288,18 +358,25 @@ export class TradeCopierEngine {
       }
 
       if (!followerPositionId) {
-        if (action === 'close' || action === 'reduce') {
-          this.seen.delete(key);
-          return this.#record({ ...base, status: 'no_follower_position', reason: 'no_follower_position' });
+        this.seen.delete(key);
+        if (action === 'append') {
+          return this.#record({
+            ...base,
+            status: 'no_follower_position_for_append',
+            reason: 'no_follower_position_for_append',
+          });
         }
-        // For 'append' when follower has no existing position yet, fall back to opening a fresh position
-        // instead of forwarding Master's positionId.
-        effectiveAction = 'open';
+        return this.#record({ ...base, status: 'no_follower_position', reason: 'no_follower_position' });
       }
     }
 
     const levNum = event.leverage !== undefined && event.leverage !== null ? toNum(event.leverage) : NaN;
     const hasLeverage = Number.isFinite(levNum) && levNum > 0;
+    const clientOrderId = makeClientOrderId(
+      event,
+      follower.accountId,
+      effectiveAction || (isClose ? 'close' : event.reduceOnly ? 'reduce' : 'open'),
+    );
 
     const order = {
       accountId: follower.accountId,
@@ -309,7 +386,7 @@ export class TradeCopierEngine {
       orderType,
       price: orderType === 'limit' ? toNum(event.price) : undefined,
       reduceOnly: isClose || action === 'reduce' || event.reduceOnly === true,
-      clientOrderId: key,
+      clientOrderId,
       ...(effectiveAction ? { action: effectiveAction } : {}),
       ...(hasLeverage ? { leverage: levNum } : {}),
       ...(event.timeInForce ? { timeInForce: event.timeInForce } : {}),
@@ -324,10 +401,24 @@ export class TradeCopierEngine {
     }
     try {
       const res = await this.adapter.placeOrder(order);
-      if (res && res.ok === false) throw new Error(res.error || 'adapter rejected the order');
+      if (res && res.ok === false) {
+        if (isDefinitivePreExecutionRejection(res, null)) {
+          this.seen.delete(key);
+        }
+        const statusOut = res.status === 'unfilled_ioc' ? 'unfilled_ioc' : 'failed';
+        return this.#record({
+          ...base,
+          status: statusOut,
+          error: String(res.error || (statusOut === 'unfilled_ioc' ? 'unfilled_ioc' : 'adapter rejected the order')),
+          ...(typeof res.status === 'number' ? { httpStatus: res.status } : {}),
+          key,
+        });
+      }
       return this.#record({ ...base, status: 'copied_live', dryRun: false, key, order });
     } catch (err) {
-      this.seen.delete(key);
+      if (isDefinitivePreExecutionRejection(null, err)) {
+        this.seen.delete(key);
+      }
       return this.#record({ ...base, status: 'failed', error: String(err?.message || err), key });
     }
   }

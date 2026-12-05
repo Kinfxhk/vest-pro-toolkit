@@ -348,7 +348,8 @@ function isInteractiveControl(el) {
 /**
  * Pure helper to promote `targetAccount` to Master in `copier` settings:
  * sets `masterAccountId = targetAccount.accountId`, removes the new Master from `followers`,
- * and ensures the previous Master is listed as an enabled Follower. Unit-testable in Node.
+ * and demotes the previous Master into `followers` with `enabled: false, paused: false` (safe default).
+ * Unit-testable in Node.
  */
 export function buildSwitchMasterCopierPatch(currentCopier = {}, targetAccount = null, allAccounts = []) {
   const targetId =
@@ -387,7 +388,7 @@ export function buildSwitchMasterCopierPatch(currentCopier = {}, targetAccount =
       nextFollowers.push({
         ...f,
         ...(prevMasterMeta?.name ? { label: prevMasterMeta.name } : {}),
-        enabled: true,
+        enabled: false,
         paused: false,
       });
     } else {
@@ -407,7 +408,7 @@ export function buildSwitchMasterCopierPatch(currentCopier = {}, targetAccount =
     nextFollowers.unshift({
       accountId: prevMasterId,
       ...(prevMasterMeta?.name ? { label: prevMasterMeta.name } : {}),
-      enabled: true,
+      enabled: false,
       paused: false,
       sizingMode: 'multiplier',
       fixedQty: 0.1,
@@ -644,6 +645,197 @@ export function buildAddDiscoveredFollowersPatch(currentCopier = {}, newAccounts
 }
 
 /**
+ * Pure helper preserving last-known openPositions (and flagging `stale: true`) for any accountId
+ * whose position poll failed, so partial-poll errors never flash fake flat `$0.00`.
+ */
+export function mergeStaleAccountPositions(normalizedAccounts, prevAccounts = [], failedAccountIds = []) {
+  const list = Array.isArray(normalizedAccounts) ? normalizedAccounts : [];
+  const failedSet = new Set(
+    (failedAccountIds instanceof Set ? [...failedAccountIds] : Array.isArray(failedAccountIds) ? failedAccountIds : [])
+      .map((id) => String(id || '').trim())
+      .filter(Boolean),
+  );
+  if (failedSet.size === 0) return list;
+
+  const prevMap = new Map(
+    (Array.isArray(prevAccounts) ? prevAccounts : [])
+      .filter((a) => a && typeof a === 'object' && a.accountId)
+      .map((a) => [String(a.accountId), a]),
+  );
+
+  return list.map((acc) => {
+    const id = String(acc.accountId || '');
+    if (!failedSet.has(id)) return acc;
+    const prev = prevMap.get(id);
+    if (!prev) {
+      return { ...acc, stale: true };
+    }
+    const prevOpen = Array.isArray(prev.openPositions) ? prev.openPositions.map((p) => ({ ...p })) : [];
+    const hadOpen = prevOpen.length > 0 || ((prev.side === 'long' || prev.side === 'short') && prev.qty > 0);
+    return {
+      ...acc,
+      stale: true,
+      symbol: prev.symbol,
+      displaySymbol: prev.displaySymbol,
+      side: prev.side,
+      qty: prev.qty,
+      positionId: prev.positionId,
+      stopLossId: prev.stopLossId,
+      entryPrice: prev.entryPrice,
+      markPrice: prev.markPrice,
+      stopPrice: prev.stopPrice,
+      unrealizedPnlUsd: prev.unrealizedPnlUsd,
+      beApplied: prev.beApplied,
+      openPositions: prevOpen,
+      ...(hadOpen && typeof prev.balanceUsd === 'number'
+        ? {
+            balanceUsd: prev.balanceUsd,
+            equityUsd: prev.equityUsd,
+            realizedPnlUsd: prev.realizedPnlUsd,
+            dailyRealizedPnlUsd: prev.dailyRealizedPnlUsd,
+          }
+        : {}),
+    };
+  });
+}
+
+/**
+ * Pure helper applying optimistic Live Close / Flatten / BE updates ONLY for the specific
+ * `{ accountId, positionId }` legs that returned `ok: true` (failed legs are never marked flat or BE'd).
+ */
+export function applyPartialLiveActionResult(accounts, action, succeededLegs = []) {
+  const list = Array.isArray(accounts) ? accounts : [];
+  const legs = Array.isArray(succeededLegs) ? succeededLegs : [];
+  if (!action || legs.length === 0) return list.map((a) => ({ ...a }));
+
+  const posIdsByAcct = new Map();
+  for (const leg of legs) {
+    if (!leg || !leg.accountId) continue;
+    const acctId = String(leg.accountId);
+    const posId = String(leg.positionId ?? acctId);
+    if (!posIdsByAcct.has(acctId)) posIdsByAcct.set(acctId, new Set());
+    posIdsByAcct.get(acctId).add(posId);
+  }
+
+  if (action.type === 'close' || action.type === 'flatten_all') {
+    return list.map((acc) => {
+      const closedSet = posIdsByAcct.get(String(acc.accountId));
+      if (!closedSet || closedSet.size === 0) return { ...acc };
+
+      if (Array.isArray(acc.openPositions) && acc.openPositions.length > 0) {
+        const closedList = [];
+        const remainingList = [];
+        for (const p of acc.openPositions) {
+          const pid = String(p.positionId || p.id || acc.accountId);
+          if (closedSet.has(pid)) closedList.push(p);
+          else remainingList.push(p);
+        }
+        if (closedList.length === 0) return { ...acc };
+
+        const closedUpnl = closedList.reduce(
+          (sum, p) => sum + (typeof p.unrealizedPnlUsd === 'number' && Number.isFinite(p.unrealizedPnlUsd) ? p.unrealizedPnlUsd : 0),
+          0,
+        );
+        const remainingUpnl = remainingList.reduce(
+          (sum, p) => sum + (typeof p.unrealizedPnlUsd === 'number' && Number.isFinite(p.unrealizedPnlUsd) ? p.unrealizedPnlUsd : 0),
+          0,
+        );
+        const prevRealized =
+          typeof acc.dailyRealizedPnlUsd === 'number' && Number.isFinite(acc.dailyRealizedPnlUsd) ? acc.dailyRealizedPnlUsd : 0;
+        const nextRealized = prevRealized + closedUpnl;
+        const hasBal = typeof acc.balanceUsd === 'number' && Number.isFinite(acc.balanceUsd);
+        const nextBalance = hasBal ? acc.balanceUsd + closedUpnl : acc.balanceUsd;
+
+        if (remainingList.length === 0) {
+          return {
+            ...acc,
+            side: 'flat',
+            qty: 0,
+            positionId: null,
+            stopLossId: null,
+            entryPrice: null,
+            stopPrice: null,
+            unrealizedPnlUsd: 0,
+            realizedPnlUsd: nextRealized,
+            dailyRealizedPnlUsd: nextRealized,
+            ...(hasBal ? { balanceUsd: nextBalance, equityUsd: nextBalance } : {}),
+            beApplied: false,
+            openPositions: [],
+          };
+        }
+
+        const primary = remainingList[0];
+        return {
+          ...acc,
+          symbol: primary.symbol || '',
+          side: primary.side || 'flat',
+          qty: primary.qty || 0,
+          positionId: primary.positionId ? String(primary.positionId) : null,
+          stopLossId: primary.stopLossId ?? null,
+          entryPrice: typeof primary.entryPrice === 'number' && Number.isFinite(primary.entryPrice) ? primary.entryPrice : null,
+          markPrice: typeof primary.markPrice === 'number' && Number.isFinite(primary.markPrice) ? primary.markPrice : null,
+          stopPrice: typeof primary.stopPrice === 'number' && Number.isFinite(primary.stopPrice) ? primary.stopPrice : null,
+          unrealizedPnlUsd: remainingUpnl,
+          realizedPnlUsd: nextRealized,
+          dailyRealizedPnlUsd: nextRealized,
+          ...(hasBal ? { balanceUsd: nextBalance, equityUsd: nextBalance + remainingUpnl } : {}),
+          openPositions: remainingList.map((p) => ({ ...p })),
+        };
+      }
+
+      const fallbackPosId = String(acc.positionId || acc.accountId);
+      if (!closedSet.has(fallbackPosId)) return { ...acc };
+      const uPnl = typeof acc.unrealizedPnlUsd === 'number' && Number.isFinite(acc.unrealizedPnlUsd) ? acc.unrealizedPnlUsd : 0;
+      const realized =
+        (typeof acc.dailyRealizedPnlUsd === 'number' && Number.isFinite(acc.dailyRealizedPnlUsd) ? acc.dailyRealizedPnlUsd : 0) +
+        uPnl;
+      const hasBal = typeof acc.balanceUsd === 'number' && Number.isFinite(acc.balanceUsd);
+      const nextBalance = hasBal ? acc.balanceUsd + uPnl : acc.balanceUsd;
+      return {
+        ...acc,
+        side: 'flat',
+        qty: 0,
+        positionId: null,
+        stopLossId: null,
+        entryPrice: null,
+        stopPrice: null,
+        unrealizedPnlUsd: 0,
+        realizedPnlUsd: realized,
+        dailyRealizedPnlUsd: realized,
+        ...(hasBal ? { balanceUsd: nextBalance, equityUsd: nextBalance } : {}),
+        beApplied: false,
+      };
+    });
+  }
+
+  if (action.type === 'be' || action.type === 'all_be') {
+    return list.map((acc) => {
+      const beSet = posIdsByAcct.get(String(acc.accountId));
+      if (!beSet || beSet.size === 0) return { ...acc };
+      if (Array.isArray(acc.openPositions) && acc.openPositions.length > 0) {
+        let primaryUpdated = false;
+        const nextOpen = acc.openPositions.map((p, idx) => {
+          const pid = String(p.positionId || p.id || acc.accountId);
+          if (!beSet.has(pid) || !(p.entryPrice > 0)) return { ...p };
+          if (idx === 0) primaryUpdated = true;
+          return { ...p, stopPrice: p.entryPrice };
+        });
+        return {
+          ...acc,
+          ...(primaryUpdated && acc.entryPrice > 0 ? { stopPrice: acc.entryPrice, beApplied: true } : {}),
+          openPositions: nextOpen,
+        };
+      }
+      const fallbackPosId = String(acc.positionId || acc.accountId);
+      if (!beSet.has(fallbackPosId) || !(acc.entryPrice > 0)) return { ...acc };
+      return { ...acc, stopPrice: acc.entryPrice, beApplied: true };
+    });
+  }
+
+  return list.map((a) => ({ ...a }));
+}
+
+/**
  * Create the floating Trade Copy Monitor controller.
  * @param {{ saveSettings?:(patch:object)=>Promise<void>, onSaveSettings?:(patch:object)=>Promise<void>, liveAdapter?:object|null, engines?:object|null,
  *           getHasSession?:()=>boolean, setHasSession?:(v:boolean)=>void }} deps
@@ -676,6 +868,7 @@ export function createCopyMonitor({
   let pollTimer = null;
   let postClosePollTimer = null;
   let postCloseReverifyTimer = null;
+  let pendingSettlementVerify = false;
   let watchdogTimer = null;
   let pollInFlight = false;
   let pollStartedAt = 0;
@@ -790,15 +983,28 @@ export function createCopyMonitor({
     stopPolling();
     clearPostClosePoll();
     if (!root || !isLiveRequested() || !liveAdapter) return;
+    if (globalThis.document?.hidden) {
+      pendingSettlementVerify = true;
+      return;
+    }
+    pendingSettlementVerify = false;
     postClosePollTimer = setTimeout(() => {
       postClosePollTimer = null;
-      if (!root || !isLiveRequested() || !liveAdapter || globalThis.document?.hidden) return;
+      if (!root || !isLiveRequested() || !liveAdapter) return;
+      if (globalThis.document?.hidden) {
+        pendingSettlementVerify = true;
+        return;
+      }
       stopPolling();
       void pollLiveData();
     }, POST_CLOSE_POLL_DELAY_MS);
     postCloseReverifyTimer = setTimeout(() => {
       postCloseReverifyTimer = null;
-      if (!root || !isLiveRequested() || !liveAdapter || globalThis.document?.hidden) return;
+      if (!root || !isLiveRequested() || !liveAdapter) return;
+      if (globalThis.document?.hidden) {
+        pendingSettlementVerify = true;
+        return;
+      }
       if (pollInFlight) {
         scheduleNextPoll(500);
         return;
@@ -954,16 +1160,23 @@ export function createCopyMonitor({
       const livePricesBySymbol = buildLivePricesMap();
       const activeAccountId = readVestActiveAccountFromStorage()?.accountId || '';
       let effectiveCopier = settings?.copier || {};
-      let normalized = normalizeVestAccountsAndPositions(
-        acctRes.data,
-        mergedPositions,
-        effectiveCopier,
-        {
-          livePricesBySymbol,
-          activeAccountId,
-          balancesResp: balancesRes?.ok ? balancesRes.data : null,
-          openOrdersCollateral: openOrders,
-        },
+      const failedPositionAccountIds = Array.isArray(mergedPositions?.failedAccountIds)
+        ? mergedPositions.failedAccountIds
+        : [];
+      let normalized = mergeStaleAccountPositions(
+        normalizeVestAccountsAndPositions(
+          acctRes.data,
+          mergedPositions,
+          effectiveCopier,
+          {
+            livePricesBySymbol,
+            activeAccountId,
+            balancesResp: balancesRes?.ok ? balancesRes.data : null,
+            openOrdersCollateral: openOrders,
+          },
+        ),
+        liveAccounts,
+        failedPositionAccountIds,
       );
       if (normalized.length > 0) {
         if (!autoDiscoveredOnce && !isMasterAccountConfigured(effectiveCopier)) {
@@ -976,16 +1189,20 @@ export function createCopyMonitor({
             effectiveCopier = discoveredCopier;
             settings = settings ? { ...settings, copier: discoveredCopier } : settings;
             persistSettings({ copier: discoveredCopier });
-            normalized = normalizeVestAccountsAndPositions(
-              acctRes.data,
-              mergedPositions,
-              effectiveCopier,
-              {
-                livePricesBySymbol,
-                activeAccountId,
-                balancesResp: balancesRes?.ok ? balancesRes.data : null,
-                openOrdersCollateral: openOrders,
-              },
+            normalized = mergeStaleAccountPositions(
+              normalizeVestAccountsAndPositions(
+                acctRes.data,
+                mergedPositions,
+                effectiveCopier,
+                {
+                  livePricesBySymbol,
+                  activeAccountId,
+                  balancesResp: balancesRes?.ok ? balancesRes.data : null,
+                  openOrdersCollateral: openOrders,
+                },
+              ),
+              liveAccounts,
+              failedPositionAccountIds,
             );
           }
           discoveredNewAccounts = [];
@@ -998,11 +1215,12 @@ export function createCopyMonitor({
         hasSyncedLiveOnce = true;
       }
 
-      // Feed live open positions into Auto-BE engine when Auto-BE is active
+      // Feed live open positions into Auto-BE engine when Auto-BE is active (skip stale accounts)
       if (engines?.autoBe && isFeatureActive(settings, 'autoBe')) {
         const allPositions = [];
         const priceBySymbol = {};
         for (const acc of liveAccounts) {
+          if (acc.stale) continue;
           for (const pos of acc.openPositions || []) {
             if (pos.symbol && pos.entryPrice > 0 && pos.qty > 0) {
               allPositions.push(pos);
@@ -1012,9 +1230,11 @@ export function createCopyMonitor({
         }
         if (allPositions.length > 0 && Object.keys(priceBySymbol).length > 0) {
           await engines.autoBe.processTicks(allPositions, priceBySymbol);
+          if (myPollId !== activePollId) return;
         }
       }
 
+      if (myPollId !== activePollId) return;
       safePollRender();
       scheduleNextPoll(getPollMs());
     } catch (err) {
@@ -1057,7 +1277,13 @@ export function createCopyMonitor({
         pollInFlight = false;
         activePollId = 0;
       }
-      void pollLiveData();
+      if (pendingSettlementVerify) {
+        pendingSettlementVerify = false;
+        schedulePostClosePoll();
+        void pollLiveData();
+      } else {
+        void pollLiveData();
+      }
     }
   }
 
@@ -1346,6 +1572,7 @@ export function createCopyMonitor({
 
     let okCount = 0;
     let lastErr = '';
+    const succeededLegs = [];
     for (const acc of targets) {
       const positions =
         Array.isArray(acc.openPositions) && acc.openPositions.length > 0
@@ -1374,8 +1601,12 @@ export function createCopyMonitor({
               executionType: 'market',
               quantity: pos.qty,
             });
-            if (res?.ok) okCount += 1;
-            else lastErr = res?.error || 'REJECTED';
+            if (res?.ok) {
+              okCount += 1;
+              succeededLegs.push({ accountId: acc.accountId, positionId: pos.positionId });
+            } else {
+              lastErr = res?.error || 'REJECTED';
+            }
           } else if (action.type === 'close' || action.type === 'flatten_all') {
             if (!pos.positionId || !pos.symbol) continue;
             const res = await liveAdapter.placeOrder({
@@ -1387,8 +1618,12 @@ export function createCopyMonitor({
               orderType: 'market',
               action: 'close',
             });
-            if (res?.ok) okCount += 1;
-            else lastErr = res?.error || 'REJECTED';
+            if (res?.ok) {
+              okCount += 1;
+              succeededLegs.push({ accountId: acc.accountId, positionId: pos.positionId });
+            } else {
+              lastErr = res?.error || 'REJECTED';
+            }
           }
         } catch (err) {
           lastErr = String(err?.message || err);
@@ -1408,10 +1643,10 @@ export function createCopyMonitor({
       } else if (action.type === 'flatten_all') {
         showToast({ message: tr('cm.toast.flattenedLive', { n: okCount }), tone: 'success', timeoutMs: 4000 });
       }
-      // Optimistically reflect state then run two-stage settlement re-verify (1200ms + 3000ms)
-      // after BE / Close / Flatten actions so Vest's backend settlement never leaves a stale balance.
-      const res = applyAccountAction(currentAccounts, action);
-      setActiveAccounts(res.accounts);
+      // Optimistically reflect ONLY the specific accountId/positionId legs that returned ok: true,
+      // then run two-stage settlement re-verify (1200ms + 3000ms) so Vest's backend settlement never leaves a stale balance.
+      const nextAccounts = applyPartialLiveActionResult(currentAccounts, action, succeededLegs);
+      setActiveAccounts(nextAccounts);
       render();
       if (action.type === 'be' || action.type === 'all_be') {
         void pollLiveData();
@@ -1580,6 +1815,7 @@ export function createCopyMonitor({
   function onSwitchMaster(acc) {
     if (!acc || !acc.accountId || acc.role === 'master') return;
     const currentAccounts = getActiveAccounts();
+    const prevMasterId = currentAccounts.find((a) => a.role === 'master')?.accountId || '';
     const nextCopier = buildSwitchMasterCopierPatch(settings?.copier, acc, currentAccounts);
     if (!nextCopier) return;
 
@@ -1592,14 +1828,18 @@ export function createCopyMonitor({
       ...a,
       role: a.accountId === acc.accountId ? 'master' : 'follower',
       ...(a.accountId === acc.accountId ? { paused: false } : {}),
+      ...(prevMasterId && a.accountId === prevMasterId ? { paused: true } : {}),
     }));
     setActiveAccounts(updatedAccounts);
     render();
 
+    const isLive = isLiveRequested();
     showToast({
-      message: tr('cm.toast.masterSwitched', { account: acc.name || acc.accountId }),
-      tone: 'success',
-      timeoutMs: 3500,
+      message: tr(isLive ? 'cm.toast.masterSwitchedLiveSafe' : 'cm.toast.masterSwitched', {
+        account: acc.name || acc.accountId,
+      }),
+      tone: isLive ? 'info' : 'success',
+      timeoutMs: isLive ? 5000 : 3500,
     });
   }
 
@@ -2375,6 +2615,7 @@ export function createCopyMonitor({
         stopWatchdog();
         stopPolling();
         clearPostClosePoll();
+        pendingSettlementVerify = false;
         liveConnected = false;
         hasFetchedLiveData = false;
         hasSyncedLiveOnce = false;
@@ -2386,6 +2627,7 @@ export function createCopyMonitor({
       stopWatchdog();
       stopPolling();
       clearPostClosePoll();
+      pendingSettlementVerify = false;
       clearConfirmTimers();
       pollInFlight = false;
       activePollId = 0;

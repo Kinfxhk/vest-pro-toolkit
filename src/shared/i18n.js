@@ -517,6 +517,7 @@ const ROWS = [
   ['cm.toast.flattenedLive', 'LIVE Flatten All sent to {n} open account(s).', '已對 {n} 個持倉賬戶送出實盤全部平倉。', '已對 {n} 個持倉帳戶送出實盤全部平倉。', '已对 {n} 个持仓账户发送实盘全部平仓。', '{n} 件の保有口座に実盤全決済を送信しました。', '{n}개 보유 계좌에 실거래 전체 청산을 전송했습니다.'],
   ['cm.toast.actionFailed', 'Live action failed: {error}', '實盤操作失敗：{error}', '實盤操作失敗：{error}', '实盘操作失败：{error}', '実盤操作に失敗しました：{error}', '실거래 실행 실패: {error}'],
   ['cm.toast.masterSwitched', 'Master account switched to {account}.', '已將主賬戶切換為 {account}。', '已將主帳戶切換為 {account}。', '已将主账户切换为 {account}。', 'マスター口座を {account} に切り替えました。', '마스터 계좌를 {account}(으)로 전환했습니다.'],
+  ['cm.toast.masterSwitchedLiveSafe', 'Master switched to {account}. Former Master set as follower (disabled by default for safety).', '已將主賬戶切換為 {account}。原主賬戶已轉為跟單賬戶（為安全起見預設停用）。', '已將主帳戶切換為 {account}。原主帳戶已轉為跟單帳戶（為安全起見預設停用）。', '已将主账户切换为 {account}。原主账户已转为跟单账户（为安全起见默认停用）。', 'マスター口座を {account} に切り替えました。旧マスターはフォロワーに設定されました（安全のため初期状態は無効）。', '마스터 계좌를 {account}(으)로 전환했습니다. 이전 마스터는 팔로워로 설정되었습니다 (안전을 위해 기본 비활성화).'],
   ['cm.noOpenPositions', 'No open positions to modify.', '目前沒有持倉可操作。', '目前沒有持倉可操作。', '当前没有持仓可操作。', '対象となる保有ポジションがありません。', '적용할 보유 포지션이 없습니다.'],
 
   // ---- Watchlist Presets ----

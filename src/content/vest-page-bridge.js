@@ -369,12 +369,16 @@
     return trimmed.length > 0 ? trimmed.slice(0, 64) : null;
   }
 
+  function isLockGatedOrderPathname(pathname) {
+    return pathname === '/v3/positions/open' || pathname === '/v3/positions/append';
+  }
+
   function shouldBlockOpenOrderForLock(activeAccountId) {
     if (!accountLockState.enabled || !accountLockState.blockOnMismatch || !accountLockState.lockedAccountId) {
       return false;
     }
     const currentId = normalizeLockId(activeAccountId) || accountLockState.currentAccountId || lastObservedSubAccountId;
-    if (!currentId) return false;
+    if (!currentId) return true; // Fail-closed when active/request account cannot be resolved
     return currentId !== accountLockState.lockedAccountId;
   }
 
@@ -422,16 +426,17 @@
         resolveAccountIdFromBearer(bearer) ||
         (syncReqBody && syncReqBody.accountId ? String(syncReqBody.accountId) : null);
 
-      // Account-Lock real order blocking on POST /v3/positions/open
-      if (method === 'POST' && parsed.pathname === '/v3/positions/open' && shouldBlockOpenOrderForLock(reqAccountId)) {
+      // Account-Lock real order blocking on POST /v3/positions/open and /v3/positions/append
+      if (method === 'POST' && isLockGatedOrderPathname(parsed.pathname) && shouldBlockOpenOrderForLock(reqAccountId)) {
         const activeId = normalizeLockId(reqAccountId) || accountLockState.currentAccountId || lastObservedSubAccountId || '';
         dispatchBridgeEvent('vpt:account-lock-blocked', {
           lockedAccountId: accountLockState.lockedAccountId,
           activeAccountId: activeId,
+          pathname: parsed.pathname,
         });
         return Promise.reject(
           new Error(
-            `VPT_ACCOUNT_LOCK_BLOCKED: Order blocked because active account (${activeId}) mismatches locked tab account (${accountLockState.lockedAccountId})`,
+            `VPT_ACCOUNT_LOCK_BLOCKED: Order blocked because active account (${activeId || 'unknown'}) mismatches locked tab account (${accountLockState.lockedAccountId})`,
           ),
         );
       }
@@ -478,10 +483,14 @@
                 if (parsed.pathname === '/v3/auth/account-token' && reqBody && reqBody.accountId) {
                   const acctTok = extractTokenFromAuthResponse(respJson);
                   if (acctTok) {
-                    accountTokenCache.set(String(reqBody.accountId), {
-                      token: acctTok,
-                      expiresAt: Date.now() + ACCOUNT_TOKEN_TTL_MS,
-                    });
+                    const requestedId = String(reqBody.accountId).trim();
+                    const jwtAccId = extractJwtAccountId(decodeJwtPayload(acctTok));
+                    if (!jwtAccId || String(jwtAccId) === requestedId) {
+                      accountTokenCache.set(requestedId, {
+                        token: acctTok,
+                        expiresAt: Date.now() + ACCOUNT_TOKEN_TTL_MS,
+                      });
+                    }
                   }
                   return;
                 }
@@ -560,15 +569,16 @@
             resolveAccountIdFromBearer(meta.bearer) ||
             (reqBody && reqBody.accountId ? String(reqBody.accountId) : null);
 
-          // Account-Lock real order blocking on POST /v3/positions/open
-          if (meta.pathname === '/v3/positions/open' && shouldBlockOpenOrderForLock(reqAccountId)) {
+          // Account-Lock real order blocking on POST /v3/positions/open and /v3/positions/append
+          if (isLockGatedOrderPathname(meta.pathname) && shouldBlockOpenOrderForLock(reqAccountId)) {
             const activeId = normalizeLockId(reqAccountId) || accountLockState.currentAccountId || lastObservedSubAccountId || '';
             dispatchBridgeEvent('vpt:account-lock-blocked', {
               lockedAccountId: accountLockState.lockedAccountId,
               activeAccountId: activeId,
+              pathname: meta.pathname,
             });
             throw new Error(
-              `VPT_ACCOUNT_LOCK_BLOCKED: Order blocked because active account (${activeId}) mismatches locked tab account (${accountLockState.lockedAccountId})`,
+              `VPT_ACCOUNT_LOCK_BLOCKED: Order blocked because active account (${activeId || 'unknown'}) mismatches locked tab account (${accountLockState.lockedAccountId})`,
             );
           }
 
@@ -582,10 +592,14 @@
                 if (meta.pathname === '/v3/auth/account-token' && reqBody && reqBody.accountId) {
                   const acctTok = extractTokenFromAuthResponse(respJson);
                   if (acctTok) {
-                    accountTokenCache.set(String(reqBody.accountId), {
-                      token: acctTok,
-                      expiresAt: Date.now() + ACCOUNT_TOKEN_TTL_MS,
-                    });
+                    const requestedId = String(reqBody.accountId).trim();
+                    const jwtAccId = extractJwtAccountId(decodeJwtPayload(acctTok));
+                    if (!jwtAccId || String(jwtAccId) === requestedId) {
+                      accountTokenCache.set(requestedId, {
+                        token: acctTok,
+                        expiresAt: Date.now() + ACCOUNT_TOKEN_TTL_MS,
+                      });
+                    }
                   }
                   return;
                 }
@@ -616,24 +630,29 @@
     let timedOut = false;
     const fetchInit = controller ? { ...init, signal: controller.signal } : { ...init };
 
-    try {
-      const timeoutPromise = new Promise((_, reject) => {
-        timer = setTimeout(() => {
-          timedOut = true;
-          if (controller) {
-            try {
-              controller.abort();
-            } catch {
-              /* ignore */
-            }
+    const fetchPromise = origFetch(url, fetchInit);
+    const timeoutPromise = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        if (controller) {
+          try {
+            controller.abort();
+          } catch {
+            /* ignore */
           }
-          const err = new Error('REQUEST_TIMEOUT');
-          err.name = 'AbortError';
-          err.code = 'REQUEST_TIMEOUT';
-          reject(err);
-        }, timeoutMs);
-      });
-      return await Promise.race([origFetch(url, fetchInit), timeoutPromise]);
+        }
+        const err = new Error('REQUEST_TIMEOUT');
+        err.name = 'AbortError';
+        err.code = 'REQUEST_TIMEOUT';
+        reject(err);
+      }, timeoutMs);
+    });
+    // Attach no-op catch handlers so the losing race promise never emits an unhandled rejection
+    fetchPromise.catch(() => {});
+    timeoutPromise.catch(() => {});
+
+    try {
+      return await Promise.race([fetchPromise, timeoutPromise]);
     } catch (err) {
       if (timedOut || (err && (err.name === 'AbortError' || err.code === 'REQUEST_TIMEOUT'))) {
         const timeoutErr = new Error('REQUEST_TIMEOUT');
@@ -744,8 +763,35 @@
     }
     const bearer = extractTokenFromAuthResponse(json);
     if (!bearer) throw new Error('ACCOUNT_TOKEN_MISSING');
+    const jwtAccId = extractJwtAccountId(decodeJwtPayload(bearer));
+    if (jwtAccId && String(jwtAccId) !== key) {
+      accountTokenCache.delete(key);
+      const mismatchErr = new Error('ACCOUNT_TOKEN_MISMATCH');
+      mismatchErr.status = 409;
+      throw mismatchErr;
+    }
     accountTokenCache.set(key, { token: bearer, expiresAt: Date.now() + ACCOUNT_TOKEN_TTL_MS });
     return bearer;
+  }
+
+  const MUTATING_TRADE_OPS = new Set([
+    'positions-open',
+    'positions-append',
+    'positions-reduce',
+    'positions-close',
+    'positions-cancel',
+    'positions-cancel-order',
+    'positions-sl',
+    'stop-loss-create',
+    'stop-loss-update',
+  ]);
+
+  function isMutatingTradeRequest(op, spec) {
+    if (MUTATING_TRADE_OPS.has(op)) return true;
+    if (!spec || typeof spec !== 'object') return false;
+    const method = String(spec.method || 'GET').toUpperCase();
+    const path = typeof spec.path === 'string' ? spec.path : '';
+    return (method === 'POST' || method === 'PUT' || method === 'DELETE') && path.startsWith('/v3/positions/');
   }
 
   // Strict allowlist of Vest v3 operations
@@ -875,22 +921,36 @@
     };
 
     try {
+      const isMutatingTrade = isMutatingTradeRequest(op, spec);
       let res = await doRequest(false);
-      // Retry once if cached short-lived account JWT just expired
-      if (res.status === 401 && spec.useAccountToken && accountId) {
+      // NEVER auto-retry mutating trade requests after 401 — evict stale token and fail cleanly so no order ever double-fires!
+      if (res.status === 401 && isMutatingTrade) {
+        if (spec.useAccountToken && accountId) {
+          accountTokenCache.delete(accountId);
+        } else {
+          primaryBearerToken = null;
+          accountTokenCache.clear();
+        }
+        reply(reqId, { ok: false, status: 401, data: null, error: 'AUTH_EXPIRED_NO_RETRY' });
+        return;
+      }
+      // Retry once ONLY for read-only GETs if cached short-lived account JWT just expired
+      if (res.status === 401 && spec.method === 'GET' && spec.useAccountToken && accountId) {
         accountTokenCache.delete(accountId);
         res = await doRequest(true);
       }
-      // Evict stale primary & sub-account tokens on primary-session 401 and attempt silent refresh + 1 retry
+      // Evict stale primary & sub-account tokens on primary-session 401; attempt silent refresh + 1 retry ONLY for read-only GETs
       if (res.status === 401 && !(spec.useAccountToken && accountId)) {
         primaryBearerToken = null;
         accountTokenCache.clear();
-        const refreshed = await trySilentPrimaryRefresh();
-        if (refreshed && primaryBearerToken) {
-          res = await doRequest(false);
-          if (res.status === 401) {
-            primaryBearerToken = null;
-            accountTokenCache.clear();
+        if (spec.method === 'GET') {
+          const refreshed = await trySilentPrimaryRefresh();
+          if (refreshed && primaryBearerToken) {
+            res = await doRequest(false);
+            if (res.status === 401) {
+              primaryBearerToken = null;
+              accountTokenCache.clear();
+            }
           }
         }
       }
@@ -938,7 +998,14 @@
         return;
       }
       const errMsg = scrubErrorMessage(err && err.message ? err.message : err);
-      const status = errMsg === 'ACCOUNT_TOKEN_HTTP_401' || errMsg === 'NO_VEST_SESSION' ? 401 : 0;
+      const status =
+        err && typeof err.status === 'number'
+          ? err.status
+          : errMsg === 'ACCOUNT_TOKEN_MISMATCH'
+            ? 409
+            : errMsg === 'ACCOUNT_TOKEN_HTTP_401' || errMsg === 'NO_VEST_SESSION'
+              ? 401
+              : 0;
       reply(reqId, { ok: false, status, data: null, error: errMsg });
     }
   }

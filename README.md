@@ -7,31 +7,31 @@
 **免費、開源、零遙測的 Vest Markets 多功能交易助手與中文跟單監控套件**
 *Free, Open-Source, Zero-Telemetry Multi-Language Toolkit & Copy Monitor for [Vest Markets](https://next.vestmarkets.com/)*
 
-`Public Beta v1.3.2-beta.1` · `Chrome & Firefox Manifest V3` · `MIT License` · `Zero Telemetry` · `100% Full-Page SC/EN -> TC` · `Anti-Sleep Keep-Awake` · `Local MCP Bridge (127.0.0.1)` · `4-Tab Categorized Settings` · `Dynamic Island Copy Monitor` · `Zero-Obstruction Header Docking` · `Chart Visuals` · `Vest Native Theme` · `6 Locales`
+`Public Beta v1.3.3-beta.1` · `Chrome & Firefox Manifest V3` · `MIT License` · `Zero Telemetry` · `100% Full-Page SC/EN -> TC` · `Anti-Sleep Keep-Awake` · `Local MCP Bridge (127.0.0.1)` · `4-Tab Categorized Settings` · `Dynamic Island Copy Monitor` · `Zero-Obstruction Header Docking` · `Chart Visuals` · `Vest Native Theme` · `6 Locales`
 
 </div>
 
 ---
 
-> **公測版本聲明｜Public Beta Notice（v1.3.2-beta.1）**
-> 本版本為 **v1.3.2-beta.1（100% 全頁繁體翻譯 ＋ 交易防休眠 Keep-Awake ＋ 本機 AI/MCP 橋接與內建教學）**：
+> **公測版本聲明｜Public Beta Notice（v1.3.3-beta.1）**
+> 本版本為 **v1.3.3-beta.1（100% 全頁繁體翻譯 ＋ 交易防休眠 Keep-Awake ＋ 本機 AI/MCP 橋接與內建教學）**：
 > 1. **100% 全頁無卡頓繁中翻譯**：將翻譯掃描升級為「每批 200 節點 + 16ms 非同步分批續掃（單輪上限 3,000 節點）」，補齊 Vest 實盤介面詞彙與 550+ 簡繁字元映射，確保整個頁面零簡體殘留且絕不卡住 K 線圖表。
 > 2. **Anti-Tab-Sleep 交易防休眠（`features.keepAwake`，預設開啟）**：結合 Screen Wake Lock、無害 Web Lock 與每 25 秒本機 MV3 Service Worker 心跳，零音訊、零聯網、開關即時乾淨釋放，並於「一般」設定提供 `chrome://settings/performance` 一鍵複製白名單提示。
 > 3. **本機 AI / MCP 橋接伺服器（`mcp/vest-mcp-server.mjs`，預設關閉）**：零外部依賴 Node 20+ stdio MCP 伺服器，嚴格僅綁定 `127.0.0.1` 並以隨機 Token 驗證，開放 7 個安全工具（查帳、查倉、查/改跟單、受控落單/平倉/全平）；落單工具預設唯讀（`allowTrade: false`），強制檢查單筆上限（預設 `$100`）、緊急停止與分頁鎖帳，Vest Token 絕不離開瀏覽器 RAM。設定 →「支援與診斷」內建 3 步教學與一鍵複製 MCP JSON。
 >
-> *This is **v1.3.2-beta.1 (100% Full-Page SC/EN->TC Translation + Anti-Sleep Keep-Awake + Local MCP Server & In-App Setup Guide)** by **KINFX / Propfirms Drama** (codename Project Usurper). Upgrades UI translation to smooth chunked async scanning (200 nodes per 16ms chunk, up to 3,000 nodes/pass) with expanded Vest SC->TC glossary & 550+ character coverage, adds zero-network Anti-Tab-Sleep Keep-Awake (`features.keepAwake: true` by default), and introduces an opt-in zero-dependency local-only (`127.0.0.1`) MCP server (`mcp/vest-mcp-server.mjs`) with an in-app 3-step setup guide, read-only default, and hard notional/Kill-Switch/Account-Lock risk gates.*
+> *This is **v1.3.3-beta.1 (100% Full-Page SC/EN->TC Translation + Anti-Sleep Keep-Awake + Local MCP Server & In-App Setup Guide)** by **KINFX / Propfirms Drama** (codename Project Usurper). Upgrades UI translation to smooth chunked async scanning (200 nodes per 16ms chunk, up to 3,000 nodes/pass) with expanded Vest SC->TC glossary & 550+ character coverage, adds zero-network Anti-Tab-Sleep Keep-Awake (`features.keepAwake: true` by default), and introduces an opt-in zero-dependency local-only (`127.0.0.1`) MCP server (`mcp/vest-mcp-server.mjs`) with an in-app 3-step setup guide, read-only default, and hard notional/Kill-Switch/Account-Lock risk gates.*
 
 ---
 
 ## 快速下載與安裝 / Quick Download & Install（1 分鐘完成）
 
 ### ⬇️ 第一步：直接下載插件套件（Chrome ZIP / Firefox XPI）
-- 👉 **[一鍵下載 Chrome 公測版 ZIP（vest-pro-toolkit-v1.3.2-beta.1-chrome.zip）](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.3.2-beta.1/vest-pro-toolkit-v1.3.2-beta.1-chrome.zip)**
-- 👉 **[一鍵下載 Firefox 公測版 XPI（vest-pro-toolkit-v1.3.2-beta.1-firefox.xpi）](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.3.2-beta.1/vest-pro-toolkit-v1.3.2-beta.1-firefox.xpi)**
-*(或前往 [Releases 頁面](https://github.com/Kinfxhk/vest-pro-toolkit/releases/tag/v1.3.2-beta.1) 下載；右鍵點擊連結選「另存連結為…」即可直接保存。)*
+- 👉 **[一鍵下載 Chrome 公測版 ZIP（vest-pro-toolkit-v1.3.3-beta.1-chrome.zip）](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.3.3-beta.1/vest-pro-toolkit-v1.3.3-beta.1-chrome.zip)**
+- 👉 **[一鍵下載 Firefox 公測版 XPI（vest-pro-toolkit-v1.3.3-beta.1-firefox.xpi）](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.3.3-beta.1/vest-pro-toolkit-v1.3.3-beta.1-firefox.xpi)**
+*(或前往 [Releases 頁面](https://github.com/Kinfxhk/vest-pro-toolkit/releases/tag/v1.3.3-beta.1) 下載；右鍵點擊連結選「另存連結為…」即可直接保存。)*
 
 ### 🧩 第二步：載入到 Chrome / Brave / Edge
-1. **解壓縮**剛下載的 `vest-pro-toolkit-v1.3.2-beta.1-chrome.zip`（Mac 雙擊 / Windows 右鍵「全部解壓縮」），會出現一個叫 **`vest-pro-toolkit-chrome`** 的資料夾（裡面只有插件檔案，已幫你整理好）。
+1. **解壓縮**剛下載的 `vest-pro-toolkit-v1.3.3-beta.1-chrome.zip`（Mac 雙擊 / Windows 右鍵「全部解壓縮」），會出現一個叫 **`vest-pro-toolkit-chrome`** 的資料夾（裡面只有插件檔案，已幫你整理好）。
 2. 在瀏覽器網址列輸入 **`chrome://extensions`** 並按 Enter。
 3. 打開頁面右上角的 **「開發人員模式（Developer mode）」** 開關。
 4. 點擊左上角的 **「載入未封裝項目（Load unpacked）」**，直接選取剛才解壓出來的整個 **`vest-pro-toolkit-chrome`** 資料夾（不用再點進子資料夾）→ 按「選取」。
@@ -40,7 +40,7 @@
    - **「先看一下（安全模擬模式）/ Preview First (Dry-Run Mode)」**：啟用所有介面、計算器、翻譯、自選與紅色新聞功能，跟單與自動保本維持安全模擬模式，隨時可一鍵切換為實盤。
    - **「暫時退出 / Decline & Exit」**：關閉彈窗，本次不啟用任何功能（隨時可由彈窗或右下角膠囊重新開啟）。
 
-> *Quick English Install (Chrome/Brave/Edge): Download [`vest-pro-toolkit-v1.3.2-beta.1-chrome.zip`](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.3.2-beta.1/vest-pro-toolkit-v1.3.2-beta.1-chrome.zip) → unzip to get `vest-pro-toolkit-chrome/` → open `chrome://extensions` → toggle **Developer mode** ON → click **Load unpacked** and select `vest-pro-toolkit-chrome/` → visit `next.vestmarkets.com` and choose **Accept & Enable Live**, **Preview First (Dry-Run Mode)**, or **Decline & Exit**. For **Firefox 121+**, download [`vest-pro-toolkit-v1.3.2-beta.1-firefox.xpi`](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.3.2-beta.1/vest-pro-toolkit-v1.3.2-beta.1-firefox.xpi) or see the Firefox installation section below.*
+> *Quick English Install (Chrome/Brave/Edge): Download [`vest-pro-toolkit-v1.3.3-beta.1-chrome.zip`](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.3.3-beta.1/vest-pro-toolkit-v1.3.3-beta.1-chrome.zip) → unzip to get `vest-pro-toolkit-chrome/` → open `chrome://extensions` → toggle **Developer mode** ON → click **Load unpacked** and select `vest-pro-toolkit-chrome/` → visit `next.vestmarkets.com` and choose **Accept & Enable Live**, **Preview First (Dry-Run Mode)**, or **Decline & Exit**. For **Firefox 121+**, download [`vest-pro-toolkit-v1.3.3-beta.1-firefox.xpi`](https://github.com/Kinfxhk/vest-pro-toolkit/releases/download/v1.3.3-beta.1/vest-pro-toolkit-v1.3.3-beta.1-firefox.xpi) or see the Firefox installation section below.*
 
 ---
 
@@ -102,7 +102,7 @@ An open-source Chrome & Firefox WebExtension (Manifest V3) for [Vest Markets](ht
 
 > *註：同類工具 A 代表主流閉源瀏覽器跟單擴充，同類工具 B 代表常見收費／社群跟單腳本；下表僅以常見公開功能形態作一般參考，實際規格以各工具最新發佈為準。*
 
-| 功能項目 / Feature | **Vest Pro Toolkit**<br>(`v1.3.2-beta.1`) | 同類工具 A<br>*(閉源跟單擴充)* | 同類工具 B<br>*(收費／社群腳本)* |
+| 功能項目 / Feature | **Vest Pro Toolkit**<br>(`v1.3.3-beta.1`) | 同類工具 A<br>*(閉源跟單擴充)* | 同類工具 B<br>*(收費／社群腳本)* |
 |---|:---:|:---:|:---:|
 | 免費且 MIT 全開源（源碼公開可審計）<br>*Free & MIT Open Source* | **✓** | ✗ | ✗ |
 | 零遙測・零第三方伺服器・Token 僅留分頁 RAM<br>*Zero Telemetry / RAM-Only Token* | **✓** | 部分 | ✗ |
@@ -189,7 +189,7 @@ node tools/build-packages.mjs
 
 這會於 `dist/` 建立：
 - `dist/vest-pro-toolkit-firefox/`（已將 `manifest.firefox.json` 複製為 `manifest.json` 的乾淨插件資料夾）
-- `dist/vest-pro-toolkit-v1.3.2-beta.1-firefox.xpi`（Firefox 封裝檔）
+- `dist/vest-pro-toolkit-v1.3.3-beta.1-firefox.xpi`（Firefox 封裝檔）
 
 ### 方式一：標準版 Firefox 121+（載入暫用附加元件 / Load Temporary Add-on）
 1. 在 Firefox 網址列輸入 **`about:debugging#/runtime/this-firefox`** 並按 Enter。
@@ -199,7 +199,7 @@ node tools/build-packages.mjs
 
 ### 方式二：Firefox Developer Edition / Nightly（安裝 `.xpi` 檔）
 1. 於 `about:config` 將 `xpinstall.signatures.required` 設為 `false`（未簽署公測包所需）。
-2. 開啟 **`about:addons`** → 點擊右上角齒輪圖示 → **「從檔案安裝附加元件…（Install Add-on From File…）」** → 選取 **`dist/vest-pro-toolkit-v1.3.2-beta.1-firefox.xpi`**（或直接拖曳 `.xpi` 至視窗）。
+2. 開啟 **`about:addons`** → 點擊右上角齒輪圖示 → **「從檔案安裝附加元件…（Install Add-on From File…）」** → 選取 **`dist/vest-pro-toolkit-v1.3.3-beta.1-firefox.xpi`**（或直接拖曳 `.xpi` 至視窗）。
 
 > **Firefox 公告翻譯提示 / Note on Announcement Translation in Firefox:**
 > Firefox 並未內建 Chrome 的本機 `Translator` API；於 Firefox 開啟公告／新聞翻譯時，插件會自動提示並引導你於設定中切換為可選的 **Google Free** 或 **DeepL Free**（並於擴充功能彈出視窗點按授權可選網域權限）。

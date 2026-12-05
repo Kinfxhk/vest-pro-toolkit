@@ -147,6 +147,25 @@ export function validateTokenConstantTime(provided, expected) {
   return crypto.timingSafeEqual(a, b);
 }
 
+/**
+ * Allow WebSocket upgrades only when Origin is absent/empty (CLI/native clients)
+ * or strictly a localhost origin (http/https on localhost, 127.0.0.1, or [::1]).
+ * Prevents cross-site localhost WebSocket hijacking from arbitrary web pages.
+ */
+export function isAllowedWsOrigin(origin) {
+  if (origin === undefined || origin === null) return true;
+  const raw = String(origin).trim();
+  if (!raw) return true;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    const host = u.hostname.toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
+  } catch {
+    return false;
+  }
+}
+
 /** Extract token from ?token=... query string, x-vpt-mcp-token header, or Authorization: Bearer header. */
 export function extractRequestToken(req) {
   try {
@@ -330,6 +349,11 @@ export function createLocalWsBridgeServer({ port = DEFAULT_MCP_PORT, token = '',
   });
 
   server.on('upgrade', (req, socket) => {
+    if (!isAllowedWsOrigin(req.headers?.origin)) {
+      socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
     const providedToken = extractRequestToken(req);
     if (!validateTokenConstantTime(providedToken, token)) {
       socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');

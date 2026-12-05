@@ -1,9 +1,9 @@
 // Shared constants. No DOM / chrome.* access at module top level (unit-testable in Node).
 
 export const EXT_NAME = 'Vest Pro Toolkit';
-export const EXT_VERSION = '1.3.2';
-export const EXTENSION_VERSION = '1.3.2-beta.1';
-export const RELEASE_TAG = 'v1.3.2-beta.1';
+export const EXT_VERSION = '1.3.3';
+export const EXTENSION_VERSION = '1.3.3-beta.1';
+export const RELEASE_TAG = 'v1.3.3-beta.1';
 export const TERMS_VERSION = '1.0.0';
 export const SUPPORT_CODE = 'LQKINFX';
 export const GITHUB_REPO = 'Kinfxhk/vest-pro-toolkit';
