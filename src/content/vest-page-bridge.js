@@ -1028,8 +1028,21 @@
   let discoveryObserver = null;
   let discoveryChecks = 0;
   let lastRawMarks = null;
+  let marksCallbackSeq = 0;
+  let marksFallbackTimer = null;
   const trackedLines = new Set(); // bounded Set of line records
   const customExecutionShapes = [];
+
+  function clearMarksFallbackTimer() {
+    if (marksFallbackTimer !== null) {
+      clearTimeout(marksFallbackTimer);
+      marksFallbackTimer = null;
+    }
+  }
+
+  function isCustomArrowMarkerStyle(style) {
+    return style !== 'default_bs' && style !== 'hidden' && style !== 'mini_dot';
+  }
 
   function cvClamp(val, min, max, fallback) {
     const n = typeof val === 'number' ? val : Number(val);
@@ -1434,6 +1447,8 @@
   }
 
   function processMarksForCallback(rawMarks, onDataCallback) {
+    marksCallbackSeq += 1;
+    clearMarksFallbackTimer();
     const list = Array.isArray(rawMarks) ? rawMarks : [];
     lastRawMarks = list;
     const cfg = cvState.config;
@@ -1721,6 +1736,7 @@
   }
 
   function refreshChartMarkersNow() {
+    clearMarksFallbackTimer();
     const chart = getLiveChart();
     const cfg = cvState.config;
 
@@ -1745,37 +1761,79 @@
     }
 
     if (chart && typeof chart.refreshMarks === 'function') {
+      const seqBefore = marksCallbackSeq;
       try {
         chart.refreshMarks();
+        // Safety fallback: if TradingView throttles refreshMarks() without invoking getMarks callback,
+        // re-render from lastRawMarks after 350ms so custom arrow/glyph execution markers never vanish.
+        if (
+          marksCallbackSeq === seqBefore &&
+          Array.isArray(lastRawMarks) &&
+          lastRawMarks.length > 0 &&
+          isCustomArrowMarkerStyle(cfg.markerStyle)
+        ) {
+          marksFallbackTimer = setTimeout(() => {
+            marksFallbackTimer = null;
+            if (tornDown || !cvState.enabled) return;
+            if (marksCallbackSeq !== seqBefore) return;
+            const liveChart = getLiveChart();
+            const liveCfg = cvState.config;
+            if (
+              Array.isArray(lastRawMarks) &&
+              lastRawMarks.length > 0 &&
+              isCustomArrowMarkerStyle(liveCfg.markerStyle)
+            ) {
+              renderArrowExecutions(liveChart, lastRawMarks, liveCfg);
+            }
+          }, 350);
+        }
         return;
       } catch {
         /* fall through to cached marks */
       }
     }
 
-    if (Array.isArray(lastRawMarks)) {
-      if (
-        cfg.markerStyle !== 'default_bs' &&
-        cfg.markerStyle !== 'hidden' &&
-        cfg.markerStyle !== 'mini_dot'
-      ) {
-        renderArrowExecutions(chart, lastRawMarks, cfg);
-      }
+    if (Array.isArray(lastRawMarks) && isCustomArrowMarkerStyle(cfg.markerStyle)) {
+      renderArrowExecutions(chart, lastRawMarks, cfg);
     }
   }
 
   function onChartVisuals(event) {
     const detail = parseInboundEvent(event);
     if (!isValidNonce(detail)) return;
+    const prevEnabled = cvState.enabled === true;
+    const prevCfg = cvState.config || CV_DEFAULTS;
+    const nextEnabled = detail.enabled === true;
+    const nextCfg = cvNormalizeConfig(detail.config);
+
+    const linesChanged =
+      prevEnabled !== nextEnabled ||
+      prevCfg.positionOpacity !== nextCfg.positionOpacity ||
+      prevCfg.lineOpacity !== nextCfg.lineOpacity ||
+      prevCfg.positionPlacement !== nextCfg.positionPlacement;
+
+    const markersChanged =
+      prevEnabled !== nextEnabled ||
+      prevCfg.markerStyle !== nextCfg.markerStyle ||
+      prevCfg.showExecPrice !== nextCfg.showExecPrice ||
+      prevCfg.execPriceFontSize !== nextCfg.execPriceFontSize ||
+      prevCfg.execPriceBold !== nextCfg.execPriceBold ||
+      prevCfg.markerSize !== nextCfg.markerSize ||
+      prevCfg.markerOpacity !== nextCfg.markerOpacity ||
+      prevCfg.buyColor !== nextCfg.buyColor ||
+      prevCfg.sellColor !== nextCfg.sellColor;
+
+    if (!linesChanged && !markersChanged) return;
+
     cvState = {
-      enabled: detail.enabled === true,
-      config: cvNormalizeConfig(detail.config),
+      enabled: nextEnabled,
+      config: nextCfg,
     };
     if (!attachedChart || !attachedDatafeed) {
       startTvDiscovery();
     }
-    reapplyAllTrackedLines();
-    refreshChartMarkersNow();
+    if (linesChanged) reapplyAllTrackedLines();
+    if (markersChanged) refreshChartMarkersNow();
   }
 
   // ---- SPA navigation re-attach (popstate + history.pushState / replaceState) ----
@@ -1789,6 +1847,7 @@
     if (nextPath === lastObservedPath) return;
     lastObservedPath = nextPath;
     stopTvDiscovery();
+    clearMarksFallbackTimer();
     attachedWidget = null;
     attachedChart = null;
     attachedDatafeed = null;
@@ -1828,6 +1887,7 @@
 
     // Revert Chart Visuals cleanly
     stopTvDiscovery();
+    clearMarksFallbackTimer();
     cvState = { enabled: false, config: { ...CV_DEFAULTS } };
     reapplyAllTrackedLines();
     clearCustomExecutionShapes();

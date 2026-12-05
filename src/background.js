@@ -11,7 +11,12 @@ import {
 import { installGlobalErrorCapture, recordError } from './shared/error-log.js';
 import { refreshExchangeInfo, refreshEconCalendar, fetchOptInTranslationJson } from './shared/data-sources.js';
 import { loadSettings, isConsentValid } from './shared/settings.js';
-import { checkForUpdates, getCachedUpdateState, isUpdateNotifierEnabled } from './shared/update-checker.js';
+import {
+  checkForUpdates,
+  getCachedUpdateState,
+  isUpdateNotifierEnabled,
+  shouldShowUpdateBanner,
+} from './shared/update-checker.js';
 import { normalizeEvents, selectNotifiable, localizedEventName, formatLocalTime } from './shared/econ-calendar.js';
 import {
   normalizeTranslateEngine,
@@ -23,7 +28,9 @@ import {
   MAX_NEWS_BLOCK_CHARS,
 } from './shared/news-translate.js';
 
-installGlobalErrorCapture('background');
+if (typeof chrome !== 'undefined' && chrome.runtime?.id) {
+  installGlobalErrorCapture('background');
+}
 
 async function consentGiven() {
   try {
@@ -43,12 +50,51 @@ async function safe(label, fn) {
   }
 }
 
+export async function syncUpdateBadge(settingsArg, stateArg, actionApi) {
+  try {
+    const action = actionApi ?? globalThis.chrome?.action;
+    if (!action || typeof action.setBadgeText !== 'function') return false;
+    const settings = settingsArg !== undefined ? settingsArg : await loadSettings();
+    const state = stateArg !== undefined ? stateArg : await getCachedUpdateState();
+    const show = isConsentValid(settings) && shouldShowUpdateBanner(settings, state);
+    if (show) {
+      await action.setBadgeText({ text: 'NEW' });
+      if (typeof action.setBadgeBackgroundColor === 'function') {
+        try {
+          await action.setBadgeBackgroundColor({ color: '#f59e0b' });
+        } catch {
+          /* ignore */
+        }
+      }
+      if (typeof action.setBadgeTextColor === 'function') {
+        try {
+          await action.setBadgeTextColor({ color: '#0f172a' });
+        } catch {
+          /* ignore */
+        }
+      }
+      return true;
+    }
+    await action.setBadgeText({ text: '' });
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 async function maybeCheckUpdates({ force = false } = {}) {
   const settings = await loadSettings();
-  if (!isConsentValid(settings)) return { ok: false, error: 'consent_required' };
-  if (!isUpdateNotifierEnabled(settings)) return { ok: false, error: 'update_notifier_disabled' };
+  if (!isConsentValid(settings)) {
+    await syncUpdateBadge(settings, null);
+    return { ok: false, error: 'consent_required' };
+  }
+  if (!isUpdateNotifierEnabled(settings)) {
+    await syncUpdateBadge(settings, null);
+    return { ok: false, error: 'update_notifier_disabled' };
+  }
   const result = await checkForUpdates({ settings, force });
   const state = await getCachedUpdateState();
+  await syncUpdateBadge(settings, state);
   return { ok: true, state, ...result };
 }
 
@@ -62,7 +108,7 @@ async function refreshAll() {
 }
 
 async function ensureAlarms() {
-  if (!chrome.alarms?.get || !chrome.alarms?.create) return;
+  if (typeof chrome === 'undefined' || !chrome.alarms?.get || !chrome.alarms?.create) return;
   const wanted = [
     [ALARMS.exchangeInfo, REFRESH_MINUTES.exchangeInfo],
     [ALARMS.econCalendar, REFRESH_MINUTES.econCalendar],
@@ -71,7 +117,9 @@ async function ensureAlarms() {
   ];
   for (const [name, minutes] of wanted) {
     const existing = await chrome.alarms.get(name);
-    if (!existing) chrome.alarms.create(name, { delayInMinutes: minutes, periodInMinutes: minutes });
+    if (!existing || existing.periodInMinutes !== minutes) {
+      chrome.alarms.create(name, { delayInMinutes: minutes, periodInMinutes: minutes });
+    }
   }
 }
 
@@ -98,28 +146,42 @@ async function notifyUpcomingNews() {
   if (due.length) await chrome.storage.local.set({ [CACHE_KEYS.notifiedEvents]: notified });
 }
 
-chrome.runtime.onInstalled.addListener(async () => {
-  await ensureAlarms();
-  if (await consentGiven()) await refreshAll();
-});
+if (typeof chrome !== 'undefined') {
+  chrome.runtime?.onInstalled?.addListener(async () => {
+    await ensureAlarms();
+    if (await consentGiven()) await refreshAll();
+    await syncUpdateBadge();
+  });
 
-chrome.runtime.onStartup.addListener(async () => {
-  await ensureAlarms();
-  if (await consentGiven()) await refreshAll();
-});
+  chrome.runtime?.onStartup?.addListener(async () => {
+    await ensureAlarms();
+    if (await consentGiven()) await refreshAll();
+    await syncUpdateBadge();
+  });
 
-chrome.alarms.onAlarm.addListener(async (alarm) => {
-  if (alarm.name === ALARMS.notifyTick) return safe('notify', notifyUpcomingNews);
-  if (!(await consentGiven())) return;
-  if (alarm.name === ALARMS.exchangeInfo) await safe('exchangeInfo refresh', () => refreshExchangeInfo());
-  if (alarm.name === ALARMS.econCalendar) await safe('econ-calendar refresh', () => refreshEconCalendar());
-  if (alarm.name === ALARMS.updateCheck) await safe('update check', () => maybeCheckUpdates({ force: false }));
-});
+  chrome.alarms?.onAlarm?.addListener(async (alarm) => {
+    if (alarm.name === ALARMS.notifyTick) return safe('notify', notifyUpcomingNews);
+    if (!(await consentGiven())) return;
+    if (alarm.name === ALARMS.exchangeInfo) await safe('exchangeInfo refresh', () => refreshExchangeInfo());
+    if (alarm.name === ALARMS.econCalendar) await safe('econ-calendar refresh', () => refreshEconCalendar());
+    if (alarm.name === ALARMS.updateCheck) await safe('update check', () => maybeCheckUpdates({ force: false }));
+  });
 
-// Fetch as soon as consent is granted.
-chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && changes.termsAccepted?.newValue === true) refreshAll();
-});
+  // Fetch as soon as consent is granted & keep toolbar badge in sync with update/dismissal changes.
+  chrome.storage?.onChanged?.addListener((changes, area) => {
+    if (area !== 'local') return;
+    if (changes.termsAccepted?.newValue === true) void refreshAll();
+    if (
+      changes[CACHE_KEYS.updateState] ||
+      changes.dismissedUpdateVersion ||
+      changes.features ||
+      changes.termsAccepted ||
+      changes.termsVersion
+    ) {
+      void syncUpdateBadge();
+    }
+  });
+}
 
 async function handleTranslateNews(msg) {
   const settings = await loadSettings();
@@ -174,53 +236,63 @@ async function handleOpenDeviceWindow(msg) {
   };
 }
 
-chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  // Only our own extension pages / content scripts may message the service worker.
-  if (sender.id !== chrome.runtime.id) return false;
-  if (msg?.type === MSG.heartbeat) {
-    sendResponse({ ok: true, ts: Date.now() });
+if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    // Only our own extension pages / content scripts may message the service worker.
+    if (sender.id !== chrome.runtime.id) return false;
+    if (msg?.type === MSG.heartbeat) {
+      sendResponse({ ok: true, ts: Date.now() });
+      return false;
+    }
+    if (msg?.type === MSG.openDeviceWindow) {
+      handleOpenDeviceWindow(msg)
+        .then(sendResponse)
+        .catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
+      return true;
+    }
+    if (msg?.type === MSG.refresh) {
+      consentGiven()
+        .then(async (ok) => {
+          if (!ok) return sendResponse({ ok: false, error: 'consent_required' });
+          const res = await refreshAll();
+          sendResponse({ ok: res.exchangeInfo.ok && res.econCalendar.ok, ...res });
+        })
+        .catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
+      return true; // async response
+    }
+    if (msg?.type === MSG.translateNews) {
+      handleTranslateNews(msg)
+        .then(sendResponse)
+        .catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
+      return true;
+    }
+    if (msg?.type === MSG.checkUpdate) {
+      (async () => {
+        const settings = await loadSettings();
+        if (!isConsentValid(settings)) {
+          await syncUpdateBadge(settings, null);
+          return { ok: false, error: 'consent_required' };
+        }
+        if (!isUpdateNotifierEnabled(settings)) {
+          await syncUpdateBadge(settings, null);
+          return { ok: true, disabled: true, hasUpdate: false, latestTag: null, releaseUrl: null, state: null };
+        }
+        if (msg?.cachedOnly === true) {
+          const state = await getCachedUpdateState();
+          await syncUpdateBadge(settings, state);
+          return { ok: true, cached: true, state };
+        }
+        return maybeCheckUpdates({ force: msg?.force === true });
+      })()
+        .then(sendResponse)
+        .catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
+      return true;
+    }
     return false;
-  }
-  if (msg?.type === MSG.openDeviceWindow) {
-    handleOpenDeviceWindow(msg)
-      .then(sendResponse)
-      .catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
-    return true;
-  }
-  if (msg?.type === MSG.refresh) {
-    consentGiven()
-      .then(async (ok) => {
-        if (!ok) return sendResponse({ ok: false, error: 'consent_required' });
-        const res = await refreshAll();
-        sendResponse({ ok: res.exchangeInfo.ok && res.econCalendar.ok, ...res });
-      })
-      .catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
-    return true; // async response
-  }
-  if (msg?.type === MSG.translateNews) {
-    handleTranslateNews(msg)
-      .then(sendResponse)
-      .catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
-    return true;
-  }
-  if (msg?.type === MSG.checkUpdate) {
-    (async () => {
-      const settings = await loadSettings();
-      if (!isConsentValid(settings)) return { ok: false, error: 'consent_required' };
-      if (!isUpdateNotifierEnabled(settings)) {
-        return { ok: true, disabled: true, hasUpdate: false, latestTag: null, releaseUrl: null, state: null };
-      }
-      if (msg?.cachedOnly === true) {
-        const state = await getCachedUpdateState();
-        return { ok: true, cached: true, state };
-      }
-      return maybeCheckUpdates({ force: msg?.force === true });
-    })()
-      .then(sendResponse)
-      .catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
-    return true;
-  }
-  return false;
-});
+  });
+}
 
-ensureAlarms().catch(() => {});
+if (typeof chrome !== 'undefined') {
+  ensureAlarms().catch(() => {});
+  syncUpdateBadge().catch(() => {});
+}

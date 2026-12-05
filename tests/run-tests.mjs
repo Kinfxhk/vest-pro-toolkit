@@ -2846,13 +2846,13 @@ describe('update-checker: semver comparison, opt-outs, 12h cache & read-only inv
     assert.equal(area.mem.vpt_update_state.latestTag, 'v1.0.1');
     assert.equal(area.mem.vpt_update_state.hasUpdate, true);
 
-    // Within 12 hours -> uses cache without hitting GitHub again
+    // Within 3 hours -> uses cache without hitting GitHub again
     const resCached = await updateChecker.checkForUpdates({
       settings: enabledSettings,
       currentVersion: 'v1.0.0-beta.1',
       fetchImpl: recordingFetch,
       area,
-      now: () => 1_000_000 + 6 * 60 * 60 * 1000,
+      now: () => 1_000_000 + 2 * 60 * 60 * 1000,
     });
     assert.equal(fetchCalls, 1);
     assert.equal(resCached.hasUpdate, true);
@@ -2889,7 +2889,7 @@ describe('update-checker: semver comparison, opt-outs, 12h cache & read-only inv
     assert.match(code, /credentials:\s*['"]omit['"]/);
     assert.match(code, /method:\s*['"]GET['"]/);
     assert.ok(!/chrome\.downloads|browser\.downloads|downloads\.download|requestUpdateCheck|window\.open|tabs\.create|innerHTML|insertAdjacentHTML/i.test(code));
-    assert.equal(constants.REFRESH_MINUTES.updateCheck, 720);
+    assert.equal(constants.REFRESH_MINUTES.updateCheck, 180);
     assert.equal(constants.CACHE_KEYS.updateState, 'vpt_update_state');
     assert.equal(constants.MSG.checkUpdate, 'vpt:check-update');
 
@@ -8487,5 +8487,319 @@ describe('v1.3.2-beta.1: Rich Execution Marker Styles, Multi-Currency Reference 
     const ff = JSON.parse(readFileSync(join(ROOT, 'manifest.firefox.json'), 'utf8'));
     assert.deepEqual([...chromeManifest.host_permissions].sort(), expectedHosts);
     assert.deepEqual([...ff.host_permissions].sort(), expectedHosts);
+  });
+});
+
+// ====================================================================== Polish & Reliability Fixes (Chart Markers, Balance Settlement, Update Badge)
+describe('polish & reliability fixes: chart visuals diff guard, balance/PnL settlement & update badge', () => {
+  it('Fix 1 (bridge VM): onChartVisuals diffs lines vs markers, skips no-op / line-only marker clears, and recovers via 350ms throttled fallback', async () => {
+    const bridgeCode = readFileSync(join(ROOT, 'src/content/vest-page-bridge.js'), 'utf8');
+    const listeners = new Map();
+    const createdShapes = [];
+    const lineColorCalls = [];
+    let clearMarksCalls = 0;
+    let refreshMarksCalls = 0;
+    let throttleRefreshMarks = false;
+    let scheduledTimers = [];
+    let nextTimerId = 1;
+
+    const fakeLine = {
+      setLineColor(c) {
+        lineColorCalls.push(['setLineColor', c]);
+        return this;
+      },
+      setBodyBackgroundColor(c) {
+        lineColorCalls.push(['setBodyBackgroundColor', c]);
+        return this;
+      },
+      setLineLength() {
+        return this;
+      },
+      remove() {},
+    };
+    const fakeDatafeed = {
+      getBars() {},
+      getMarks(_sym, _from, _to, cb) {
+        cb([
+          { id: 'm1', time: 1730000000, label: 'B', text: 'Bought 1 BTC at $96,420' },
+          { id: 'm2', time: 1730000600, label: 'S', text: 'Sold 1 BTC at $96,800' },
+        ]);
+      },
+    };
+    const fakeChart = {
+      createPositionLine() {
+        return fakeLine;
+      },
+      createExecutionShape() {
+        const rec = { removed: false, arrowHeight: null };
+        const shape = {
+          setDirection() { return this; },
+          setTime() { return this; },
+          setPrice() { return this; },
+          setArrowColor() { return this; },
+          setTextColor() { return this; },
+          setFont() { return this; },
+          setText() { return this; },
+          setArrowHeight(v) { rec.arrowHeight = v; return this; },
+          setArrowSpacing() { return this; },
+          setTooltip() { return this; },
+          remove() { rec.removed = true; },
+        };
+        createdShapes.push(rec);
+        return shape;
+      },
+      clearMarks() {
+        clearMarksCalls += 1;
+      },
+      refreshMarks() {
+        refreshMarksCalls += 1;
+        if (!throttleRefreshMarks) {
+          fakeDatafeed.getMarks({}, 0, 9999999999, () => {}, '15');
+        }
+      },
+    };
+    const fakeWidget = { activeChart: () => fakeChart, _options: { datafeed: fakeDatafeed } };
+
+    const nonce = 'test-nonce-diff-guard';
+    const sandbox = {
+      window: null,
+      document: {
+        documentElement: { dataset: {} },
+        currentScript: { dataset: { vptNonce: nonce }, removeAttribute() {} },
+        querySelector: () => null,
+        querySelectorAll: () => [],
+      },
+      CustomEvent: class CustomEvent {
+        constructor(type, init) {
+          this.type = type;
+          this.detail = init?.detail;
+        }
+      },
+      URL,
+      setTimeout(fn, ms) {
+        const id = nextTimerId++;
+        scheduledTimers.push({ id, fn, ms, cleared: false });
+        return id;
+      },
+      clearTimeout(id) {
+        for (const t of scheduledTimers) {
+          if (t.id === id) t.cleared = true;
+        }
+      },
+      setInterval: () => 1,
+      clearInterval: () => {},
+      Promise,
+    };
+    sandbox.window = {
+      location: { origin: 'https://next.vestmarkets.com', pathname: '/trade/BTC-PERP' },
+      history: { pushState() {}, replaceState() {} },
+      tvWidget: fakeWidget,
+      addEventListener(name, fn) {
+        if (!listeners.has(name)) listeners.set(name, []);
+        listeners.get(name).push(fn);
+      },
+      removeEventListener() {},
+      dispatchEvent() {},
+    };
+    vm.runInNewContext(bridgeCode, sandbox);
+
+    const emitVisuals = (enabled, config) => {
+      const ev = new sandbox.CustomEvent('vpt:chart-visuals', {
+        detail: JSON.stringify({ nonce, enabled, config }),
+      });
+      for (const fn of listeners.get('vpt:chart-visuals') || []) fn(ev);
+    };
+
+    // 1. Initial enable renders markers and tracks a position line
+    const baseCfg = {
+      markerStyle: 'arrow_price',
+      markerSize: 12,
+      showExecPrice: true,
+      execPriceFontSize: 11,
+      execPriceBold: true,
+      markerOpacity: 0.85,
+      buyColor: '#22c55e',
+      sellColor: '#f43f5e',
+      positionOpacity: 0.45,
+      lineOpacity: 0.55,
+      positionPlacement: 'left',
+    };
+    emitVisuals(true, baseCfg);
+    const posLine = fakeChart.createPositionLine();
+    posLine.setLineColor('#22c55e');
+    const clearAfterInit = clearMarksCalls;
+    const refreshAfterInit = refreshMarksCalls;
+    const shapesAfterInit = createdShapes.filter((s) => !s.removed).length;
+    assert.equal(shapesAfterInit, 2);
+
+    // 2. Identical payload -> complete no-op (no marker clear, no line reapply)
+    const lineCallsBeforeNoop = lineColorCalls.length;
+    emitVisuals(true, { ...baseCfg });
+    assert.equal(clearMarksCalls, clearAfterInit);
+    assert.equal(refreshMarksCalls, refreshAfterInit);
+    assert.equal(lineColorCalls.length, lineCallsBeforeNoop);
+    assert.equal(createdShapes.filter((s) => !s.removed).length, 2);
+
+    // 3. Changing ONLY lineOpacity -> reapplies tracked lines WITHOUT clearing or blinking markers
+    emitVisuals(true, { ...baseCfg, lineOpacity: 0.3 });
+    assert.equal(clearMarksCalls, clearAfterInit);
+    assert.equal(refreshMarksCalls, refreshAfterInit);
+    assert.equal(createdShapes.filter((s) => !s.removed).length, 2);
+    assert.equal(lineColorCalls.at(-1)[1], 'rgba(34, 197, 94, 0.3)');
+
+    // 4. Changing markerSize while TradingView throttles refreshMarks() -> 350ms fallback restores shapes from lastRawMarks
+    throttleRefreshMarks = true;
+    scheduledTimers = [];
+    emitVisuals(true, { ...baseCfg, lineOpacity: 0.3, markerSize: 18 });
+    assert.equal(clearMarksCalls, clearAfterInit + 1);
+    assert.equal(refreshMarksCalls, refreshAfterInit + 1);
+    // Immediately after throttled refreshMarks, shapes were cleared and a single 350ms fallback timer is pending
+    assert.equal(createdShapes.filter((s) => !s.removed).length, 0);
+    const fallbackTimer = scheduledTimers.find((t) => !t.cleared && t.ms === 350);
+    assert.ok(fallbackTimer, 'expected 350ms fallback timer when refreshMarks is throttled');
+    fallbackTimer.fn();
+    const restored = createdShapes.filter((s) => !s.removed);
+    assert.equal(restored.length, 2);
+    assert.equal(restored[0].arrowHeight, 18);
+  });
+
+  it('Fix 1 (main.js): syncChartVisuals caches lastChartVisualsPayloadKey and skips dispatch on unrelated settings toggles', () => {
+    const mainSrc = readFileSync(join(ROOT, 'src/content/main.js'), 'utf8');
+    assert.match(mainSrc, /let\s+lastChartVisualsPayloadKey\s*=\s*['"]['"]/);
+    assert.match(mainSrc, /const\s+payloadKey\s*=\s*JSON\.stringify\(\{\s*enabled,\s*config\s*\}\)/);
+    assert.match(mainSrc, /if\s*\(\s*!forceDisable\s*&&\s*payloadKey\s*===\s*lastChartVisualsPayloadKey\s*\)\s*return/);
+    // Resets cache on bridge ready, bridge re-inject, and teardown
+    assert.ok(
+      (mainSrc.match(/lastChartVisualsPayloadKey\s*=\s*['"]['"]/g) || []).length >= 4,
+      'expected lastChartVisualsPayloadKey reset on init, bridge ready, re-inject, and teardown',
+    );
+  });
+
+  it('Fix 2: normalizeVestAccountsAndPositions includes optional openOrdersCollateral and copy-monitor polls balances after positions + 2-stage settlement re-verify', () => {
+    const accountsFixture = {
+      accounts: [{ id: 'acc-1', initial_capital: '500.00', attempt_index: 0 }],
+    };
+    const positionsFixture = {
+      positions: [
+        { positionId: 'p1', accountId: 'acc-1', symbol: 'BTC-PERP', side: 'long', quantity: '0.01', openPrice: '50000', collateral: '40.00' },
+      ],
+    };
+    // Vest /v3/accounts returns available amount = 500 - 40 (position) - 25 (open limit order) = 435
+    const balancesFixture = {
+      accounts: [{ account_id: 'acc-1', amount: '435.00' }],
+    };
+
+    // 1. Without openOrdersCollateral (backward-compatible default)
+    const withoutOrders = vestLiveAdapter.normalizeVestAccountsAndPositions(
+      accountsFixture,
+      positionsFixture,
+      {},
+      { livePricesBySymbol: { 'BTC-PERP': 50000 }, balancesResp: balancesFixture },
+    );
+    near(withoutOrders[0].balanceUsd, 475);
+
+    // 2. With openOrdersCollateral as { [accountId]: number }
+    const withMap = vestLiveAdapter.normalizeVestAccountsAndPositions(
+      accountsFixture,
+      positionsFixture,
+      {},
+      { livePricesBySymbol: { 'BTC-PERP': 50000 }, balancesResp: balancesFixture, openOrdersCollateral: { 'acc-1': 25 } },
+    );
+    near(withMap[0].balanceUsd, 500);
+    near(withMap[0].realizedPnlUsd, 0);
+
+    // 3. With openOrdersCollateral as raw Vest open orders array (ignores reduceOnly TP/SL orders)
+    const withOrdersArr = vestLiveAdapter.normalizeVestAccountsAndPositions(
+      accountsFixture,
+      positionsFixture,
+      {},
+      {
+        livePricesBySymbol: { 'BTC-PERP': 50000 },
+        balancesResp: balancesFixture,
+        openOrdersCollateral: [
+          { accountId: 'acc-1', collateral: '25.00', reduceOnly: false },
+          { accountId: 'acc-1', collateral: '999.00', reduceOnly: true },
+        ],
+      },
+    );
+    near(withOrdersArr[0].balanceUsd, 500);
+    near(withOrdersArr[0].realizedPnlUsd, 0);
+
+    // 4. Verify copy-monitor.js fetches balances AFTER fetchAllAccountsPositions and schedules 1200ms + 3000ms settlement re-verify
+    const cmSrc = readFileSync(join(ROOT, 'src/content/copy-monitor.js'), 'utf8');
+    const pollFnIdx = cmSrc.indexOf('async function pollLiveData()');
+    assert.ok(pollFnIdx >= 0);
+    const pollSlice = cmSrc.slice(pollFnIdx, pollFnIdx + 3200);
+    const acctIdx = pollSlice.indexOf('fetchActiveAccounts');
+    const posIdx = pollSlice.indexOf('fetchAllAccountsPositions');
+    const balIdx = pollSlice.indexOf('fetchAccountBalances');
+    assert.ok(acctIdx > 0 && posIdx > acctIdx && balIdx > posIdx, 'expected fetchActiveAccounts -> fetchAllAccountsPositions -> fetchAccountBalances order');
+    assert.match(cmSrc, /POST_CLOSE_POLL_DELAY_MS\s*=\s*1200/);
+    assert.match(cmSrc, /POST_CLOSE_REVERIFY_DELAY_MS\s*=\s*3000/);
+    assert.match(cmSrc, /function\s+schedulePostClosePoll\s*\(/);
+    assert.match(cmSrc, /clearTimeout\(postCloseReverifyTimer\)/);
+  });
+
+  it('Fix 3: 3h updateCheck interval (180m), background.js syncUpdateBadge sets NEW / clears "", and capsule update pill pulses without innerHTML', async () => {
+    assert.equal(constants.REFRESH_MINUTES.updateCheck, 180);
+    assert.equal(updateChecker.UPDATE_CHECK_INTERVAL_MS, 180 * 60 * 1000);
+
+    const bgMod = await src('background.js');
+    assert.equal(typeof bgMod.syncUpdateBadge, 'function');
+
+    const calls = [];
+    const mockAction = {
+      async setBadgeText(arg) { calls.push(['text', arg.text]); },
+      async setBadgeBackgroundColor(arg) { calls.push(['bg', arg.color]); },
+      async setBadgeTextColor(arg) { calls.push(['fg', arg.color]); },
+    };
+    const consentedSettings = settingsMod.mergeSettings({
+      ...settingsMod.buildConsentRecord({ locale: 'zh-HK' }),
+      features: { updateNotifier: true },
+    });
+    const newerState = { hasUpdate: true, latestTag: 'v9.9.9' };
+
+    // 1. Update available -> sets 'NEW' with amber background and dark text
+    const shown = await bgMod.syncUpdateBadge(consentedSettings, newerState, mockAction);
+    assert.equal(shown, true);
+    assert.deepEqual(calls, [
+      ['text', 'NEW'],
+      ['bg', '#f59e0b'],
+      ['fg', '#0f172a'],
+    ]);
+
+    // 2. Dismissed version -> clears badge text to ''
+    calls.length = 0;
+    const dismissedSettings = settingsMod.mergeSettings({ ...consentedSettings, dismissedUpdateVersion: 'v9.9.9' });
+    const shownAfterDismiss = await bgMod.syncUpdateBadge(dismissedSettings, newerState, mockAction);
+    assert.equal(shownAfterDismiss, false);
+    assert.deepEqual(calls, [['text', '']]);
+
+    // 3. Up-to-date (same or older version) -> clears badge text to ''
+    calls.length = 0;
+    const upToDate = await bgMod.syncUpdateBadge(consentedSettings, { hasUpdate: true, latestTag: constants.RELEASE_TAG }, mockAction);
+    assert.equal(upToDate, false);
+    assert.deepEqual(calls, [['text', '']]);
+
+    // 4. Disabled notifier or missing consent -> clears badge text to ''
+    calls.length = 0;
+    const disabledSettings = settingsMod.mergeSettings({ ...consentedSettings, features: { updateNotifier: false } });
+    assert.equal(await bgMod.syncUpdateBadge(disabledSettings, newerState, mockAction), false);
+    assert.deepEqual(calls, [['text', '']]);
+
+    // 5. Missing/throwing chrome.action never throws
+    const throwingAction = {
+      setBadgeText() { throw new Error('unsupported'); },
+    };
+    assert.equal(await bgMod.syncUpdateBadge(consentedSettings, newerState, throwingAction), false);
+
+    // 6. risk-panel.js & styles.css render subtle pulsing amber update pill with zero innerHTML
+    const rpSrc = readFileSync(join(ROOT, 'src/content/risk-panel.js'), 'utf8');
+    const cssSrc = readFileSync(join(ROOT, 'src/content/styles.css'), 'utf8');
+    assert.match(rpSrc, /vpt-capsule-update-dot/);
+    assert.match(rpSrc, /vpt-capsule-update-active/);
+    assert.doesNotMatch(rpSrc, /\.innerHTML\s*=/);
+    assert.match(cssSrc, /@keyframes\s+vpt-update-pulse/);
+    assert.match(cssSrc, /\.vpt-capsule-update-dot/);
   });
 });

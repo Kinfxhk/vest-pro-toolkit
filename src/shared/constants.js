@@ -79,7 +79,7 @@ export const MAX_FOLLOWERS = 30;
 export const REFRESH_MINUTES = Object.freeze({
   exchangeInfo: 60,
   econCalendar: 360,
-  updateCheck: 720,
+  updateCheck: 180,
 });
 
 export const CACHE_KEYS = Object.freeze({

@@ -206,7 +206,18 @@ export function createHud({
     }
     if (capsuleUpdateEl) {
       const showUpdate = shouldShowUpdateBanner(ctx.settings, ctx.updateState);
-      capsuleUpdateEl.textContent = showUpdate ? tr('update.badge', { version: ctx.updateState.latestTag }) : '';
+      capsuleUpdateEl.textContent = '';
+      capsuleUpdateEl.classList.toggle('vpt-capsule-update-active', showUpdate);
+      if (showUpdate) {
+        const badgeText = tr('update.badge', { version: ctx.updateState.latestTag });
+        capsuleUpdateEl.title = tr('update.available', { version: ctx.updateState.latestTag });
+        capsuleUpdateEl.append(
+          h('span', { class: 'vpt-capsule-update-dot', 'aria-hidden': 'true' }),
+          h('span', { class: 'vpt-capsule-update-text' }, badgeText),
+        );
+      } else {
+        capsuleUpdateEl.removeAttribute?.('title');
+      }
     }
     if (capsuleDetachBtn) {
       capsuleDetachBtn.style.display = dockState.linked ? 'inline-flex' : 'none';

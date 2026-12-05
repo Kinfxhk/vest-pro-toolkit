@@ -63,6 +63,7 @@ export function createController() {
   let pill = null;
   let requestedRefresh = false;
   let lastNewsTranslateKey = '';
+  let lastChartVisualsPayloadKey = '';
   let bridgeReady = false;
   let hasVestSession = false;
   let liveAdapter = null;
@@ -168,7 +169,10 @@ export function createController() {
     if (!ensureContextOrTeardown() && !forceDisable) return;
     const enabled = !forceDisable && !!settings && isFeatureActive(settings, 'chartVisuals');
     const config = normalizeChartVisuals(settings?.chartVisuals || DEFAULT_CHART_VISUALS);
-    dispatchBridgeCommand('vpt:chart-visuals', { enabled, config });
+    const payloadKey = JSON.stringify({ enabled, config });
+    if (!forceDisable && payloadKey === lastChartVisualsPayloadKey) return;
+    const dispatched = dispatchBridgeCommand('vpt:chart-visuals', { enabled, config });
+    lastChartVisualsPayloadKey = forceDisable ? '' : dispatched ? payloadKey : '';
   }
 
   async function refreshBridgeStatus() {
@@ -206,6 +210,7 @@ export function createController() {
     if (!ensureContextOrTeardown()) return;
     const detail = parseBridgePayload(event?.detail);
     if (!detail || detail.ready !== true) return;
+    lastChartVisualsPayloadKey = '';
     syncChartVisuals();
     f.accountLock?.syncBridge?.();
   }
@@ -353,6 +358,7 @@ export function createController() {
       bridgeReady = injectVestPageBridge();
       cachedBridgeStatus.injected = bridgeReady;
       liveAdapter = createVestLiveAdapter();
+      lastChartVisualsPayloadKey = '';
     }
     if (!bridgeListenersAttached && typeof globalThis.window?.addEventListener === 'function') {
       globalThis.window.addEventListener('vpt:session-state', onSessionState);
@@ -401,6 +407,7 @@ export function createController() {
     if (!contextInvalidated) {
       syncChartVisuals(true);
     }
+    lastChartVisualsPayloadKey = '';
     clearDocumentTheme();
     f.translator = f.newsTranslator = f.coupon = f.redFolder = f.hud = f.copyMonitor = f.accountLock = f.keepAwake = f.mcpBridge = null;
     lastNewsTranslateKey = '';

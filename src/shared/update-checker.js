@@ -193,7 +193,7 @@ export async function getCachedUpdateState(area = defaultArea()) {
  * Perform a strictly read-only, cookie-less GET check against GitHub Releases.
  * - NEVER downloads files, NEVER auto-updates, NEVER opens tabs.
  * - NEVER sends any request if settings.features.updateNotifier === false (or termsAccepted === false).
- * - Respects the 12-hour cache window unless force === true.
+ * - Respects the 3-hour cache window unless force === true.
  * - Returns { hasUpdate, latestTag, releaseUrl, publishedAt, summary }.
  */
 export async function checkForUpdates({
@@ -219,7 +219,7 @@ export async function checkForUpdates({
     if (!isUpdateNotifierEnabled(settings)) return empty;
   }
 
-  // Throttle to at most once every 12 hours unless force === true.
+  // Throttle to at most once every 3 hours unless force === true.
   const nowMs = now();
   if (!force && area?.get) {
     const cached = await getCachedUpdateState(area);

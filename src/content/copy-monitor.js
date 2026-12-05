@@ -43,6 +43,7 @@ import { readVestActiveAccountFromStorage } from './account-lock.js';
 import {
   normalizeVestAccountsAndPositions,
   fetchAllAccountsPositions,
+  fetchAllAccountsOpenOrders,
   parseVestTitlePrice,
   extractTickerPrices,
 } from './vest-live-adapter.js';
@@ -51,6 +52,7 @@ const DRAG_THRESHOLD_PX = 4;
 const CONFIRM_TIMEOUT_MS = 4000;
 const MAX_POLL_BACKOFF_MS = 30000;
 const POST_CLOSE_POLL_DELAY_MS = 1200;
+const POST_CLOSE_REVERIFY_DELAY_MS = 3000;
 const TICKER_CACHE_TTL_MS = 15000;
 const WATCHDOG_INTERVAL_MS = 15000;
 const STUCK_POLL_THRESHOLD_MS = 25000;
@@ -673,6 +675,7 @@ export function createCopyMonitor({
   let liveConnected = false;
   let pollTimer = null;
   let postClosePollTimer = null;
+  let postCloseReverifyTimer = null;
   let watchdogTimer = null;
   let pollInFlight = false;
   let pollStartedAt = 0;
@@ -779,6 +782,30 @@ export function createCopyMonitor({
   function clearPostClosePoll() {
     if (postClosePollTimer) clearTimeout(postClosePollTimer);
     postClosePollTimer = null;
+    if (postCloseReverifyTimer) clearTimeout(postCloseReverifyTimer);
+    postCloseReverifyTimer = null;
+  }
+
+  function schedulePostClosePoll() {
+    stopPolling();
+    clearPostClosePoll();
+    if (!root || !isLiveRequested() || !liveAdapter) return;
+    postClosePollTimer = setTimeout(() => {
+      postClosePollTimer = null;
+      if (!root || !isLiveRequested() || !liveAdapter || globalThis.document?.hidden) return;
+      stopPolling();
+      void pollLiveData();
+    }, POST_CLOSE_POLL_DELAY_MS);
+    postCloseReverifyTimer = setTimeout(() => {
+      postCloseReverifyTimer = null;
+      if (!root || !isLiveRequested() || !liveAdapter || globalThis.document?.hidden) return;
+      if (pollInFlight) {
+        scheduleNextPoll(500);
+        return;
+      }
+      stopPolling();
+      void pollLiveData();
+    }, POST_CLOSE_REVERIFY_DELAY_MS);
   }
 
   function startWatchdog() {
@@ -862,12 +889,7 @@ export function createCopyMonitor({
     pollInFlight = true;
     pollStartedAt = Date.now();
     try {
-      const [acctRes, balancesRes] = await Promise.all([
-        liveAdapter.fetchActiveAccounts(),
-        typeof liveAdapter.fetchAccountBalances === 'function'
-          ? liveAdapter.fetchAccountBalances().catch(() => null)
-          : Promise.resolve(null),
-      ]);
+      const acctRes = await liveAdapter.fetchActiveAccounts();
       if (activePollId !== myPollId) return;
 
       if (acctRes?.status === 401 || acctRes?.error === 'NO_VEST_SESSION') {
@@ -901,11 +923,24 @@ export function createCopyMonitor({
       const now = Date.now();
       const shouldRefreshTicker =
         typeof liveAdapter.fetchTicker24hr === 'function' && now - lastTickerFetchAt >= TICKER_CACHE_TTL_MS;
+      const openOrdersPromise =
+        typeof liveAdapter.fetchOpenOrders === 'function' || typeof liveAdapter.fetchOpenedOrders === 'function'
+          ? fetchAllAccountsOpenOrders(liveAdapter, acctRes.data, { maxAccounts: MAX_FOLLOWERS + 1 }).catch(() => [])
+          : Promise.resolve([]);
 
-      const [mergedPositions, tickerRes] = await Promise.all([
+      const [mergedPositions, openOrders, tickerRes] = await Promise.all([
         fetchAllAccountsPositions(liveAdapter, acctRes.data, { maxAccounts: MAX_FOLLOWERS + 1 }),
+        openOrdersPromise,
         shouldRefreshTicker ? liveAdapter.fetchTicker24hr().catch(() => null) : Promise.resolve(null),
       ]);
+      if (activePollId !== myPollId) return;
+
+      // Immediately fetch fresh /v3/accounts balances right after positions & open orders settle
+      // so available `amount` and locked `collateral` are captured tightly together without open/close spikes.
+      const balancesRes =
+        typeof liveAdapter.fetchAccountBalances === 'function'
+          ? await liveAdapter.fetchAccountBalances().catch(() => null)
+          : null;
       if (activePollId !== myPollId) return;
 
       if (tickerRes?.ok && tickerRes.data) {
@@ -927,6 +962,7 @@ export function createCopyMonitor({
           livePricesBySymbol,
           activeAccountId,
           balancesResp: balancesRes?.ok ? balancesRes.data : null,
+          openOrdersCollateral: openOrders,
         },
       );
       if (normalized.length > 0) {
@@ -948,6 +984,7 @@ export function createCopyMonitor({
                 livePricesBySymbol,
                 activeAccountId,
                 balancesResp: balancesRes?.ok ? balancesRes.data : null,
+                openOrdersCollateral: openOrders,
               },
             );
           }
@@ -1371,20 +1408,15 @@ export function createCopyMonitor({
       } else if (action.type === 'flatten_all') {
         showToast({ message: tr('cm.toast.flattenedLive', { n: okCount }), tone: 'success', timeoutMs: 4000 });
       }
-      // Optimistically reflect state then re-poll authoritative Vest positions & server balances
+      // Optimistically reflect state then run two-stage settlement re-verify (1200ms + 3000ms)
+      // after BE / Close / Flatten actions so Vest's backend settlement never leaves a stale balance.
       const res = applyAccountAction(currentAccounts, action);
       setActiveAccounts(res.accounts);
       render();
-      if (action.type === 'close' || action.type === 'flatten_all') {
-        stopPolling();
-        clearPostClosePoll();
-        postClosePollTimer = setTimeout(() => {
-          postClosePollTimer = null;
-          void pollLiveData();
-        }, POST_CLOSE_POLL_DELAY_MS);
-      } else {
+      if (action.type === 'be' || action.type === 'all_be') {
         void pollLiveData();
       }
+      schedulePostClosePoll();
     } else if (lastErr) {
       showToast({ message: tr('cm.toast.actionFailed', { error: lastErr }), timeoutMs: 4000 });
     }

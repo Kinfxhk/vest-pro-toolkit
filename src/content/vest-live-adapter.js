@@ -952,6 +952,125 @@ export async function fetchAllAccountsPositions(
 }
 
 /**
+ * Fetch opened (pending limit) orders across up to `maxAccounts` active Vest accounts with bounded concurrency,
+ * tagging every returned order with its originating `accountId`. Gracefully degrades to `[]` if unavailable.
+ */
+export async function fetchAllAccountsOpenOrders(
+  liveAdapter,
+  accountsResp,
+  { maxAccounts = MAX_FOLLOWERS + 1, concurrency = 6 } = {},
+) {
+  const fetchFn =
+    typeof liveAdapter?.fetchOpenOrders === 'function'
+      ? (id) => liveAdapter.fetchOpenOrders(id)
+      : typeof liveAdapter?.fetchOpenedOrders === 'function'
+        ? (id) => liveAdapter.fetchOpenedOrders(id)
+        : null;
+  if (!fetchFn) return [];
+  const rawAccounts = unwrapArray(accountsResp, ['accounts', 'items', 'results']);
+  const seen = new Set();
+  const accountIds = [];
+  for (const acc of rawAccounts) {
+    if (!acc || typeof acc !== 'object') continue;
+    const id = String(acc.accountId ?? acc.id ?? acc.account_id ?? '').trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    accountIds.push(id);
+    if (accountIds.length >= maxAccounts) break;
+  }
+
+  if (accountIds.length === 0) {
+    try {
+      const res = await fetchFn();
+      return res?.ok && res.data ? unwrapArray(res.data, ['orders', 'items', 'results']) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  const settled = await mapWithConcurrency(accountIds, concurrency, async (id) => {
+    try {
+      const value = await fetchFn(id);
+      return { status: 'fulfilled', value };
+    } catch (reason) {
+      return { status: 'rejected', reason };
+    }
+  });
+  const merged = [];
+  settled.forEach((entry, idx) => {
+    if (entry.status !== 'fulfilled') return;
+    const res = entry.value;
+    if (!res?.ok || !res.data) return;
+    const list = unwrapArray(res.data, ['orders', 'items', 'results']);
+    const fallbackAccountId = accountIds[idx];
+    for (const o of list) {
+      if (!o || typeof o !== 'object') continue;
+      const taggedAccId = o.accountId ?? o.account_id ?? o.capitalAccountId ?? fallbackAccountId;
+      merged.push({
+        ...o,
+        accountId: String(taggedAccId || fallbackAccountId),
+      });
+    }
+  });
+  return merged;
+}
+
+/**
+ * Normalize optional open-orders collateral input into a `Map<accountId, number>` of locked margin USD.
+ * Accepts a Map, `{ [accountId]: number }`, an array of order objects, or a `{ orders: [...] }` payload.
+ * Reduce-only orders are ignored so TP/SL orders never inflate locked collateral.
+ */
+export function extractOpenOrdersCollateral(openOrdersInput, defaultAccountId = '') {
+  const byAccount = new Map();
+  if (!openOrdersInput) return byAccount;
+  if (openOrdersInput instanceof Map) {
+    for (const [k, v] of openOrdersInput.entries()) {
+      const id = String(k ?? '').trim();
+      const c = toNum(v);
+      if (id && Number.isFinite(c) && c > 0) {
+        byAccount.set(id, (byAccount.get(id) || 0) + c);
+      }
+    }
+    return byAccount;
+  }
+  const ordersList = Array.isArray(openOrdersInput)
+    ? openOrdersInput
+    : openOrdersInput &&
+        typeof openOrdersInput === 'object' &&
+        (Array.isArray(openOrdersInput.orders) ||
+          Array.isArray(openOrdersInput.items) ||
+          Array.isArray(openOrdersInput.results) ||
+          Array.isArray(openOrdersInput.data))
+      ? unwrapArray(openOrdersInput, ['orders', 'items', 'results'])
+      : null;
+
+  if (ordersList !== null) {
+    for (const o of ordersList) {
+      if (!o || typeof o !== 'object') continue;
+      if (o.reduceOnly === true || o.reduce_only === true) continue;
+      const accId = String(o.accountId ?? o.account_id ?? o.capitalAccountId ?? defaultAccountId ?? '').trim();
+      if (!accId) continue;
+      const c = toNum(o.collateral ?? o.initialMargin ?? o.initial_margin ?? o.margin ?? o.lockedCollateral);
+      if (Number.isFinite(c) && c > 0) {
+        byAccount.set(accId, (byAccount.get(accId) || 0) + c);
+      }
+    }
+    return byAccount;
+  }
+
+  if (typeof openOrdersInput === 'object') {
+    for (const [k, v] of Object.entries(openOrdersInput)) {
+      const id = String(k ?? '').trim();
+      const c = toNum(v);
+      if (id && Number.isFinite(c) && c > 0) {
+        byAccount.set(id, (byAccount.get(id) || 0) + c);
+      }
+    }
+  }
+  return byAccount;
+}
+
+/**
  * Build a Trade Copier settings patch from real Vest `/v3/capital/accounts/active` accounts:
  * sets the current active account as Master and populates all other accounts as Followers.
  */
@@ -1059,12 +1178,14 @@ export function normalizeVestAccountsAndPositions(
   let livePricesBySymbol = null;
   let activeAccountId = typeof copierSettings?.activeAccountId === 'string' ? copierSettings.activeAccountId.trim() : '';
   let balancesResp = null;
+  let openOrdersCollateral = null;
   if (livePricesOrOpts && typeof livePricesOrOpts === 'object') {
     const looksLikeOptions =
       !(livePricesOrOpts instanceof Map) &&
       ('livePricesBySymbol' in livePricesOrOpts ||
         'activeAccountId' in livePricesOrOpts ||
-        'balancesResp' in livePricesOrOpts);
+        'balancesResp' in livePricesOrOpts ||
+        'openOrdersCollateral' in livePricesOrOpts);
     if (looksLikeOptions) {
       livePricesBySymbol = livePricesOrOpts.livePricesBySymbol || null;
       if (typeof livePricesOrOpts.activeAccountId === 'string' && livePricesOrOpts.activeAccountId.trim()) {
@@ -1072,6 +1193,9 @@ export function normalizeVestAccountsAndPositions(
       }
       if (livePricesOrOpts.balancesResp !== undefined) {
         balancesResp = livePricesOrOpts.balancesResp;
+      }
+      if (livePricesOrOpts.openOrdersCollateral !== undefined) {
+        openOrdersCollateral = livePricesOrOpts.openOrdersCollateral;
       }
     } else {
       livePricesBySymbol = livePricesOrOpts;
@@ -1084,6 +1208,9 @@ export function normalizeVestAccountsAndPositions(
     }
     if (extraOpts.balancesResp !== undefined) {
       balancesResp = extraOpts.balancesResp;
+    }
+    if (extraOpts.openOrdersCollateral !== undefined) {
+      openOrdersCollateral = extraOpts.openOrdersCollateral;
     }
   }
 
@@ -1116,6 +1243,8 @@ export function normalizeVestAccountsAndPositions(
     if (!posByAccount.has(accId)) posByAccount.set(accId, []);
     posByAccount.get(accId).push(p);
   }
+
+  const openOrdersCollateralByAccount = extractOpenOrdersCollateral(openOrdersCollateral, effectiveMasterId);
 
   const out = [];
 
@@ -1184,13 +1313,14 @@ export function normalizeVestAccountsAndPositions(
         ? toNum(balRec.collateral)
         : 0;
     const balCollateralNum = Number.isFinite(rawCollateral) && rawCollateral > 0 ? rawCollateral : 0;
-    // Vest `/v3/accounts` returns available `amount` (with open position `collateral` deducted).
-    // Sum open positions' `collateral` when `balRec.collateral` is absent so margin lock is never miscounted as realized loss!
+    // Vest `/v3/accounts` returns available `amount` (with open position & limit order `collateral` deducted).
+    // Sum open positions' + open limit orders' `collateral` when `balRec.collateral` is absent so margin lock is never miscounted as realized loss!
     const positionsCollateralNum = positions.reduce((sum, p) => {
       const c = toNum(p?.collateral ?? p?.initialMargin ?? p?.margin);
       return sum + (Number.isFinite(c) && c > 0 ? c : 0);
     }, 0);
-    const collateralNum = balCollateralNum > 0 ? balCollateralNum : positionsCollateralNum;
+    const openOrdersCollatNum = openOrdersCollateralByAccount.get(accountId) || 0;
+    const collateralNum = balCollateralNum > 0 ? balCollateralNum : positionsCollateralNum + openOrdersCollatNum;
     const accFallbackBal = toNum(acc.amount ?? acc.balance ?? acc.availableBalance ?? acc.walletBalance);
     const rawBalanceUsd = hasServerBalance
       ? serverBalNum + collateralNum
