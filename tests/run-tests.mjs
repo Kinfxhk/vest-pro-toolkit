@@ -40,6 +40,8 @@ const workspacesMod = await src('shared/workspaces.js');
 const workspacePanel = await src('content/workspace-panel.js');
 const accountLock = await src('content/account-lock.js');
 const chartVisuals = await src('shared/chart-visuals.js');
+const currencyMod = await src('shared/currency.js');
+const magneticDockMod = await src('shared/magnetic-dock.js');
 const partnerCodes = await src('shared/partner-codes.js');
 const phase2Panels = await src('content/phase2-panels.js');
 const copyMonitorMod = await src('content/copy-monitor.js');
@@ -2244,18 +2246,18 @@ describe('manifest & project hygiene', () => {
     assert.match(bg, /MSG\.checkUpdate/);
   });
 
-  it('version bump consistency across manifests, package.json, popup.html, and constants (1.3.1 / 1.3.1-beta.1)', () => {
+  it('version bump consistency across manifests, package.json, popup.html, and constants (1.3.2 / 1.3.2-beta.1)', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
     const ff = JSON.parse(readFileSync(join(ROOT, 'manifest.firefox.json'), 'utf8'));
     const popupHtml = readFileSync(join(ROOT, 'src/popup/popup.html'), 'utf8');
-    assert.equal(manifest.version, '1.3.1');
-    assert.equal(manifest.version_name, '1.3.1-beta.1');
-    assert.equal(ff.version, '1.3.1');
-    assert.equal(pkg.version, '1.3.1-beta.1');
-    assert.equal(constants.EXT_VERSION, '1.3.1');
-    assert.equal(constants.EXTENSION_VERSION, '1.3.1-beta.1');
-    assert.equal(constants.RELEASE_TAG, 'v1.3.1-beta.1');
-    assert.match(popupHtml, /v1\.3\.1-beta\.1/);
+    assert.equal(manifest.version, '1.3.2');
+    assert.equal(manifest.version_name, '1.3.2-beta.1');
+    assert.equal(ff.version, '1.3.2');
+    assert.equal(pkg.version, '1.3.2-beta.1');
+    assert.equal(constants.EXT_VERSION, '1.3.2');
+    assert.equal(constants.EXTENSION_VERSION, '1.3.2-beta.1');
+    assert.equal(constants.RELEASE_TAG, 'v1.3.2-beta.1');
+    assert.match(popupHtml, /v1\.3\.2-beta\.1/);
     assert.ok(manifest.web_accessible_resources[0].resources.includes('src/content/vest-page-bridge.js'));
     assert.ok(ff.web_accessible_resources[0].resources.includes('src/content/vest-page-bridge.js'));
   });
@@ -3347,6 +3349,7 @@ describe('v1.2.0-beta.1: chart-visuals.js (color alpha, mark parsing, transforms
     const def = CV.normalizeChartVisuals({});
     assert.deepEqual(def, {
       markerStyle: 'arrow_price',
+      markerSize: 10,
       showExecPrice: true,
       execPriceFontSize: 10,
       execPriceBold: true,
@@ -7183,9 +7186,9 @@ describe('v1.3.1-beta.1: Position Drift Warning, Cold-Start Syncing, Safe Auto-D
   });
 
   it('v1.3.1-beta.1 version constants, 6-locale i18n keys, and Copy Monitor UI safety invariants', () => {
-    assert.equal(constants.EXT_VERSION, '1.3.1');
-    assert.equal(constants.EXTENSION_VERSION, '1.3.1-beta.1');
-    assert.equal(constants.RELEASE_TAG, 'v1.3.1-beta.1');
+    assert.equal(constants.EXT_VERSION, '1.3.2');
+    assert.equal(constants.EXTENSION_VERSION, '1.3.2-beta.1');
+    assert.equal(constants.RELEASE_TAG, 'v1.3.2-beta.1');
 
     const v131Keys = ['cm.driftBadge', 'cm.driftTitle', 'cm.syncing', 'cm.newAccountsBanner', 'cm.newAccountsAddedToast'];
     for (const loc of i18n.SUPPORTED_LOCALES) {
@@ -8049,5 +8052,440 @@ describe('real device window UI simplification (remove CSS-simulated Viewport Mo
     assert.deepEqual([...htmlClasses], ['keep-me']);
     assert.deepEqual([...bodyClasses], ['keep-body']);
     assert.equal(pillRemoved, true);
+  });
+});
+
+// ====================================================================== v1.3.2-beta.1: Rich Marker Styles, Multi-Currency & Magnetic Dock
+describe('v1.3.2-beta.1: Rich Execution Marker Styles, Multi-Currency Reference Display & Magnetic Dock Zones', () => {
+  it('Feature 1: supports all 9 CHART_MARKER_STYLES, markerSize bounds 6–24, and 4 CHART_COLOR_PRESETS', () => {
+    assert.deepEqual(chartVisuals.CHART_MARKER_STYLES, [
+      'arrow_price',
+      'arrow_only',
+      'chevron_price',
+      'pointer_arrow',
+      'hollow_triangle',
+      'diamond_price',
+      'mini_dot',
+      'default_bs',
+      'hidden',
+    ]);
+    assert.equal(chartVisuals.CHART_MARKER_STYLES.length, 9);
+    assert.equal(chartVisuals.DEFAULT_CHART_VISUALS.markerSize, 10);
+    assert.deepEqual(chartVisuals.CHART_VISUALS_BOUNDS.markerSize, { min: 6, max: 24 });
+
+    // Clamping markerSize
+    assert.equal(chartVisuals.normalizeChartVisuals({ markerSize: 2 }).markerSize, 6);
+    assert.equal(chartVisuals.normalizeChartVisuals({ markerSize: 30 }).markerSize, 24);
+    assert.equal(chartVisuals.normalizeChartVisuals({ markerSize: 14.6 }).markerSize, 15);
+    assert.equal(chartVisuals.normalizeChartVisuals({ markerSize: '18' }).markerSize, 18);
+    assert.equal(chartVisuals.normalizeChartVisuals({ markerSize: 'bad' }).markerSize, 10);
+
+    // 4 curated color presets
+    assert.deepEqual(chartVisuals.CHART_COLOR_PRESETS, {
+      classic: { buyColor: '#22c55e', sellColor: '#f43f5e' },
+      high_contrast: { buyColor: '#06b6d4', sellColor: '#f97316' },
+      electric: { buyColor: '#3b82f6', sellColor: '#ec4899' },
+      gold_violet: { buyColor: '#eab308', sellColor: '#a855f7' },
+    });
+
+    // Glyph-prefixed styles in transformVestMarks
+    const sampleMarks = [
+      { id: 'b1', time: 1730000000, label: 'B', text: 'Bought 0.5 BTC at $96,420' },
+      { id: 's1', time: 1730000300, label: 'S', text: 'Sold 0.5 BTC at $96,580' },
+    ];
+    const glyphExpectations = [
+      ['chevron_price', '⌃', '⌄'],
+      ['pointer_arrow', '↑', '↓'],
+      ['hollow_triangle', '△', '▽'],
+      ['diamond_price', '◆', '◆'],
+    ];
+    for (const [style, buyGlyph, sellGlyph] of glyphExpectations) {
+      const res = chartVisuals.transformVestMarks(sampleMarks, {
+        markerStyle: style,
+        markerSize: 16,
+        buyColor: '#06b6d4',
+        sellColor: '#f97316',
+        markerOpacity: 0.8,
+      });
+      assert.equal(res.executions.length, 2);
+      assert.equal(res.executions[0].text, `${buyGlyph} 96,420`);
+      assert.equal(res.executions[1].text, `${sellGlyph} 96,580`);
+      assert.equal(res.executions[0].arrowHeight, 16);
+      assert.equal(res.executions[0].arrowSpacing, 4);
+      assert.equal(res.executions[0].arrowColor, 'rgba(6, 182, 212, 0.8)');
+      assert.equal(res.executions[1].arrowColor, 'rgba(249, 115, 22, 0.8)');
+      assert.equal(res.fallbackMarks[0].label, buyGlyph);
+      assert.equal(res.fallbackMarks[1].label, sellGlyph);
+      assert.equal(res.fallbackMarks[0].minSize, 20);
+    }
+
+    // mini_dot minSize scales with markerSize (min 8)
+    const smallDots = chartVisuals.transformVestMarks(sampleMarks, { markerStyle: 'mini_dot', markerSize: 6 });
+    assert.equal(smallDots[0].minSize, 8);
+    const largeDots = chartVisuals.transformVestMarks(sampleMarks, { markerStyle: 'mini_dot', markerSize: 18 });
+    assert.equal(largeDots[0].minSize, 18);
+  });
+
+  it('Feature 1 (bridge VM): vest-page-bridge applies markerSize arrowHeight/spacing, glyph prefixes & fallback minSize', () => {
+    const bridgeCode = readFileSync(join(ROOT, 'src/content/vest-page-bridge.js'), 'utf8');
+    const listeners = new Map();
+    const createdShapes = [];
+    let wrappedMarksOut = null;
+
+    const fakeChart = {
+      createExecutionShape() {
+        const rec = {};
+        const shape = {
+          setDirection(v) { rec.direction = v; },
+          setTime(v) { rec.time = v; },
+          setPrice(v) { rec.price = v; },
+          setArrowColor(v) { rec.arrowColor = v; },
+          setTextColor(v) { rec.textColor = v; },
+          setFont(v) { rec.font = v; },
+          setText(v) { rec.text = v; },
+          setArrowHeight(v) { rec.arrowHeight = v; },
+          setArrowSpacing(v) { rec.arrowSpacing = v; },
+          setTooltip(v) { rec.tooltip = v; },
+          remove() { rec.removed = true; },
+        };
+        createdShapes.push(rec);
+        return shape;
+      },
+      clearMarks() {},
+      refreshMarks() {
+        fakeDatafeed.getMarks({}, 0, 9999999999, (m) => { wrappedMarksOut = m; }, '15');
+      },
+    };
+    const fakeDatafeed = {
+      getBars() {},
+      getMarks(_sym, _from, _to, cb) {
+        cb([
+          { id: '1', time: 1730000000, label: 'B', text: 'Bought 1 BTC at $96,420' },
+          { id: '2', time: 1730000600, label: 'S', text: 'Sold 1 BTC at $96,800' },
+        ]);
+      },
+    };
+    const fakeWidget = { activeChart: () => fakeChart, _options: { datafeed: fakeDatafeed } };
+
+    const nonce = 'test-nonce-132-cv';
+    const sandbox = {
+      window: null,
+      document: {
+        documentElement: { dataset: {} },
+        currentScript: { dataset: { vptNonce: nonce }, removeAttribute() {} },
+        querySelector: () => null,
+        querySelectorAll: () => [],
+      },
+      CustomEvent: class CustomEvent {
+        constructor(type, init) {
+          this.type = type;
+          this.detail = init?.detail;
+        }
+      },
+      URL,
+      setTimeout,
+      clearTimeout,
+      setInterval: () => 1,
+      clearInterval: () => {},
+      Promise,
+    };
+    sandbox.window = {
+      location: { origin: 'https://next.vestmarkets.com', pathname: '/trade/BTC-PERP' },
+      history: { pushState() {}, replaceState() {} },
+      tvWidget: fakeWidget,
+      addEventListener(name, fn) {
+        if (!listeners.has(name)) listeners.set(name, []);
+        listeners.get(name).push(fn);
+      },
+      removeEventListener() {},
+      dispatchEvent() {},
+    };
+    vm.runInNewContext(bridgeCode, sandbox);
+
+    const emitVisuals = (config) => {
+      const ev = new sandbox.CustomEvent('vpt:chart-visuals', {
+        detail: JSON.stringify({ nonce, enabled: true, config }),
+      });
+      for (const fn of listeners.get('vpt:chart-visuals') || []) fn(ev);
+    };
+
+    // 1. chevron_price with custom markerSize = 20 and High Contrast colors
+    emitVisuals({
+      markerStyle: 'chevron_price',
+      markerSize: 20,
+      buyColor: '#06b6d4',
+      sellColor: '#f97316',
+      markerOpacity: 0.9,
+      showExecPrice: true,
+    });
+    const activeShapes = createdShapes.filter((s) => !s.removed);
+    assert.equal(activeShapes.length, 2);
+    assert.equal(activeShapes[0].text, '⌃ 96,420');
+    assert.equal(activeShapes[1].text, '⌄ 96,800');
+    assert.equal(activeShapes[0].arrowHeight, 20);
+    assert.equal(activeShapes[0].arrowSpacing, 5);
+    assert.equal(activeShapes[0].arrowColor, 'rgba(6, 182, 212, 0.9)');
+    assert.equal(activeShapes[1].arrowColor, 'rgba(249, 115, 22, 0.9)');
+
+    // 2. Fallback marks when createExecutionShape is absent
+    fakeChart.createExecutionShape = null;
+    emitVisuals({
+      markerStyle: 'diamond_price',
+      markerSize: 16,
+      buyColor: '#eab308',
+      sellColor: '#a855f7',
+      markerOpacity: 0.85,
+    });
+    assert.equal(wrappedMarksOut.length, 2);
+    assert.equal(wrappedMarksOut[0].label, '◆');
+    assert.equal(wrappedMarksOut[1].label, '◆');
+    assert.equal(wrappedMarksOut[0].minSize, 20);
+    assert.equal(wrappedMarksOut[0].color.border, 'rgba(234, 179, 8, 0.85)');
+    assert.equal(wrappedMarksOut[1].color.border, 'rgba(168, 85, 247, 0.85)');
+
+    // 3. mini_dot with markerSize = 14
+    emitVisuals({ markerStyle: 'mini_dot', markerSize: 14 });
+    assert.equal(wrappedMarksOut[0].label, '');
+    assert.equal(wrappedMarksOut[0].minSize, 14);
+  });
+
+  it('Feature 2: formatRefCurrency handles USD/HKD/TWD/EUR/JPY/CNY/GBP, signed/compact modes & custom FX rates', () => {
+    assert.deepEqual(currencyMod.DISPLAY_CURRENCIES, ['USD', 'HKD', 'TWD', 'EUR', 'JPY', 'CNY', 'GBP']);
+    assert.deepEqual(currencyMod.DEFAULT_FX_RATES, {
+      USD: 1,
+      HKD: 7.78,
+      TWD: 32.5,
+      EUR: 0.95,
+      JPY: 150.0,
+      CNY: 7.25,
+      GBP: 0.79,
+    });
+    assert.deepEqual(currencyMod.CURRENCY_SYMBOLS, {
+      USD: '$',
+      HKD: 'HK$',
+      TWD: 'NT$',
+      EUR: '€',
+      JPY: '¥',
+      CNY: 'CN¥',
+      GBP: '£',
+    });
+
+    // USD returns empty string (no redundant secondary label)
+    assert.equal(currencyMod.formatRefCurrency(1250, 'USD'), '');
+    assert.equal(currencyMod.formatRefCurrency(NaN, 'HKD'), '');
+
+    // Standard formatting & 0-decimal threshold for JPY/TWD/HKD/CNY >= 100
+    assert.equal(currencyMod.formatRefCurrency(1250, 'HKD'), '≈ HK$9,725');
+    assert.equal(currencyMod.formatRefCurrency(10, 'HKD'), '≈ HK$77.80');
+    assert.equal(currencyMod.formatRefCurrency(1250, 'TWD', null, { signed: true }), '≈ +NT$40,625');
+    assert.equal(currencyMod.formatRefCurrency(-1250, 'EUR'), '≈ -€1,187.50');
+    assert.equal(currencyMod.formatRefCurrency(100, 'JPY'), '≈ ¥15,000');
+    assert.equal(currencyMod.formatRefCurrency(0.5, 'JPY'), '≈ ¥75.00');
+    assert.equal(currencyMod.formatRefCurrency(200, 'CNY'), '≈ CN¥1,450');
+    assert.equal(currencyMod.formatRefCurrency(100, 'GBP', null, { signed: true }), '≈ +£79.00');
+
+    // Compact mode for Dynamic Island pill
+    assert.equal(currencyMod.formatRefCurrency(1250, 'HKD', null, { signed: true, compact: true }), '≈ +HK$9.7K');
+    assert.equal(currencyMod.formatRefCurrency(-1250, 'HKD', null, { signed: true, compact: true }), '≈ -HK$9.7K');
+    assert.equal(currencyMod.formatRefCurrency(200000, 'HKD', null, { compact: true }), '≈ HK$1.56M');
+
+    // Custom FX rate override
+    assert.equal(currencyMod.formatRefCurrency(100, 'HKD', { HKD: 8.0 }), '≈ HK$800');
+    assert.equal(currencyMod.formatRefCurrency(100, 'TWD', { TWD: 31.0 }, { signed: true }), '≈ +NT$3,100');
+    // Invalid custom rate falls back cleanly to default
+    assert.equal(currencyMod.formatRefCurrency(100, 'HKD', { HKD: -5 }), '≈ HK$778');
+
+    // Settings integration (backward compatible)
+    const defSettings = settingsMod.mergeSettings({});
+    assert.equal(defSettings.displayCurrency, 'USD');
+    assert.deepEqual(defSettings.customFxRates, {});
+
+    const customSettings = settingsMod.sanitizeSettings({
+      displayCurrency: 'hkd',
+      customFxRates: { HKD: 7.82, USD: 2, TWD: -1, EUR: '0.92' },
+    });
+    assert.equal(customSettings.displayCurrency, 'HKD');
+    assert.deepEqual(customSettings.customFxRates, { HKD: 7.82, EUR: 0.92 });
+  });
+
+  it('Feature 3: computeMagneticSnap handles header_center, ticker_right, peer_link, altKey bypass & linked pair alignment', () => {
+    const { computeMagneticSnap, computeLinkedPairPositions, readMagneticDockState, writeMagneticDockState } = magneticDockMod;
+
+    // 1. header_center snap (y <= 68)
+    const hdrSnap = computeMagneticSnap({
+      x: 520,
+      y: 30,
+      width: 150,
+      height: 32,
+      viewportWidth: 1440,
+      viewportHeight: 900,
+      headerRect: { left: 0, top: 0, width: 1440, height: 50, navRight: 420, accountLeft: 1180 },
+    });
+    assert.equal(hdrSnap.snappedZone, 'header_center');
+    assert.equal(hdrSnap.y, 9);
+    // Center between 420 and 1180 is 800; minus half width (75) = 725
+    assert.equal(hdrSnap.x, 725);
+    assert.deepEqual(hdrSnap.ghostRect, { x: 725, y: 9, width: 150, height: 32 });
+    assert.equal(hdrSnap.shouldLink, false);
+
+    // 2. ticker_right snap (68 < y <= 132), right-aligned left of orderBookLeft
+    const tickerSnap = computeMagneticSnap({
+      x: 600,
+      y: 92,
+      width: 220,
+      height: 34,
+      viewportWidth: 1440,
+      viewportHeight: 900,
+      orderBookLeft: 1100,
+    });
+    assert.equal(tickerSnap.snappedZone, 'ticker_right');
+    assert.equal(tickerSnap.y, 64);
+    // 1100 - 12 margin - 220 width = 868
+    assert.equal(tickerSnap.x, 868);
+    assert.deepEqual(tickerSnap.ghostRect, { x: 868, y: 64, width: 220, height: 34 });
+
+    // 3. peer_link snap-together (within <= 24px horizontally and <= 20px vertically)
+    const peerSnap = computeMagneticSnap({
+      x: 658,
+      y: 208,
+      width: 220,
+      height: 34,
+      viewportWidth: 1440,
+      viewportHeight: 900,
+      peerRect: { left: 500, top: 200, width: 140, height: 32, right: 640 },
+      isLinked: false,
+      altKey: false,
+    });
+    assert.equal(peerSnap.snappedZone, 'peer_link');
+    assert.equal(peerSnap.shouldLink, true);
+    assert.equal(peerSnap.x, 648); // peerRight (640) + gap (8)
+    assert.equal(peerSnap.y, 200); // identical y to peer
+    assert.deepEqual(peerSnap.ghostRect, { x: 648, y: 200, width: 220, height: 34 });
+
+    // 4. altKey bypasses both peer_link and magnetic zones
+    const altBypass = computeMagneticSnap({
+      x: 658,
+      y: 30,
+      width: 220,
+      height: 34,
+      viewportWidth: 1440,
+      viewportHeight: 900,
+      peerRect: { left: 500, top: 30, width: 140, height: 32, right: 640 },
+      isLinked: true,
+      altKey: true,
+    });
+    assert.equal(altBypass.snappedZone, null);
+    assert.equal(altBypass.ghostRect, null);
+    assert.equal(altBypass.shouldLink, false);
+    assert.equal(altBypass.x, 658);
+    assert.equal(altBypass.y, 30);
+
+    // 5. Linked pair centering in header_center (combined width = w1 + 8 + w2)
+    const linkedHeaderSnap = computeMagneticSnap({
+      x: 550,
+      y: 25,
+      width: 150,
+      height: 32,
+      viewportWidth: 1440,
+      viewportHeight: 900,
+      headerRect: { left: 0, top: 0, width: 1440, height: 50, navRight: 400, accountLeft: 1200 },
+      peerRect: { left: 708, top: 25, width: 242, height: 34 },
+      isLinked: true,
+    });
+    // combinedW = 150 + 8 + 242 = 400; center between 400..1200 -> 400 + (800 - 400)/2 = 600
+    assert.equal(linkedHeaderSnap.snappedZone, 'header_center');
+    assert.equal(linkedHeaderSnap.shouldLink, true);
+    assert.equal(linkedHeaderSnap.x, 600);
+    assert.equal(linkedHeaderSnap.ghostRect.width, 400);
+
+    // Linked pair right-aligning in ticker_right
+    const linkedTickerSnap = computeMagneticSnap({
+      x: 550,
+      y: 90,
+      width: 150,
+      height: 32,
+      viewportWidth: 1440,
+      viewportHeight: 900,
+      orderBookLeft: 1100,
+      peerRect: { left: 708, top: 90, width: 242, height: 34 },
+      isLinked: true,
+    });
+    assert.equal(linkedTickerSnap.snappedZone, 'ticker_right');
+    assert.equal(linkedTickerSnap.x, 1100 - 12 - 400); // 688
+    assert.equal(linkedTickerSnap.ghostRect.width, 400);
+
+    // Linked pair coordinates helper & storage round-trip
+    const pair = computeLinkedPairPositions({ groupX: 600, groupY: 9, hudWidth: 150, cmWidth: 242, order: 'hud-left' });
+    assert.deepEqual(pair, { hudPos: { x: 600, y: 9 }, cmPos: { x: 758, y: 9 } });
+
+    const memStore = new Map();
+    const fakeStorage = {
+      getItem: (k) => (memStore.has(k) ? memStore.get(k) : null),
+      setItem: (k, v) => memStore.set(k, String(v)),
+    };
+    writeMagneticDockState({ zone: 'header_center', linked: true, order: 'cm-left' }, fakeStorage);
+    assert.deepEqual(readMagneticDockState(fakeStorage), {
+      zone: 'header_center',
+      linked: true,
+      order: 'cm-left',
+    });
+  });
+
+  it('v1.3.2-beta.1: 6-locale i18n parity, zero innerHTML, and zero extra manifest host_permissions', () => {
+    const newKeys = [
+      'cv.style.chevron_price',
+      'cv.style.pointer_arrow',
+      'cv.style.hollow_triangle',
+      'cv.style.diamond_price',
+      'cv.markerSize',
+      'cv.colors',
+      'cv.buyColor',
+      'cv.sellColor',
+      'cv.colorPreset.classic',
+      'cv.colorPreset.high_contrast',
+      'cv.colorPreset.electric',
+      'cv.colorPreset.gold_violet',
+      'currency.title',
+      'currency.label',
+      'currency.customRate',
+      'currency.resetRate',
+      'currency.disclaimer',
+      'dock.linkedTitle',
+      'dock.detachedToast',
+      'dock.linkedToast',
+    ];
+    for (const loc of i18n.SUPPORTED_LOCALES) {
+      for (const k of newKeys) {
+        const val = i18n.MESSAGES[loc]?.[k];
+        assert.ok(typeof val === 'string' && val.trim().length > 0, `Missing v1.3.2 i18n key ${k} for ${loc}`);
+      }
+    }
+
+    // Zero innerHTML / insertAdjacentHTML across all new & updated modules
+    for (const rel of [
+      'src/shared/chart-visuals.js',
+      'src/shared/currency.js',
+      'src/shared/magnetic-dock.js',
+      'src/content/phase2-panels.js',
+      'src/content/risk-panel.js',
+      'src/content/copy-monitor.js',
+      'src/content/dom-utils.js',
+    ]) {
+      const code = readFileSync(join(ROOT, rel), 'utf8');
+      assert.doesNotMatch(code, /\.innerHTML\s*=/, `${rel} must not use innerHTML`);
+      assert.doesNotMatch(code, /insertAdjacentHTML/, `${rel} must not use insertAdjacentHTML`);
+    }
+
+    // Zero new host_permissions in Chrome & Firefox manifests
+    const expectedHosts = [
+      'https://api.github.com/*',
+      'https://next.vestmarkets.com/*',
+      'https://propfirmsdrama.com/*',
+      'https://server-prod.hz.vestmarkets.com/*',
+    ];
+    const chromeManifest = JSON.parse(readFileSync(join(ROOT, 'manifest.json'), 'utf8'));
+    const ff = JSON.parse(readFileSync(join(ROOT, 'manifest.firefox.json'), 'utf8'));
+    assert.deepEqual([...chromeManifest.host_permissions].sort(), expectedHosts);
+    assert.deepEqual([...ff.host_permissions].sort(), expectedHosts);
   });
 });

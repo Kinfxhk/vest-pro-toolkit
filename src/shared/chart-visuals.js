@@ -4,15 +4,34 @@
 export const CHART_MARKER_STYLES = Object.freeze([
   'arrow_price',
   'arrow_only',
+  'chevron_price',
+  'pointer_arrow',
+  'hollow_triangle',
+  'diamond_price',
   'mini_dot',
   'default_bs',
   'hidden',
 ]);
 
+export const CHART_STYLE_GLYPHS = Object.freeze({
+  chevron_price: Object.freeze({ buy: '⌃', sell: '⌄' }),
+  pointer_arrow: Object.freeze({ buy: '↑', sell: '↓' }),
+  hollow_triangle: Object.freeze({ buy: '△', sell: '▽' }),
+  diamond_price: Object.freeze({ buy: '◆', sell: '◆' }),
+});
+
+export const CHART_COLOR_PRESETS = Object.freeze({
+  classic: Object.freeze({ buyColor: '#22c55e', sellColor: '#f43f5e' }),
+  high_contrast: Object.freeze({ buyColor: '#06b6d4', sellColor: '#f97316' }),
+  electric: Object.freeze({ buyColor: '#3b82f6', sellColor: '#ec4899' }),
+  gold_violet: Object.freeze({ buyColor: '#eab308', sellColor: '#a855f7' }),
+});
+
 export const CHART_POSITION_PLACEMENTS = Object.freeze(['default', 'left']);
 
 export const DEFAULT_CHART_VISUALS = Object.freeze({
   markerStyle: 'arrow_price',
+  markerSize: 10,
   showExecPrice: true,
   execPriceFontSize: 10,
   execPriceBold: true,
@@ -25,6 +44,7 @@ export const DEFAULT_CHART_VISUALS = Object.freeze({
 });
 
 export const CHART_VISUALS_BOUNDS = Object.freeze({
+  markerSize: Object.freeze({ min: 6, max: 24 }),
   execPriceFontSize: Object.freeze({ min: 9, max: 22 }),
   markerOpacity: Object.freeze({ min: 0.25, max: 1.0 }),
   positionOpacity: Object.freeze({ min: 0.2, max: 1.0 }),
@@ -66,6 +86,9 @@ export function normalizeChartVisuals(raw) {
   const b = CHART_VISUALS_BOUNDS;
 
   const markerStyle = CHART_MARKER_STYLES.includes(r.markerStyle) ? r.markerStyle : d.markerStyle;
+  const markerSize = Math.round(
+    clampNumber(r.markerSize, b.markerSize.min, b.markerSize.max, d.markerSize),
+  );
   const showExecPrice = typeof r.showExecPrice === 'boolean' ? r.showExecPrice : d.showExecPrice;
   const execPriceFontSize = Math.round(
     clampNumber(r.execPriceFontSize, b.execPriceFontSize.min, b.execPriceFontSize.max, d.execPriceFontSize),
@@ -88,6 +111,7 @@ export function normalizeChartVisuals(raw) {
 
   return {
     markerStyle,
+    markerSize,
     showExecPrice,
     execPriceFontSize,
     execPriceBold,
@@ -274,6 +298,7 @@ export function transformVestMarks(marks, cfg) {
   }
 
   if (norm.markerStyle === 'mini_dot') {
+    const dotSize = Math.max(8, norm.markerSize);
     return list.map((mark) => {
       const parsed = parseVestMark(mark);
       if (!parsed) return mark;
@@ -282,7 +307,7 @@ export function transformVestMarks(marks, cfg) {
       return {
         ...mark,
         label: '',
-        minSize: 10,
+        minSize: dotSize,
         labelFontColor: rgba,
         color: {
           border: rgba,
@@ -292,13 +317,18 @@ export function transformVestMarks(marks, cfg) {
     });
   }
 
-  // 'arrow_price' | 'arrow_only'
+  // 'arrow_price' | 'arrow_only' | 'chevron_price' | 'pointer_arrow' | 'hollow_triangle' | 'diamond_price'
   const executions = [];
   const fallbackMarks = [];
   const textAlpha = Math.min(1, Number((norm.markerOpacity + 0.1).toFixed(4)));
   const bgAlpha = Math.max(0.15, Number((norm.markerOpacity * 0.25).toFixed(4)));
   const weight = norm.execPriceBold ? '600 ' : '';
   const font = `${weight}${norm.execPriceFontSize}px -apple-system, BlinkMacSystemFont, monospace`;
+  const styleGlyph = CHART_STYLE_GLYPHS[norm.markerStyle] || null;
+  const arrowHeight = norm.markerSize;
+  const arrowSpacing = Math.max(2, Math.round(norm.markerSize * 0.25));
+  const hasExplicitSize = cfg && typeof cfg === 'object' && cfg.markerSize !== undefined;
+  const fallbackMinSize = styleGlyph || hasExplicitSize ? Math.max(10, norm.markerSize + 4) : 16;
 
   for (const mark of list) {
     const parsed = parseVestMark(mark);
@@ -306,7 +336,13 @@ export function transformVestMarks(marks, cfg) {
     const baseColor = parsed.side === 'buy' ? norm.buyColor : norm.sellColor;
     const arrowColor = applyAlphaToColor(baseColor, norm.markerOpacity);
     const textColor = applyAlphaToColor(baseColor, textAlpha);
-    const showText = norm.markerStyle === 'arrow_price' && norm.showExecPrice && !!parsed.formattedPrice;
+    const glyphChar = styleGlyph ? (parsed.side === 'buy' ? styleGlyph.buy : styleGlyph.sell) : '';
+    let execText = '';
+    if (norm.markerStyle === 'arrow_price') {
+      execText = norm.showExecPrice && parsed.formattedPrice ? parsed.formattedPrice : '';
+    } else if (styleGlyph) {
+      execText = norm.showExecPrice && parsed.formattedPrice ? `${glyphChar} ${parsed.formattedPrice}` : glyphChar;
+    }
     const tooltip = Array.isArray(mark.text)
       ? mark.text.filter((x) => typeof x === 'string').join(' ')
       : typeof mark.text === 'string'
@@ -319,17 +355,19 @@ export function transformVestMarks(marks, cfg) {
       side: parsed.side,
       price: parsed.price,
       formattedPrice: parsed.formattedPrice,
-      text: showText ? parsed.formattedPrice : '',
+      text: execText,
       arrowColor,
       textColor,
       font,
+      arrowHeight,
+      arrowSpacing,
       tooltip,
     });
 
     fallbackMarks.push({
       ...mark,
-      label: parsed.side === 'buy' ? '▲' : '▼',
-      minSize: 16,
+      label: styleGlyph ? glyphChar : (parsed.side === 'buy' ? '▲' : '▼'),
+      minSize: fallbackMinSize,
       labelFontColor: textColor,
       color: {
         border: arrowColor,

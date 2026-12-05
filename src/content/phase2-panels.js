@@ -15,7 +15,13 @@ import {
   sanitizeCopyMonitorPollSec,
 } from '../shared/settings.js';
 import { shouldShowUpdateBanner, sanitizeReleaseUrl } from '../shared/update-checker.js';
-import { CHART_MARKER_STYLES, DEFAULT_CHART_VISUALS, normalizeChartVisuals } from '../shared/chart-visuals.js';
+import {
+  CHART_MARKER_STYLES,
+  CHART_COLOR_PRESETS,
+  CHART_VISUALS_BOUNDS,
+  DEFAULT_CHART_VISUALS,
+  normalizeChartVisuals,
+} from '../shared/chart-visuals.js';
 import { PARTNER_CODES, sanitizePartnerUrl } from '../shared/partner-codes.js';
 import {
   DEFAULT_MCP_PORT,
@@ -604,12 +610,82 @@ export function buildChartVisualsSection({ getSettings, saveSettings }) {
   const styleOptions = [
     ['arrow_price', tr('cv.style.arrow_price')],
     ['arrow_only', tr('cv.style.arrow_only')],
+    ['chevron_price', tr('cv.style.chevron_price')],
+    ['pointer_arrow', tr('cv.style.pointer_arrow')],
+    ['hollow_triangle', tr('cv.style.hollow_triangle')],
+    ['diamond_price', tr('cv.style.diamond_price')],
     ['mini_dot', tr('cv.style.mini_dot')],
     ['default_bs', tr('cv.style.default_bs')],
     ['hidden', tr('cv.style.hidden')],
   ].filter(([v]) => CHART_MARKER_STYLES.includes(v));
 
   const styleSel = select(styleOptions, cfg().markerStyle, (v) => patchCfg({ markerStyle: v }));
+
+  // Independent Arrow / Marker Size (6px - 24px)
+  const { el: markerSizeFieldEl, range: markerSizeRange, valEl: markerSizeValEl } = buildSliderField({
+    label: tr('cv.markerSize'),
+    valueText: `${cfg().markerSize}px`,
+    min: CHART_VISUALS_BOUNDS.markerSize.min,
+    max: CHART_VISUALS_BOUNDS.markerSize.max,
+    step: 1,
+    value: cfg().markerSize,
+    onInput: (raw) => {
+      const px = Math.round(raw);
+      markerSizeValEl.textContent = `${px}px`;
+      patchCfg({ markerSize: px });
+    },
+  });
+
+  // Buy / Sell Color pickers + 4 curated 1-click color presets
+  const buyColorInput = h('input', {
+    class: 'vpt-color-input',
+    type: 'color',
+    value: cfg().buyColor,
+    'aria-label': tr('cv.buyColor'),
+  });
+  buyColorInput.addEventListener('input', () => {
+    patchCfg({ buyColor: buyColorInput.value });
+  });
+  const sellColorInput = h('input', {
+    class: 'vpt-color-input',
+    type: 'color',
+    value: cfg().sellColor,
+    'aria-label': tr('cv.sellColor'),
+  });
+  sellColorInput.addEventListener('input', () => {
+    patchCfg({ sellColor: sellColorInput.value });
+  });
+
+  const colorPresetBtns = Object.entries(CHART_COLOR_PRESETS).map(([id, preset]) => {
+    const swatchBuy = h('span', { class: 'vpt-color-dot', style: { background: preset.buyColor } });
+    const swatchSell = h('span', { class: 'vpt-color-dot', style: { background: preset.sellColor } });
+    const btn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'vpt-chip vpt-cv-color-preset',
+        'data-color-preset': id,
+        onClick: () => patchCfg({ buyColor: preset.buyColor, sellColor: preset.sellColor }),
+      },
+      swatchBuy,
+      swatchSell,
+      h('span', {}, tr(`cv.colorPreset.${id}`)),
+    );
+    return { id, buyColor: preset.buyColor, sellColor: preset.sellColor, btn };
+  });
+
+  const colorsFieldEl = h(
+    'div',
+    { class: 'vpt-field vpt-cv-colors-field' },
+    h('span', { class: 'vpt-field-label' }, tr('cv.colors')),
+    h(
+      'div',
+      { class: 'vpt-cv-color-pickers' },
+      h('label', { class: 'vpt-cv-color-item' }, h('span', { class: 'vpt-cv-color-lbl' }, tr('cv.buyColor')), buyColorInput),
+      h('label', { class: 'vpt-cv-color-item' }, h('span', { class: 'vpt-cv-color-lbl' }, tr('cv.sellColor')), sellColorInput),
+    ),
+    h('div', { class: 'vpt-preset-row vpt-cv-color-presets' }, ...colorPresetBtns.map((p) => p.btn)),
+  );
 
   // Execution price font size (9px - 22px) — dedicated 2-line slider block
   const { el: fontFieldEl, range: fontRange, valEl: fontValEl } = buildSliderField({
@@ -705,6 +781,8 @@ export function buildChartVisualsSection({ getSettings, saveSettings }) {
     'div',
     { class: 'vpt-cv-controls' },
     field(tr('cv.markerStyle'), styleSel),
+    markerSizeFieldEl,
+    colorsFieldEl,
     fontFieldEl,
     execBoldRow,
     markerOpFieldEl,
@@ -731,22 +809,47 @@ export function buildChartVisualsSection({ getSettings, saveSettings }) {
     h('p', { class: 'vpt-note' }, tr('cv.note')),
   );
 
+  const PRICE_TEXT_STYLES = new Set([
+    'arrow_price',
+    'chevron_price',
+    'pointer_arrow',
+    'hollow_triangle',
+    'diamond_price',
+  ]);
+
   function sync() {
     const s = getSettings();
     const enabled = s?.features?.chartVisuals !== false;
     const c = cfg();
+    const isCustomMarker = c.markerStyle !== 'default_bs' && c.markerStyle !== 'hidden';
+    const isPriceStyle = PRICE_TEXT_STYLES.has(c.markerStyle);
     masterBox.checked = enabled;
     controlsBox.classList.toggle('vpt-cv-disabled', !enabled);
     styleSel.value = c.markerStyle;
     styleSel.disabled = !enabled;
+    markerSizeRange.value = String(c.markerSize);
+    markerSizeRange.disabled = !enabled || !isCustomMarker;
+    markerSizeValEl.textContent = `${c.markerSize}px`;
+    buyColorInput.value = c.buyColor;
+    buyColorInput.disabled = !enabled || !isCustomMarker;
+    sellColorInput.value = c.sellColor;
+    sellColorInput.disabled = !enabled || !isCustomMarker;
+    for (const p of colorPresetBtns) {
+      p.btn.disabled = !enabled || !isCustomMarker;
+      p.btn.classList.toggle(
+        'vpt-chip-on',
+        c.buyColor.toLowerCase() === p.buyColor.toLowerCase() &&
+          c.sellColor.toLowerCase() === p.sellColor.toLowerCase(),
+      );
+    }
     fontRange.value = String(c.execPriceFontSize);
-    fontRange.disabled = !enabled || c.markerStyle !== 'arrow_price';
+    fontRange.disabled = !enabled || !isPriceStyle;
     fontValEl.textContent = `${c.execPriceFontSize}px`;
     execBoldBox.checked = c.execPriceBold !== false;
-    execBoldBox.disabled = !enabled || c.markerStyle !== 'arrow_price';
+    execBoldBox.disabled = !enabled || !isPriceStyle;
     const mPct = Math.round(c.markerOpacity * 100);
     markerOpRange.value = String(mPct);
-    markerOpRange.disabled = !enabled || c.markerStyle === 'default_bs' || c.markerStyle === 'hidden';
+    markerOpRange.disabled = !enabled || !isCustomMarker;
     markerOpValEl.textContent = `${mPct}%`;
     const pPct = Math.round(c.positionOpacity * 100);
     posOpRange.value = String(pPct);

@@ -13,6 +13,22 @@ import {
 import { t, SUPPORTED_LOCALES, LOCALE_LABELS, normalizeLocale } from '../shared/i18n.js';
 import { calcRiskMetrics, calcQtyFromRisk, getSizeDecimals, getPriceDecimals } from '../shared/risk-math.js';
 import { fmtUsd, fmtNum, fmtPct, fmtQty, parseNumber } from '../shared/format.js';
+import {
+  DISPLAY_CURRENCIES,
+  DEFAULT_FX_RATES,
+  CURRENCY_SYMBOLS,
+  normalizeDisplayCurrency,
+  sanitizeCustomFxRates,
+  formatRefCurrency,
+} from '../shared/currency.js';
+import {
+  computeMagneticSnap,
+  computeLinkedPairPositions,
+  readMagneticDockState,
+  writeMagneticDockState,
+  detectVestDockLandmarks,
+  MAGNETIC_DOCK_SYNC_EVENT,
+} from '../shared/magnetic-dock.js';
 import { findSymbolSpec } from '../shared/data-sources.js';
 import {
   isFeatureActive,
@@ -36,7 +52,7 @@ import {
   normalizeWatchlistSymbol,
   buildOfficialFavoritesPatch,
 } from '../shared/watchlist-presets.js';
-import { h, setNativeValue, debounce, showToast } from './dom-utils.js';
+import { h, setNativeValue, debounce, showToast, showSnapGhost, hideSnapGhost } from './dom-utils.js';
 import { findOrderInputs, detectSymbolFromPage } from './page-readers.js';
 import {
   buildAutoBeTab,
@@ -163,7 +179,9 @@ export function createHud({
   let updateBannerApi = null;
   let capsuleRiskEl = null;
   let capsuleUpdateEl = null;
+  let capsuleDetachBtn = null;
   let localPosition = null; // { x, y } | null
+  let dockState = readMagneticDockState();
 
   const state = {
     symbol: null,
@@ -190,6 +208,52 @@ export function createHud({
       const showUpdate = shouldShowUpdateBanner(ctx.settings, ctx.updateState);
       capsuleUpdateEl.textContent = showUpdate ? tr('update.badge', { version: ctx.updateState.latestTag }) : '';
     }
+    if (capsuleDetachBtn) {
+      capsuleDetachBtn.style.display = dockState.linked ? 'inline-flex' : 'none';
+    }
+  }
+
+  function emitDockSync(payload) {
+    try {
+      globalThis.window?.dispatchEvent?.(new CustomEvent(MAGNETIC_DOCK_SYNC_EVENT, { detail: { source: 'hud', ...payload } }));
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function getPeerPillEl() {
+    const el = globalThis.document?.getElementById?.('vpt-copy-monitor');
+    if (!el || !el.classList?.contains?.('vpt-cm-mini')) return null;
+    return el;
+  }
+
+  function getPeerPillRect() {
+    const el = getPeerPillEl();
+    if (!el || typeof el.getBoundingClientRect !== 'function') return null;
+    const r = el.getBoundingClientRect();
+    return r && r.width > 0 && r.height > 0 ? r : null;
+  }
+
+  function detachLinkedPair({ notify = true } = {}) {
+    dockState = writeMagneticDockState({ linked: false });
+    updateCapsuleBadge();
+    emitDockSync({ type: 'unlink', linked: false });
+    if (notify) {
+      showToast({ message: tr('dock.detachedToast'), tone: 'info', timeoutMs: 2600 });
+    }
+  }
+
+  function onExternalDockSync(e) {
+    const detail = e?.detail;
+    if (!detail || detail.source === 'hud') return;
+    dockState = readMagneticDockState();
+    if (typeof detail.linked === 'boolean') {
+      dockState = { ...dockState, linked: detail.linked };
+    }
+    if (detail.peerPos && typeof detail.peerPos.x === 'number' && typeof detail.peerPos.y === 'number') {
+      applyPosition(detail.peerPos);
+    }
+    updateCapsuleBadge();
   }
 
   function applyPosition(pos = localPosition) {
@@ -221,7 +285,7 @@ export function createHud({
     root.style.bottom = 'auto';
   }
 
-  function attachDrag(handleEl, { onClick } = {}) {
+  function attachDrag(handleEl, { onClick, isCapsule = false } = {}) {
     let dragging = false;
     let moved = false;
     let pointerId = null;
@@ -229,11 +293,16 @@ export function createHud({
     let startY = 0;
     let origX = 0;
     let origY = 0;
+    let dragRect = null;
+    let peerStartRect = null;
+    let dragOrder = 'hud-left';
+    let lastSnap = null;
 
     const onPointerDown = (e) => {
       if (e.button !== undefined && e.button !== 0) return;
-      if (e.target?.closest?.('.vpt-icon-btn')) return;
+      if (e.target?.closest?.('.vpt-icon-btn, .vpt-link-detach-btn')) return;
       const rect = root.getBoundingClientRect();
+      dockState = readMagneticDockState();
       dragging = true;
       moved = false;
       pointerId = e.pointerId;
@@ -241,6 +310,10 @@ export function createHud({
       startY = e.clientY;
       origX = rect.left;
       origY = rect.top;
+      dragRect = rect;
+      peerStartRect = isCapsule ? getPeerPillRect() : null;
+      dragOrder = peerStartRect && peerStartRect.left < rect.left ? 'cm-left' : dockState.order || 'hud-left';
+      lastSnap = null;
       if (typeof handleEl.setPointerCapture === 'function' && pointerId !== undefined) {
         try {
           handleEl.setPointerCapture(pointerId);
@@ -259,13 +332,49 @@ export function createHud({
         root.classList.add('vpt-dragging');
       }
       if (!moved) return;
-      applyPosition({ x: origX + dx, y: origY + dy });
+
+      const nextX = origX + dx;
+      const nextY = origY + dy;
+
+      if (isCapsule && collapsed) {
+        if (dockState.linked && e.altKey) {
+          detachLinkedPair({ notify: false });
+        }
+        const effectiveLinked = dockState.linked && !e.altKey && Boolean(peerStartRect);
+        const landmarks = detectVestDockLandmarks();
+        const groupX = effectiveLinked && dragOrder === 'cm-left' && peerStartRect ? peerStartRect.left + dx : nextX;
+        lastSnap = computeMagneticSnap({
+          x: groupX,
+          y: nextY,
+          width: dragRect?.width || 148,
+          height: dragRect?.height || 32,
+          ...landmarks,
+          peerRect: peerStartRect,
+          isLinked: effectiveLinked,
+          altKey: e.altKey === true,
+        });
+        if (lastSnap.ghostRect) showSnapGhost(lastSnap.ghostRect, lastSnap.snappedZone);
+        else hideSnapGhost();
+
+        applyPosition({ x: nextX, y: nextY });
+        if (effectiveLinked && peerStartRect) {
+          emitDockSync({
+            type: 'drag-move',
+            linked: true,
+            peerPos: { x: Math.round(peerStartRect.left + dx), y: Math.round(nextY) },
+          });
+        }
+        return;
+      }
+
+      applyPosition({ x: nextX, y: nextY });
     };
 
     const finish = (e) => {
       if (!dragging) return;
       dragging = false;
       root.classList.remove('vpt-dragging');
+      hideSnapGhost();
       if (typeof handleEl.releasePointerCapture === 'function' && pointerId !== undefined) {
         try {
           handleEl.releasePointerCapture(pointerId);
@@ -274,6 +383,59 @@ export function createHud({
         }
       }
       if (moved) {
+        if (isCapsule && collapsed) {
+          const dx = (e?.clientX ?? startX) - startX;
+          const dy = (e?.clientY ?? startY) - startY;
+          const nextX = origX + dx;
+          const nextY = origY + dy;
+          const landmarks = detectVestDockLandmarks();
+          const effectiveLinked = dockState.linked && !e?.altKey && Boolean(peerStartRect);
+          const groupX = effectiveLinked && dragOrder === 'cm-left' && peerStartRect ? peerStartRect.left + dx : nextX;
+          const snap = computeMagneticSnap({
+            x: groupX,
+            y: nextY,
+            width: dragRect?.width || 148,
+            height: dragRect?.height || 32,
+            ...landmarks,
+            peerRect: peerStartRect,
+            isLinked: effectiveLinked,
+            altKey: e?.altKey === true,
+          });
+
+          if (snap.shouldLink && peerStartRect) {
+            if (effectiveLinked) {
+              const pair = computeLinkedPairPositions({
+                groupX: snap.x,
+                groupY: snap.y,
+                hudWidth: dragRect?.width || 148,
+                cmWidth: peerStartRect.width || 240,
+                order: dragOrder,
+                viewportWidth: landmarks.viewportWidth,
+                viewportHeight: landmarks.viewportHeight,
+                height: Math.max(dragRect?.height || 32, peerStartRect.height || 34),
+              });
+              applyPosition(pair.hudPos);
+              dockState = writeMagneticDockState({ zone: snap.snappedZone, linked: true, order: dragOrder });
+              updateCapsuleBadge();
+              emitDockSync({ type: 'sync', linked: true, zone: snap.snappedZone, order: dragOrder, peerPos: pair.cmPos });
+              saveSettings({ hudPosition: pair.hudPos, copyMonitorPosition: pair.cmPos });
+            } else {
+              const nextOrder = snap.x < peerStartRect.left ? 'hud-left' : 'cm-left';
+              applyPosition({ x: snap.x, y: snap.y });
+              dockState = writeMagneticDockState({ zone: 'peer_link', linked: true, order: nextOrder });
+              updateCapsuleBadge();
+              emitDockSync({ type: 'link', linked: true, zone: 'peer_link', order: nextOrder });
+              if (localPosition) saveSettings({ hudPosition: localPosition });
+              showToast({ message: tr('dock.linkedToast'), tone: 'success', timeoutMs: 2800 });
+            }
+          } else {
+            applyPosition({ x: snap.x, y: snap.y });
+            dockState = writeMagneticDockState({ zone: snap.snappedZone, linked: false });
+            updateCapsuleBadge();
+            if (localPosition) saveSettings({ hudPosition: localPosition });
+          }
+          return;
+        }
         if (localPosition) saveSettings({ hudPosition: localPosition });
       } else if (onClick) {
         onClick(e);
@@ -400,6 +562,12 @@ export function createHud({
       const dash = '—';
       out.perPoint.textContent = m.dollarPerPoint ? `${fmtUsd(m.dollarPerPoint, { decimals: m.dollarPerPoint < 0.01 ? 4 : 2 })} / pt` : dash;
       out.slRisk.textContent = m.totalRiskUsd !== null ? `${fmtUsd(-m.totalRiskUsd)}${m.riskPct !== null ? ` (${fmtPct(m.riskPct)} ${tr('risk.ofBalance')})` : ''}` : dash;
+      if (m.totalRiskUsd !== null) {
+        const refRisk = formatRefCurrency(m.totalRiskUsd, settings.displayCurrency, settings.customFxRates);
+        if (refRisk) {
+          out.slRisk.append(' ', h('span', { class: 'vpt-ref-ccy' }, `(${refRisk})`));
+        }
+      }
       out.margin.textContent = m.requiredMarginUsd !== null ? `${fmtUsd(m.requiredMarginUsd)} · ${fmtNum(m.leverageUsed, 1)}x` : dash;
       out.fees.textContent = m.estFeesUsd !== null ? fmtUsd(m.estFeesUsd) : dash;
       out.rr.textContent = m.rrRatio !== null ? `1 : ${fmtNum(m.rrRatio, 2)}` : dash;
@@ -435,6 +603,10 @@ export function createHud({
         const back = calcRiskMetrics({ entryPrice: entry, stopPrice: stop, qty: calculatedQty, symbolSpec: spec, isFunded: settings.isFunded, accountBalance: settings.accountBalance });
         const risk = state.includeFees ? back.totalRiskUsd : back.grossRiskUsd;
         qtyRisk.textContent = `≈ ${fmtUsd(-risk)} · ${fmtUsd(calculatedQty, { decimals: calculatedQty < 0.01 ? 4 : 2 })} / pt`;
+        const refBackRisk = formatRefCurrency(risk, settings.displayCurrency, settings.customFxRates);
+        if (refBackRisk) {
+          qtyRisk.append(' ', h('span', { class: 'vpt-ref-ccy' }, `(${refBackRisk})`));
+        }
       } else {
         qtyRisk.textContent = '';
       }
@@ -789,11 +961,81 @@ export function createHud({
         class: 'vpt-btn vpt-btn-ghost vpt-btn-xs',
         onClick: () => {
           localPosition = null;
+          dockState = writeMagneticDockState({ zone: null, linked: false, order: 'hud-left' });
+          updateCapsuleBadge();
+          emitDockSync({ type: 'unlink', linked: false });
           applyPosition(null);
           saveSettings({ hudPosition: null, copyMonitorPosition: null });
         },
       },
       tr('hud.resetPos'),
+    );
+
+    // Multi-Currency Reference Display (General tab)
+    const currencySel = h(
+      'select',
+      {
+        class: 'vpt-select',
+        'aria-label': tr('currency.label'),
+        onChange: (e) => {
+          saveSettings({ displayCurrency: normalizeDisplayCurrency(e.target.value) });
+        },
+      },
+      ...DISPLAY_CURRENCIES.map((code) => h('option', { value: code }, `${code} (${CURRENCY_SYMBOLS[code]})`)),
+    );
+    const customFxInput = h('input', {
+      class: 'vpt-input vpt-fx-rate-input',
+      type: 'text',
+      inputmode: 'decimal',
+      autocomplete: 'off',
+      spellcheck: 'false',
+    });
+    customFxInput.addEventListener('change', () => {
+      const code = normalizeDisplayCurrency(ctx.settings?.displayCurrency);
+      if (code === 'USD') return;
+      const nextRates = sanitizeCustomFxRates(ctx.settings?.customFxRates);
+      const rawStr = customFxInput.value.trim();
+      if (!rawStr) {
+        delete nextRates[code];
+      } else {
+        const n = parseNumber(rawStr);
+        if (Number.isFinite(n) && n > 0 && n <= 1_000_000) {
+          nextRates[code] = Number(n.toFixed(6));
+        } else {
+          delete nextRates[code];
+        }
+      }
+      saveSettings({ customFxRates: nextRates });
+    });
+    const resetFxBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'vpt-btn vpt-btn-ghost vpt-btn-xs',
+        onClick: () => {
+          const code = normalizeDisplayCurrency(ctx.settings?.displayCurrency);
+          if (code === 'USD') return;
+          const nextRates = sanitizeCustomFxRates(ctx.settings?.customFxRates);
+          delete nextRates[code];
+          customFxInput.value = '';
+          saveSettings({ customFxRates: nextRates });
+        },
+      },
+      tr('currency.resetRate'),
+    );
+    const customFxRow = h(
+      'div',
+      { class: 'vpt-field vpt-fx-rate-field' },
+      h('span', { class: 'vpt-field-label' }, tr('currency.customRate')),
+      h('div', { class: 'vpt-row vpt-fx-rate-row' }, customFxInput, resetFxBtn),
+    );
+    const currencyCard = h(
+      'div',
+      { class: 'vpt-section-card vpt-currency-card' },
+      h('h4', { class: 'vpt-section-title' }, tr('currency.title')),
+      h('label', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('currency.label')), currencySel),
+      customFxRow,
+      h('p', { class: 'vpt-note vpt-currency-disclaimer' }, tr('currency.disclaimer')),
     );
 
     const layoutAndDeviceSection = buildLayoutAndDeviceSection({
@@ -1060,6 +1302,7 @@ export function createHud({
         h('label', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('popup.language')), langSel),
         h('div', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('theme.label')), themeGrid),
       ),
+      currencyCard,
       layoutAndDeviceSection.el,
       keepAwakeSection.el,
       copyMonitorSettingsSection.el,
@@ -1164,6 +1407,17 @@ export function createHud({
       execSessionTag.textContent = isLive ? (getHasSession() ? tr('mode.liveConnected') : tr('mode.liveLoggedOut')) : '';
       execSessionTag.style.display = isLive ? 'block' : 'none';
       langSel.value = s.locale;
+      const activeCcy = normalizeDisplayCurrency(s.displayCurrency);
+      currencySel.value = activeCcy;
+      customFxRow.style.display = activeCcy === 'USD' ? 'none' : 'flex';
+      if (activeCcy !== 'USD') {
+        const customVal = s.customFxRates?.[activeCcy];
+        customFxInput.placeholder = `${DEFAULT_FX_RATES[activeCcy]}`;
+        if (document.activeElement !== customFxInput) {
+          customFxInput.value = typeof customVal === 'number' && customVal > 0 ? String(customVal) : '';
+        }
+        resetFxBtn.disabled = !(typeof customVal === 'number' && customVal > 0);
+      }
       for (const [id, btn] of Object.entries(themeBtns)) {
         btn.classList.toggle('vpt-theme-pill-on', (s.theme || DEFAULT_THEME) === id);
       }
@@ -1363,13 +1617,29 @@ export function createHud({
       if (id === 'settings') settingsApi?.sync();
     };
 
-    // Collapsed draggable floating capsule + optional 1-click workspace switcher pill
+    // Collapsed draggable floating capsule + optional 1-click workspace switcher pill + linked detach button
     capsuleRiskEl = h('span', { class: 'vpt-capsule-badge' }, state.lastRiskBadge);
     capsuleUpdateEl = h('span', { class: 'vpt-capsule-update' }, '');
+    capsuleDetachBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'vpt-link-detach-btn',
+        title: tr('dock.linkedTitle'),
+        'aria-label': tr('dock.linkedTitle'),
+        style: { display: dockState.linked ? 'inline-flex' : 'none' },
+        onClick: (e) => {
+          e.stopPropagation();
+          detachLinkedPair({ notify: true });
+        },
+      },
+      '🔗',
+    );
     updateCapsuleBadge();
     const capsule = h(
       'button',
       {
+        id: 'vpt-capsule',
         type: 'button',
         class: 'vpt-capsule',
         title: tr('hud.capsule.dragHint'),
@@ -1381,7 +1651,7 @@ export function createHud({
       capsuleRiskEl,
       h('span', { class: 'vpt-capsule-chevron', 'aria-hidden': 'true' }, '▴'),
     );
-    attachDrag(capsule, { onClick: () => setCollapsed(false) });
+    attachDrag(capsule, { onClick: () => setCollapsed(false), isCapsule: true });
 
     if (isFeatureActive(s, 'workspaces')) {
       capsuleWsApi = buildCapsuleWorkspaceSwitcher({
@@ -1399,6 +1669,7 @@ export function createHud({
       'div',
       { class: 'vpt-capsule-wrap' },
       capsule,
+      capsuleDetachBtn,
       capsuleWsApi ? capsuleWsApi.buttonEl : null,
       capsuleWsApi ? capsuleWsApi.popoverEl : null,
     );
@@ -1492,6 +1763,7 @@ export function createHud({
         document.documentElement.append(root);
         document.addEventListener('input', onPageInput, true);
         globalThis.addEventListener?.('resize', onResize);
+        globalThis.window?.addEventListener?.(MAGNETIC_DOCK_SYNC_EVENT, onExternalDockSync);
         timer = setInterval(() => {
           if (!collapsed && activeTab === 'risk') riskApi?.sync();
         }, 1000);
@@ -1537,6 +1809,8 @@ export function createHud({
       timer = null;
       document.removeEventListener('input', onPageInput, true);
       globalThis.removeEventListener?.('resize', onResize);
+      globalThis.window?.removeEventListener?.(MAGNETIC_DOCK_SYNC_EVENT, onExternalDockSync);
+      hideSnapGhost();
       riskApi?.destroy();
       watchlistApi?.destroy();
       workspacesApi?.destroy();
@@ -1547,6 +1821,7 @@ export function createHud({
       root = null;
       capsuleRiskEl = null;
       capsuleUpdateEl = null;
+      capsuleDetachBtn = null;
       uiKey = '';
     },
   };

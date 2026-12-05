@@ -2227,6 +2227,149 @@ html.vpt-tweak-compact .vpt-tab {
   margin: 0;
 }
 
+/* ---------- v1.3.2: Chart Visuals Colors & Presets ---------- */
+.vpt-cv-colors-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.vpt-cv-color-pickers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.vpt-cv-color-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: var(--vpt-radius, 6px);
+  border: 1px solid var(--vpt-border);
+  background: var(--vpt-surface-alt);
+  font-size: 11px;
+  color: var(--vpt-text);
+  cursor: pointer;
+}
+.vpt-cv-color-lbl {
+  font-weight: 600;
+}
+.vpt-color-input {
+  width: 26px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--vpt-border);
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+.vpt-color-input:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.vpt-cv-color-presets {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+.vpt-cv-color-preset {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 10px;
+  padding: 4px 6px;
+  white-space: nowrap;
+}
+.vpt-color-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+/* ---------- v1.3.2: Multi-Currency Reference Display ---------- */
+.vpt-ref-ccy {
+  color: var(--vpt-muted);
+  font-size: 10px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  margin-left: 4px;
+}
+.vpt-cm-col-pnl {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  line-height: 1.25;
+}
+.vpt-cm-row-pnl-ref {
+  font-size: 9.5px;
+  margin-left: 0;
+  opacity: 0.85;
+}
+.vpt-cm-pill-ref {
+  font-size: 10px;
+  opacity: 0.82;
+  margin-left: 2px;
+}
+.vpt-fx-rate-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.vpt-fx-rate-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.vpt-currency-disclaimer {
+  margin: 0;
+  font-size: 10px;
+  line-height: 1.35;
+}
+
+/* ---------- v1.3.2: Magnetic Dock Ghost Drop Zone & Linked Detach Button ---------- */
+.vpt-snap-ghost {
+  position: fixed;
+  z-index: 2147483640;
+  pointer-events: none;
+  border-radius: 999px;
+  border: 1.5px dashed rgba(34, 211, 238, 0.82);
+  background: rgba(34, 211, 238, 0.14);
+  box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.25), 0 4px 18px rgba(34, 211, 238, 0.18);
+  transition: left 90ms ease-out, top 90ms ease-out, width 90ms ease-out, height 90ms ease-out;
+}
+.vpt-link-detach-btn {
+  appearance: none;
+  border: 1px solid var(--vpt-accent-border);
+  background: var(--vpt-accent-soft);
+  color: var(--vpt-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  margin: 0 2px;
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 120ms ease, transform 120ms ease;
+}
+.vpt-link-detach-btn:hover {
+  background: var(--vpt-accent);
+  color: var(--vpt-accent-ink);
+  transform: scale(1.06);
+}
+.vpt-cm-detach-btn {
+  margin-left: 3px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .vpt-rf-danger, .vpt-kill-banner, .vpt-toast, .vpt-cm-armed { animation: none; }
+  .vpt-snap-ghost { transition: none; }
 }

@@ -97,6 +97,12 @@ function main() {
   if (!existsSync(join(ROOT, 'src/shared/chart-visuals.js'))) {
     throw new Error('Missing required Chart Visuals module: src/shared/chart-visuals.js');
   }
+  if (!existsSync(join(ROOT, 'src/shared/currency.js'))) {
+    throw new Error('Missing required Multi-Currency module: src/shared/currency.js');
+  }
+  if (!existsSync(join(ROOT, 'src/shared/magnetic-dock.js'))) {
+    throw new Error('Missing required Magnetic Dock module: src/shared/magnetic-dock.js');
+  }
   if (!existsSync(join(ROOT, 'src/shared/partner-codes.js'))) {
     throw new Error('Missing required Partner Codes module: src/shared/partner-codes.js');
   }

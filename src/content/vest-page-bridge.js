@@ -969,6 +969,7 @@
 
   const CV_DEFAULTS = Object.freeze({
     markerStyle: 'arrow_price',
+    markerSize: 10,
     showExecPrice: true,
     execPriceFontSize: 10,
     execPriceBold: true,
@@ -980,7 +981,23 @@
     positionPlacement: 'left',
   });
 
-  const CV_VALID_STYLES = ['arrow_price', 'arrow_only', 'mini_dot', 'default_bs', 'hidden'];
+  const CV_VALID_STYLES = [
+    'arrow_price',
+    'arrow_only',
+    'chevron_price',
+    'pointer_arrow',
+    'hollow_triangle',
+    'diamond_price',
+    'mini_dot',
+    'default_bs',
+    'hidden',
+  ];
+  const CV_STYLE_GLYPHS = Object.freeze({
+    chevron_price: Object.freeze({ buy: '⌃', sell: '⌄' }),
+    pointer_arrow: Object.freeze({ buy: '↑', sell: '↓' }),
+    hollow_triangle: Object.freeze({ buy: '△', sell: '▽' }),
+    diamond_price: Object.freeze({ buy: '◆', sell: '◆' }),
+  });
   const CV_POSITION_COLOR_SETTERS = [
     'setBodyBackgroundColor',
     'setQuantityBackgroundColor',
@@ -1043,6 +1060,7 @@
     const r = raw && typeof raw === 'object' ? raw : {};
     return {
       markerStyle: CV_VALID_STYLES.includes(r.markerStyle) ? r.markerStyle : CV_DEFAULTS.markerStyle,
+      markerSize: Math.round(cvClamp(r.markerSize, 6, 24, CV_DEFAULTS.markerSize)),
       showExecPrice: typeof r.showExecPrice === 'boolean' ? r.showExecPrice : CV_DEFAULTS.showExecPrice,
       execPriceFontSize: Math.round(cvClamp(r.execPriceFontSize, 9, 22, CV_DEFAULTS.execPriceFontSize)),
       execPriceBold: typeof r.execPriceBold === 'boolean' ? r.execPriceBold : CV_DEFAULTS.execPriceBold,
@@ -1331,6 +1349,9 @@
     const textAlpha = Math.min(1, Number((cfg.markerOpacity + 0.1).toFixed(4)));
     const weight = cfg.execPriceBold ? 'bold ' : '';
     const font = `${weight}${cfg.execPriceFontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+    const styleGlyph = CV_STYLE_GLYPHS[cfg.markerStyle] || null;
+    const arrowHeight = cfg.markerSize;
+    const arrowSpacing = Math.max(2, Math.round(cfg.markerSize * 0.25));
 
     try {
       for (const mark of marks) {
@@ -1339,9 +1360,13 @@
         const baseColor = parsed.side === 'buy' ? cfg.buyColor : cfg.sellColor;
         const arrowColor = cvApplyAlpha(baseColor, cfg.markerOpacity);
         const textColor = cvApplyAlpha(baseColor, textAlpha);
-        const text = cfg.markerStyle === 'arrow_price' && cfg.showExecPrice && parsed.formattedPrice
-          ? parsed.formattedPrice
-          : '';
+        const glyphChar = styleGlyph ? (parsed.side === 'buy' ? styleGlyph.buy : styleGlyph.sell) : '';
+        let text = '';
+        if (cfg.markerStyle === 'arrow_price') {
+          text = cfg.showExecPrice && parsed.formattedPrice ? parsed.formattedPrice : '';
+        } else if (styleGlyph) {
+          text = cfg.showExecPrice && parsed.formattedPrice ? `${glyphChar} ${parsed.formattedPrice}` : glyphChar;
+        }
 
         const shape = chart.createExecutionShape();
         if (!shape || typeof shape !== 'object') continue;
@@ -1352,8 +1377,8 @@
         if (typeof shape.setTextColor === 'function') shape.setTextColor(textColor);
         if (typeof shape.setFont === 'function') shape.setFont(font);
         if (typeof shape.setText === 'function') shape.setText(text);
-        if (typeof shape.setArrowHeight === 'function') shape.setArrowHeight(10);
-        if (typeof shape.setArrowSpacing === 'function') shape.setArrowSpacing(3);
+        if (typeof shape.setArrowHeight === 'function') shape.setArrowHeight(arrowHeight);
+        if (typeof shape.setArrowSpacing === 'function') shape.setArrowSpacing(arrowSpacing);
         if (parsed.tooltip && typeof shape.setTooltip === 'function') shape.setTooltip(parsed.tooltip);
         customExecutionShapes.push(shape);
       }
@@ -1367,15 +1392,20 @@
   function buildFallbackArrowMarks(marks, cfg) {
     const textAlpha = Math.min(1, Number((cfg.markerOpacity + 0.1).toFixed(4)));
     const bgAlpha = Math.max(0.15, Number((cfg.markerOpacity * 0.25).toFixed(4)));
+    const styleGlyph = CV_STYLE_GLYPHS[cfg.markerStyle] || null;
+    const minSize = Math.max(10, cfg.markerSize + 4);
     const out = [];
     for (const mark of marks) {
       const parsed = cvParseVestMark(mark);
       if (!parsed) continue;
       const baseColor = parsed.side === 'buy' ? cfg.buyColor : cfg.sellColor;
+      const label = styleGlyph
+        ? (parsed.side === 'buy' ? styleGlyph.buy : styleGlyph.sell)
+        : (parsed.side === 'buy' ? '▲' : '▼');
       out.push({
         ...mark,
-        label: parsed.side === 'buy' ? '▲' : '▼',
-        minSize: 16,
+        label,
+        minSize,
         labelFontColor: cvApplyAlpha(baseColor, textAlpha),
         color: {
           border: cvApplyAlpha(baseColor, cfg.markerOpacity),
@@ -1387,6 +1417,7 @@
   }
 
   function buildMiniDotMarks(marks, cfg) {
+    const minSize = Math.max(8, cfg.markerSize);
     return marks.map((mark) => {
       const parsed = cvParseVestMark(mark);
       if (!parsed) return mark;
@@ -1395,7 +1426,7 @@
       return {
         ...mark,
         label: '',
-        minSize: 10,
+        minSize,
         labelFontColor: rgba,
         color: { border: rgba, background: rgba },
       };
@@ -1723,7 +1754,11 @@
     }
 
     if (Array.isArray(lastRawMarks)) {
-      if (cfg.markerStyle === 'arrow_price' || cfg.markerStyle === 'arrow_only') {
+      if (
+        cfg.markerStyle !== 'default_bs' &&
+        cfg.markerStyle !== 'hidden' &&
+        cfg.markerStyle !== 'mini_dot'
+      ) {
         renderArrowExecutions(chart, lastRawMarks, cfg);
       }
     }

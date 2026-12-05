@@ -14,6 +14,15 @@ import {
 } from '../shared/constants.js';
 import { t } from '../shared/i18n.js';
 import { fmtUsd, fmtNum, fmtQty, parseNumber } from '../shared/format.js';
+import { formatRefCurrency } from '../shared/currency.js';
+import {
+  computeMagneticSnap,
+  computeLinkedPairPositions,
+  readMagneticDockState,
+  writeMagneticDockState,
+  detectVestDockLandmarks,
+  MAGNETIC_DOCK_SYNC_EVENT,
+} from '../shared/magnetic-dock.js';
 import {
   buildExecutionModePatch,
   buildFeatureTogglePatch,
@@ -27,7 +36,7 @@ import {
   createSampleMonitorAccounts,
   buildAccountsFromCopierSettings,
 } from '../shared/copy-monitor-state.js';
-import { h, debounce, showToast } from './dom-utils.js';
+import { h, debounce, showToast, showSnapGhost, hideSnapGhost } from './dom-utils.js';
 import { recordError } from '../shared/error-log.js';
 import { clampHudPosition } from './risk-panel.js';
 import { readVestActiveAccountFromStorage } from './account-lock.js';
@@ -654,6 +663,7 @@ export function createCopyMonitor({
   let settings = null;
   let root = null;
   let localPosition = null;
+  let dockState = readMagneticDockState();
   let sampleAccounts = createSampleMonitorAccounts();
   let liveAccounts = [];
   let hasFetchedLiveData = false;
@@ -1074,13 +1084,56 @@ export function createCopyMonitor({
     }
   }
 
-  function attachDrag(handleEl, { onClick, promotePreviewOnDrag = false } = {}) {
+  function emitDockSync(payload) {
+    try {
+      globalThis.window?.dispatchEvent?.(new CustomEvent(MAGNETIC_DOCK_SYNC_EVENT, { detail: { source: 'cm', ...payload } }));
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function getPeerCapsuleRect() {
+    const el = globalThis.document?.getElementById?.('vpt-hud');
+    if (!el || !el.classList?.contains?.('vpt-collapsed') || el.style?.display === 'none') return null;
+    const r = el.getBoundingClientRect?.();
+    return r && r.width > 0 && r.height > 0 ? r : null;
+  }
+
+  function detachLinkedPair({ notify = true } = {}) {
+    dockState = writeMagneticDockState({ linked: false });
+    emitDockSync({ type: 'unlink', linked: false });
+    render();
+    if (notify) {
+      showToast({ message: tr('dock.detachedToast'), tone: 'info', timeoutMs: 2600 });
+    }
+  }
+
+  function onExternalDockSync(e) {
+    const detail = e?.detail;
+    if (!detail || detail.source === 'cm') return;
+    const prevLinked = dockState.linked;
+    dockState = readMagneticDockState();
+    if (typeof detail.linked === 'boolean') {
+      dockState = { ...dockState, linked: detail.linked };
+    }
+    if (detail.peerPos && typeof detail.peerPos.x === 'number' && typeof detail.peerPos.y === 'number') {
+      applyPosition(detail.peerPos);
+    }
+    if (prevLinked !== dockState.linked || detail.type === 'link' || detail.type === 'unlink') {
+      render();
+    }
+  }
+
+  function attachDrag(handleEl, { onClick, promotePreviewOnDrag = false, isMiniPill = false } = {}) {
     let dragging = false;
     let moved = false;
     let startX = 0;
     let startY = 0;
     let origX = 0;
     let origY = 0;
+    let dragRect = null;
+    let peerStartRect = null;
+    let dragOrder = 'hud-left';
 
     const detachWinListeners = () => {
       globalThis.window?.removeEventListener?.('pointermove', onPointerMove);
@@ -1090,15 +1143,19 @@ export function createCopyMonitor({
 
     const onPointerDown = (e) => {
       if (e.button !== undefined && e.button !== 0) return;
-      if (e.target?.closest?.('button, input, select')) return;
+      if (e.target?.closest?.('button, input, select, .vpt-link-detach-btn')) return;
       const anchorEl = promotePreviewOnDrag ? handleEl.closest?.('.vpt-cm-preview-card') || root : root;
       const rect = anchorEl.getBoundingClientRect();
+      dockState = readMagneticDockState();
       dragging = true;
       moved = false;
       startX = e.clientX;
       startY = e.clientY;
       origX = rect.left;
       origY = rect.top;
+      dragRect = rect;
+      peerStartRect = isMiniPill && getMode() === 'mini' ? getPeerCapsuleRect() : null;
+      dragOrder = peerStartRect && peerStartRect.left < rect.left ? 'hud-left' : dockState.order || 'cm-left';
       globalThis.window?.addEventListener?.('pointermove', onPointerMove);
       globalThis.window?.addEventListener?.('pointerup', finish);
       globalThis.window?.addEventListener?.('pointercancel', finish);
@@ -1120,7 +1177,45 @@ export function createCopyMonitor({
         root?.classList.add('vpt-dragging');
       }
       if (!moved) return;
-      applyPosition({ x: origX + dx, y: origY + dy });
+
+      const nextX = origX + dx;
+      const nextY = origY + dy;
+
+      if (isMiniPill && getMode() === 'mini') {
+        if (dockState.linked && e.altKey) {
+          dockState = writeMagneticDockState({ linked: false });
+          emitDockSync({ type: 'unlink', linked: false });
+        }
+        const effectiveLinked = dockState.linked && !e.altKey && Boolean(peerStartRect);
+        const landmarks = detectVestDockLandmarks();
+        const groupX = effectiveLinked && dragOrder === 'hud-left' && peerStartRect ? peerStartRect.left + dx : nextX;
+        const snap = computeMagneticSnap({
+          x: groupX,
+          y: nextY,
+          width: dragRect?.width || 240,
+          height: dragRect?.height || 34,
+          ...landmarks,
+          peerRect: peerStartRect,
+          isLinked: effectiveLinked,
+          altKey: e.altKey === true,
+        });
+        if (snap.ghostRect) showSnapGhost(snap.ghostRect, snap.snappedZone);
+        else hideSnapGhost();
+
+        applyPosition({ x: nextX, y: nextY });
+        if (effectiveLinked && peerStartRect) {
+          emitDockSync({
+            type: 'drag-move',
+            linked: true,
+            peerPos: { x: Math.round(peerStartRect.left + dx), y: Math.round(nextY) },
+          });
+        }
+        const previewEl = root?.querySelector?.('.vpt-cm-preview-panel');
+        if (previewEl) positionPreviewPanel(previewEl);
+        return;
+      }
+
+      applyPosition({ x: nextX, y: nextY });
       const previewEl = root?.querySelector?.('.vpt-cm-preview-panel');
       if (previewEl) positionPreviewPanel(previewEl);
     };
@@ -1131,7 +1226,59 @@ export function createCopyMonitor({
       detachWinListeners();
       island.setDragging(false);
       root?.classList.remove('vpt-dragging');
+      hideSnapGhost();
       if (moved) {
+        if (isMiniPill && getMode() === 'mini') {
+          const dx = (e?.clientX ?? startX) - startX;
+          const dy = (e?.clientY ?? startY) - startY;
+          const nextX = origX + dx;
+          const nextY = origY + dy;
+          const landmarks = detectVestDockLandmarks();
+          const effectiveLinked = dockState.linked && !e?.altKey && Boolean(peerStartRect);
+          const groupX = effectiveLinked && dragOrder === 'hud-left' && peerStartRect ? peerStartRect.left + dx : nextX;
+          const snap = computeMagneticSnap({
+            x: groupX,
+            y: nextY,
+            width: dragRect?.width || 240,
+            height: dragRect?.height || 34,
+            ...landmarks,
+            peerRect: peerStartRect,
+            isLinked: effectiveLinked,
+            altKey: e?.altKey === true,
+          });
+
+          if (snap.shouldLink && peerStartRect) {
+            if (effectiveLinked) {
+              const pair = computeLinkedPairPositions({
+                groupX: snap.x,
+                groupY: snap.y,
+                hudWidth: peerStartRect.width || 148,
+                cmWidth: dragRect?.width || 240,
+                order: dragOrder,
+                viewportWidth: landmarks.viewportWidth,
+                viewportHeight: landmarks.viewportHeight,
+                height: Math.max(dragRect?.height || 34, peerStartRect.height || 32),
+              });
+              applyPosition(pair.cmPos);
+              dockState = writeMagneticDockState({ zone: snap.snappedZone, linked: true, order: dragOrder });
+              emitDockSync({ type: 'sync', linked: true, zone: snap.snappedZone, order: dragOrder, peerPos: pair.hudPos });
+              persistSettings({ copyMonitorPosition: pair.cmPos, hudPosition: pair.hudPos });
+            } else {
+              const nextOrder = snap.x < peerStartRect.left ? 'cm-left' : 'hud-left';
+              applyPosition({ x: snap.x, y: snap.y });
+              dockState = writeMagneticDockState({ zone: 'peer_link', linked: true, order: nextOrder });
+              emitDockSync({ type: 'link', linked: true, zone: 'peer_link', order: nextOrder });
+              if (localPosition) persistSettings({ copyMonitorPosition: localPosition });
+              render();
+              showToast({ message: tr('dock.linkedToast'), tone: 'success', timeoutMs: 2800 });
+            }
+          } else {
+            applyPosition({ x: snap.x, y: snap.y });
+            dockState = writeMagneticDockState({ zone: snap.snappedZone, linked: false });
+            if (localPosition) persistSettings({ copyMonitorPosition: localPosition });
+          }
+          return;
+        }
         if (localPosition) persistSettings({ copyMonitorPosition: localPosition });
       } else if (onClick) {
         onClick(e);
@@ -1351,6 +1498,8 @@ export function createCopyMonitor({
   function dockToHeader() {
     const { settingsPatch } = island.dockToHeader();
     localPosition = null;
+    dockState = writeMagneticDockState({ zone: null, linked: false });
+    emitDockSync({ type: 'unlink', linked: false });
     settings = settings ? { ...settings, ...settingsPatch } : settings;
     persistSettings(settingsPatch);
     applyPosition(null);
@@ -1592,7 +1741,14 @@ export function createCopyMonitor({
       h(
         'div',
         { class: `vpt-cm-col-pnl ${pnlClass}` },
-        acc.isOpen ? fmtUsd(acc.unrealizedPnlUsd, { sign: true }) : '$0.00',
+        h('span', { class: 'vpt-cm-pnl-usd' }, acc.isOpen ? fmtUsd(acc.unrealizedPnlUsd, { sign: true }) : '$0.00'),
+        (() => {
+          if (!acc.isOpen) return null;
+          const refPnl = formatRefCurrency(acc.unrealizedPnlUsd, settings?.displayCurrency, settings?.customFxRates, {
+            signed: true,
+          });
+          return refPnl ? h('span', { class: 'vpt-ref-ccy vpt-cm-row-pnl-ref' }, refPnl) : null;
+        })(),
       ),
       h('div', { class: 'vpt-cm-col-acts' }, beBtn, closeBtn, pauseBtn, guardBtn),
     );
@@ -1650,6 +1806,8 @@ export function createCopyMonitor({
     totalRealizedText,
     totalRealizedCls,
     totalEquityText,
+    totalEquityRefText,
+    totalPnlRefText,
     isLive,
     pollSec,
     isPreview,
@@ -1785,6 +1943,7 @@ export function createCopyMonitor({
           { class: 'vpt-cm-summary-item' },
           h('span', { class: 'vpt-cm-summary-label' }, `${tr('cm.totalEquity')}:`),
           h('span', { class: 'vpt-cm-summary-val' }, totalEquityText),
+          totalEquityRefText ? h('span', { class: 'vpt-ref-ccy' }, totalEquityRefText) : null,
         ),
         h('span', { class: 'vpt-cm-summary-sep' }, '·'),
         h(
@@ -1792,6 +1951,7 @@ export function createCopyMonitor({
           { class: 'vpt-cm-summary-item' },
           h('span', { class: 'vpt-cm-summary-label' }, `${tr('cm.totalUpnl')}:`),
           h('span', { class: `vpt-cm-summary-val ${totalPnlCls}` }, totalPnlText),
+          totalPnlRefText ? h('span', { class: 'vpt-ref-ccy' }, totalPnlRefText) : null,
         ),
         h('span', { class: 'vpt-cm-summary-sep' }, '·'),
         h(
@@ -1907,6 +2067,12 @@ export function createCopyMonitor({
     const isLive = isLiveRequested();
     const isSyncingLive = isLive && !hasSyncedLiveOnce;
     const totalEquityText = isSyncingLive ? tr('cm.syncing') : fmtUsd(summary.totalEquityUsd);
+    const totalEquityRefText = isSyncingLive
+      ? ''
+      : formatRefCurrency(summary.totalEquityUsd, settings?.displayCurrency, settings?.customFxRates);
+    const totalPnlRefText = formatRefCurrency(rawUpnl, settings?.displayCurrency, settings?.customFxRates, {
+      signed: true,
+    });
     const pollSec = getPollSec();
 
     const followerEnabledById = new Map(
@@ -1940,6 +2106,28 @@ export function createCopyMonitor({
     if (isMini) {
       const pillPnlText = rawUpnl === 0 ? '+$0.00' : formatCompactSignedUsd(rawUpnl);
       const pillEquityText = isSyncingLive ? tr('cm.syncing') : formatCompactUsd(summary.totalEquityUsd);
+      const pillPnlRefText = isSyncingLive
+        ? ''
+        : formatRefCurrency(rawUpnl, settings?.displayCurrency, settings?.customFxRates, {
+            signed: true,
+            compact: true,
+          });
+      const detachBtn = dockState.linked
+        ? h(
+            'button',
+            {
+              type: 'button',
+              class: 'vpt-link-detach-btn vpt-cm-detach-btn',
+              title: tr('dock.linkedTitle'),
+              'aria-label': tr('dock.linkedTitle'),
+              onClick: (e) => {
+                e.stopPropagation();
+                detachLinkedPair({ notify: true });
+              },
+            },
+            '🔗',
+          )
+        : null;
       const pill = h(
         'div',
         {
@@ -1978,8 +2166,10 @@ export function createCopyMonitor({
         h('span', { class: 'vpt-cm-pill-cnt' }, tr('cm.miniCount', { n: summary.accountCount })),
         h('span', { class: 'vpt-cm-pill-sep' }, '·'),
         h('span', { class: `vpt-cm-pill-pnl ${totalPnlCls}` }, `uPnL ${pillPnlText}`),
+        pillPnlRefText ? h('span', { class: 'vpt-ref-ccy vpt-cm-pill-ref' }, pillPnlRefText) : null,
         h('span', { class: 'vpt-cm-pill-sep' }, '·'),
         h('span', { class: `vpt-cm-pill-equity ${isSyncingLive ? 'vpt-cm-pill-syncing' : ''}` }, pillEquityText),
+        detachBtn,
         h(
           'span',
           {
@@ -1989,7 +2179,7 @@ export function createCopyMonitor({
           '▾',
         ),
       );
-      attachDrag(pill, { onClick: pinExpanded });
+      attachDrag(pill, { onClick: pinExpanded, isMiniPill: true });
       root.append(pill);
 
       if (isPreview) {
@@ -2000,6 +2190,8 @@ export function createCopyMonitor({
           totalRealizedText,
           totalRealizedCls,
           totalEquityText,
+          totalEquityRefText,
+          totalPnlRefText,
           isLive,
           pollSec,
           isPreview: true,
@@ -2033,6 +2225,8 @@ export function createCopyMonitor({
       totalRealizedText,
       totalRealizedCls,
       totalEquityText,
+      totalEquityRefText,
+      totalPnlRefText,
       isLive,
       pollSec,
       isPreview: false,
@@ -2131,6 +2325,7 @@ export function createCopyMonitor({
         root.addEventListener('pointerdown', onRootPointerDown);
         document.documentElement.append(root);
         globalThis.addEventListener?.('resize', onResize);
+        globalThis.window?.addEventListener?.(MAGNETIC_DOCK_SYNC_EVENT, onExternalDockSync);
         globalThis.window?.addEventListener?.('online', onOnline);
         globalThis.window?.addEventListener?.('focus', onWindowFocus);
         globalThis.document?.addEventListener?.('visibilitychange', onVisibilityChange);
@@ -2168,6 +2363,8 @@ export function createCopyMonitor({
       hasSyncedLiveOnce = false;
       discoveredNewAccounts = [];
       globalThis.removeEventListener?.('resize', onResize);
+      globalThis.window?.removeEventListener?.(MAGNETIC_DOCK_SYNC_EVENT, onExternalDockSync);
+      hideSnapGhost();
       globalThis.window?.removeEventListener?.('online', onOnline);
       globalThis.window?.removeEventListener?.('focus', onWindowFocus);
       globalThis.document?.removeEventListener?.('visibilitychange', onVisibilityChange);

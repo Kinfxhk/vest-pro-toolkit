@@ -20,6 +20,7 @@ import {
 import { normalizeLocale, DEFAULT_LOCALE } from './i18n.js';
 import { DEFAULT_CHART_VISUALS, normalizeChartVisuals } from './chart-visuals.js';
 import { DEFAULT_MCP_SETTINGS, sanitizeMcpSettings } from './mcp-config.js';
+import { normalizeDisplayCurrency, sanitizeCustomFxRates } from './currency.js';
 
 export { COPY_MONITOR_POLL_PRESETS, DEFAULT_COPY_MONITOR_POLL_SEC, DEFAULT_MCP_SETTINGS, sanitizeMcpSettings };
 
@@ -95,6 +96,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   liveExecution: false,
   couponSwapEnabled: true, // only effective once termsAccepted === true
   locale: DEFAULT_LOCALE,
+  displayCurrency: 'USD',
+  customFxRates: Object.freeze({}),
   theme: DEFAULT_THEME,
   viewportMode: DEFAULT_VIEWPORT_MODE,
 
@@ -378,6 +381,8 @@ export function mergeSettings(stored) {
     liveExecution,
     couponSwapEnabled,
     locale: normalizeLocale(s.locale, d.locale),
+    displayCurrency: normalizeDisplayCurrency(s.displayCurrency),
+    customFxRates: sanitizeCustomFxRates(s.customFxRates),
     theme: oneOf(s.theme, THEMES, d.theme),
     viewportMode: oneOf(s.viewportMode, VIEWPORT_MODES, d.viewportMode),
 
@@ -419,6 +424,8 @@ export function mergeSettings(stored) {
     copier,
   };
 }
+
+export const sanitizeSettings = mergeSettings;
 
 /** True only when the user accepted the CURRENT terms version. */
 export function isConsentValid(settings) {

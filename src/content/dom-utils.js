@@ -169,3 +169,37 @@ export function debounce(fn, ms) {
     timer = setTimeout(() => fn(...args), ms);
   };
 }
+
+let snapGhostEl = null;
+
+/** Render or update the translucent dashed cyan Magnetic Snap Ghost Drop Zone overlay. */
+export function showSnapGhost(ghostRect, zone = '') {
+  const doc = globalThis.document;
+  if (!doc?.documentElement || !ghostRect) {
+    hideSnapGhost();
+    return;
+  }
+  if (!snapGhostEl || !snapGhostEl.isConnected) {
+    snapGhostEl = h('div', {
+      id: 'vpt-snap-ghost',
+      class: 'vpt-snap-ghost',
+      'data-vpt-ui': '1',
+      'aria-hidden': 'true',
+    });
+    doc.documentElement.append(snapGhostEl);
+  }
+  snapGhostEl.dataset.zone = zone || '';
+  snapGhostEl.style.left = `${Math.round(ghostRect.x)}px`;
+  snapGhostEl.style.top = `${Math.round(ghostRect.y)}px`;
+  snapGhostEl.style.width = `${Math.max(40, Math.round(ghostRect.width))}px`;
+  snapGhostEl.style.height = `${Math.max(24, Math.round(ghostRect.height))}px`;
+  snapGhostEl.style.display = 'block';
+}
+
+/** Hide and remove the Magnetic Snap Ghost Drop Zone overlay. */
+export function hideSnapGhost() {
+  if (snapGhostEl) {
+    snapGhostEl.remove();
+    snapGhostEl = null;
+  }
+}
