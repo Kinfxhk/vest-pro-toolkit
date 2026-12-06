@@ -21,6 +21,7 @@ import { normalizeLocale, DEFAULT_LOCALE } from './i18n.js';
 import { DEFAULT_CHART_VISUALS, normalizeChartVisuals } from './chart-visuals.js';
 import { DEFAULT_MCP_SETTINGS, sanitizeMcpSettings } from './mcp-config.js';
 import { normalizeDisplayCurrency, sanitizeCustomFxRates } from './currency.js';
+import { normalizeCanonicalAccountId } from './master-lock.js';
 
 export { COPY_MONITOR_POLL_PRESETS, DEFAULT_COPY_MONITOR_POLL_SEC, DEFAULT_MCP_SETTINGS, sanitizeMcpSettings };
 
@@ -493,7 +494,7 @@ export function buildExecutionModePatch(currentSettings, liveExecution) {
     liveExecution: isLive,
     executionMode: isLive ? 'live' : 'dry_run',
     autoBe: { ...autoBe, liveExecution: isLive ? autoBe.liveExecution === true : false },
-    copier: { ...copier, liveExecution: isLive },
+    copier: { ...copier, liveExecution: isLive, _preserveExistingMaster: true },
     ...(isLive ? { copyMonitorSamplePreview: false } : {}),
   };
 }
@@ -586,9 +587,30 @@ export function saveSettings(patch, area = defaultArea()) {
       const existing = (await area.get(nestedKeysPresent)) || {};
       for (const k of nestedKeysPresent) {
         const prevObj = existing[k] && typeof existing[k] === 'object' ? existing[k] : {};
-        p[k] = { ...prevObj, ...p[k] };
+        const incoming = { ...p[k] };
+        if (k === 'copier') {
+          const explicitMasterChange = incoming._explicitMasterChange === true || p._explicitMasterChange === true;
+          const preserveExistingMaster = incoming._preserveExistingMaster === true;
+          delete incoming._explicitMasterChange;
+          delete incoming._preserveExistingMaster;
+          const prevCanonicalMaster = normalizeCanonicalAccountId(prevObj.masterAccountId);
+          // Fail-closed storage guard: once a canonical masterAccountId is persisted in chrome.storage.local,
+          // NEVER allow a stale tab/popup snapshot (_preserveExistingMaster) or default/placeholder ('master'/empty)
+          // to silently overwrite or downgrade it.
+          if (prevCanonicalMaster && !explicitMasterChange && 'masterAccountId' in incoming) {
+            const incomingCanonical = normalizeCanonicalAccountId(incoming.masterAccountId);
+            if (!incomingCanonical || preserveExistingMaster) {
+              incoming.masterAccountId = prevCanonicalMaster;
+            }
+          }
+        }
+        p[k] = { ...prevObj, ...incoming };
       }
+    } else if (p.copier && typeof p.copier === 'object') {
+      delete p.copier._explicitMasterChange;
+      delete p.copier._preserveExistingMaster;
     }
+    delete p._explicitMasterChange;
     await area.set(p);
   };
   saveQueue = saveQueue.then(task, task);

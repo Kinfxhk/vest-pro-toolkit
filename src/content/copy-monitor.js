@@ -42,6 +42,11 @@ import { recordError } from '../shared/error-log.js';
 import { clampHudPosition } from './risk-panel.js';
 import { readVestActiveAccountFromStorage } from './account-lock.js';
 import {
+  isValidCanonicalAccountId,
+  verifyMasterPresenceInAccounts,
+  MASTER_DISARM_REASONS,
+} from '../shared/master-lock.js';
+import {
   normalizeVestAccountsAndPositions,
   fetchAllAccountsPositions,
   fetchAllAccountsOpenOrders,
@@ -848,6 +853,10 @@ export function createCopyMonitor({
   engines = null,
   getHasSession = () => false,
   setHasSession = () => {},
+  getMasterLockState = () => null,
+  onConfirmMaster = () => Promise.resolve(),
+  onDisarmMaster = () => Promise.resolve(),
+  onRegisterTabAccount = () => Promise.resolve(),
 }) {
   const persistSettings =
     typeof saveSettings === 'function'
@@ -1105,6 +1114,10 @@ export function createCopyMonitor({
         hasSyncedLiveOnce = false;
         discoveredNewAccounts = [];
         setHasSession(false);
+        const lockState = getMasterLockState?.();
+        if (lockState?.masterAccountId && lockState.armed) {
+          void onDisarmMaster(MASTER_DISARM_REASONS.DISCONNECTED);
+        }
         consecutiveErrors = Math.min(consecutiveErrors + 1, 3);
         logPollErrorThrottled(
           new Error(`Poll auth error (${acctRes?.status || 401}): ${acctRes?.error || 'UNAUTHORIZED'}`),
@@ -1159,8 +1172,20 @@ export function createCopyMonitor({
       }
 
       const livePricesBySymbol = buildLivePricesMap();
+      // Prefer sessionStorage (strict per-tab) first; fall back to localStorage only if sessionStorage is absent.
       const activeAccountId = readVestActiveAccountFromStorage()?.accountId || '';
+      if (isValidCanonicalAccountId(activeAccountId)) {
+        void onRegisterTabAccount(activeAccountId);
+      }
+      const lockState = getMasterLockState?.() || null;
+      const lockedMasterId = lockState?.masterAccountId || '';
       let effectiveCopier = settings?.copier || {};
+      if (lockedMasterId && !isMasterAccountConfigured(effectiveCopier)) {
+        effectiveCopier = { ...effectiveCopier, masterAccountId: lockedMasterId };
+      }
+      const copierForNormalize = lockedMasterId
+        ? { ...effectiveCopier, masterAccountId: lockedMasterId, strictMasterLock: true }
+        : effectiveCopier;
       const failedPositionAccountIds = Array.isArray(mergedPositions?.failedAccountIds)
         ? mergedPositions.failedAccountIds
         : [];
@@ -1168,7 +1193,7 @@ export function createCopyMonitor({
         normalizeVestAccountsAndPositions(
           acctRes.data,
           mergedPositions,
-          effectiveCopier,
+          copierForNormalize,
           {
             livePricesBySymbol,
             activeAccountId,
@@ -1180,7 +1205,21 @@ export function createCopyMonitor({
         failedPositionAccountIds,
       );
       if (normalized.length > 0) {
-        if (!autoDiscoveredOnce && !isMasterAccountConfigured(effectiveCopier)) {
+        // Verify locked Master presence in active Vest accounts: NEVER fallback to accounts[0]!
+        if (lockState?.masterAccountId) {
+          const presence = verifyMasterPresenceInAccounts(lockState, normalized);
+          if (presence.missing) {
+            void onDisarmMaster(MASTER_DISARM_REASONS.MISSING_FROM_ACCOUNTS);
+          }
+        }
+        // Cold-start auto-discovery runs ONLY on genuine first-time installs (no persisted Master Lock,
+        // no configured masterAccountId, AND a valid canonical activeAccountId has hydrated — never on partial reload).
+        if (
+          !autoDiscoveredOnce &&
+          !isMasterAccountConfigured(effectiveCopier) &&
+          !lockedMasterId &&
+          isValidCanonicalAccountId(activeAccountId)
+        ) {
           const discoveredCopier = buildAutoDiscoverCopierPatch(normalized, {
             activeAccountId,
             currentCopier: effectiveCopier,
@@ -1189,12 +1228,13 @@ export function createCopyMonitor({
             autoDiscoveredOnce = true;
             effectiveCopier = discoveredCopier;
             settings = settings ? { ...settings, copier: discoveredCopier } : settings;
-            persistSettings({ copier: discoveredCopier });
+            persistSettings({ copier: { ...discoveredCopier, _explicitMasterChange: true } });
+            void onConfirmMaster(discoveredCopier.masterAccountId);
             normalized = mergeStaleAccountPositions(
               normalizeVestAccountsAndPositions(
                 acctRes.data,
                 mergedPositions,
-                effectiveCopier,
+                { ...effectiveCopier, strictMasterLock: true },
                 {
                   livePricesBySymbol,
                   activeAccountId,
@@ -1557,7 +1597,7 @@ export function createCopyMonitor({
     const idx = settings.copier.followers.findIndex((f) => f.accountId === accountId);
     if (idx < 0) return;
     const nextFollowers = settings.copier.followers.map((f, i) => (i === idx ? { ...f, ...patch } : f));
-    persistSettings({ copier: { ...settings.copier, followers: nextFollowers } });
+    persistSettings({ copier: { followers: nextFollowers } });
   }
 
   async function executeLiveAction(action, currentAccounts) {
@@ -1825,7 +1865,8 @@ export function createCopyMonitor({
     if (settings) {
       settings = { ...settings, copier: nextCopier };
     }
-    persistSettings({ copier: nextCopier });
+    persistSettings({ copier: { ...nextCopier, _explicitMasterChange: true } });
+    void onConfirmMaster(acc.accountId);
 
     const updatedAccounts = currentAccounts.map((a) => ({
       ...a,
@@ -2316,7 +2357,53 @@ export function createCopyMonitor({
       note = h('div', { class: 'vpt-cm-dry-note' }, tr('cm.dryRunNote'));
     }
 
-    return [header, note, rowsEl, discoveryBanner, footer].filter(Boolean);
+    let masterLockBanner = null;
+    const lockState = getMasterLockState?.() || null;
+    if (lockState?.masterAccountId && !lockState.armed) {
+      const masterAccObj = summary.accounts.find((a) => a.accountId === lockState.masterAccountId);
+      const masterLabel = masterAccObj?.name || lockState.masterAccountId;
+      const mismatchAccObj = lockState.mismatchAccountId
+        ? summary.accounts.find((a) => a.accountId === lockState.mismatchAccountId)
+        : null;
+      const currentLabel = mismatchAccObj?.name || lockState.mismatchAccountId || '—';
+      const reasonKey =
+        lockState.disarmedReason === MASTER_DISARM_REASONS.TAB_CLOSED
+          ? 'cm.masterLock.reason.master_tab_closed'
+          : lockState.disarmedReason === MASTER_DISARM_REASONS.ACCOUNT_MISMATCH
+            ? 'cm.masterLock.reason.master_account_mismatch'
+            : lockState.disarmedReason === MASTER_DISARM_REASONS.MISSING_FROM_ACCOUNTS
+              ? 'cm.masterLock.reason.master_missing_from_accounts'
+              : 'cm.masterLock.reason.master_disconnected';
+      masterLockBanner = h(
+        'div',
+        { class: 'vpt-cm-masterlock-banner', role: 'alert' },
+        h(
+          'div',
+          { class: 'vpt-cm-masterlock-text' },
+          h('div', { class: 'vpt-cm-masterlock-title' }, `⚠ ${tr('cm.masterLock.disarmedTitle')}`),
+          h('div', { class: 'vpt-cm-masterlock-desc' }, tr(reasonKey, { master: masterLabel, current: currentLabel })),
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'vpt-btn vpt-btn-xs vpt-btn-primary vpt-cm-masterlock-btn',
+            onClick: async () => {
+              await onConfirmMaster(lockState.masterAccountId);
+              showToast({
+                message: tr('cm.masterLock.confirmedToast', { account: masterLabel }),
+                tone: 'success',
+                timeoutMs: 3500,
+              });
+              render();
+            },
+          },
+          tr('cm.masterLock.reconfirmBtn'),
+        ),
+      );
+    }
+
+    return [header, masterLockBanner, note, rowsEl, discoveryBanner, footer].filter(Boolean);
   }
 
   function render() {

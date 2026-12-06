@@ -3,6 +3,7 @@
 import { DEFAULT_THEME } from '../shared/constants.js';
 import { t } from '../shared/i18n.js';
 import { WORKSPACE_COLORS, DEFAULT_WORKSPACE_COLOR, getWorkspaceColorHex } from '../shared/workspaces.js';
+import { normalizeCanonicalAccountId } from '../shared/master-lock.js';
 import { h, showToast } from './dom-utils.js';
 import { requestLayoutReflow } from './layout-coordinator.js';
 import { dispatchBridgeCommand, parseBridgePayload, formatVestAccountLabel } from './vest-live-adapter.js';
@@ -56,14 +57,14 @@ export function shouldBlockOrderForAccountLock(lockState, activeAccountId) {
 
 function parseAccountIdFromRawValue(raw) {
   if (raw === null || raw === undefined) return null;
-  if (typeof raw !== 'string') return normalizeAccountId(raw);
+  if (typeof raw !== 'string') return normalizeCanonicalAccountId(raw);
   const trimmed = raw.trim();
   if (!trimmed) return null;
   if (trimmed.startsWith('{') || trimmed.startsWith('"')) {
     try {
       const parsed = JSON.parse(trimmed);
       if (typeof parsed === 'string' || typeof parsed === 'number') {
-        return normalizeAccountId(parsed);
+        return normalizeCanonicalAccountId(parsed);
       }
       if (parsed && typeof parsed === 'object') {
         const candidate =
@@ -74,13 +75,13 @@ function parseAccountIdFromRawValue(raw) {
           parsed.state?.activeAccountId ??
           parsed.state?.id ??
           null;
-        return normalizeAccountId(candidate);
+        return normalizeCanonicalAccountId(candidate);
       }
     } catch {
       /* treat as plain string below */
     }
   }
-  return normalizeAccountId(trimmed);
+  return normalizeCanonicalAccountId(trimmed);
 }
 
 function collectMatchingKeys(store, prefix) {
@@ -95,15 +96,20 @@ function collectMatchingKeys(store, prefix) {
 
 /**
  * Read active Vest account ID from `sessionStorage` / `localStorage` keys matching `vest-active-account:*`.
+ * Pass `{ sessionOnly: true }` when strict per-tab isolation is required (avoids cross-tab localStorage bleed).
  */
 export function readVestActiveAccountFromStorage(
   sessionStore = globalThis.sessionStorage,
   localStore = globalThis.localStorage,
+  { sessionOnly = false } = {},
 ) {
-  for (const [storageName, store] of [
-    ['session', sessionStore],
-    ['local', localStore],
-  ]) {
+  const stores = sessionOnly
+    ? [['session', sessionStore]]
+    : [
+        ['session', sessionStore],
+        ['local', localStore],
+      ];
+  for (const [storageName, store] of stores) {
     try {
       const keys = collectMatchingKeys(store, VEST_ACTIVE_ACCOUNT_PREFIX);
       for (const key of keys) {
@@ -274,11 +280,8 @@ export function createAccountLock({
           accountLabels.set(id, name.trim().slice(0, 40));
         }
       }
-      if (!currentAccountId && raw.length > 0) {
-        const first = raw[0];
-        const firstId = normalizeAccountId(first?.accountId ?? first?.id ?? first?.account_id);
-        if (firstId) currentAccountId = firstId;
-      }
+      // NEVER guess raw[0] as currentAccountId when storage hasn't hydrated yet on page reload;
+      // wait until vest-active-account:* resolves a real canonical account ID.
       render();
       notifyStateChange();
     } catch {

@@ -9936,3 +9936,301 @@ describe('layout-manager: responsive safe-zone docking & zero-collision solver',
     }
   });
 });
+
+// ====================================================================== Fail-Closed Master-Account Lock Regression Suite
+describe('fail-closed master-lock: SW restart, reload race, tab close, mismatch, disconnect & stale-storage protection', () => {
+  function makeMemoryStorage(initial = {}) {
+    const store = { ...initial };
+    return {
+      store,
+      async get(keys) {
+        const list = Array.isArray(keys) ? keys : typeof keys === 'string' ? [keys] : Object.keys(store);
+        const out = {};
+        for (const k of list) {
+          if (k in store) out[k] = JSON.parse(JSON.stringify(store[k]));
+        }
+        return out;
+      },
+      async set(obj) {
+        for (const [k, v] of Object.entries(obj)) {
+          store[k] = JSON.parse(JSON.stringify(v));
+        }
+      },
+    };
+  }
+
+  it('SW restart (sleep/wake): restores persisted Master from chrome.storage.local and NEVER lets follower heartbeats hijack Master', async () => {
+    const ml = await import('../src/shared/master-lock.js');
+    const bg = await import('../src/background.js');
+    const area = makeMemoryStorage();
+    let nowMs = 1_700_000_000_000;
+
+    // 1. Before SW sleep: user explicitly confirms Master acct-master-A on tab 101
+    const swBeforeSleep = ml.createMasterLockService({ area, now: () => nowMs });
+    const confirmed = await bg.handleMasterLockMessage(
+      { type: constants.MSG.masterLockConfirm, masterAccountId: 'acct-master-A' },
+      101,
+      swBeforeSleep,
+    );
+    assert.equal(confirmed.ok, true);
+    assert.equal(confirmed.state.masterAccountId, 'acct-master-A');
+    assert.equal(confirmed.state.masterTabId, 101);
+    assert.equal(confirmed.state.armed, true);
+
+    // 2. Simulate MV3 SW sleep + cold wake (brand-new service instance, zero in-memory state!)
+    nowMs += 60_000;
+    const swAfterWake = ml.createMasterLockService({ area, now: () => nowMs });
+
+    // Follower tab 202 sends the very first heartbeat/registration after SW wakes up
+    const followerReg = await bg.handleMasterLockMessage(
+      { type: constants.MSG.masterLockRegister, accountId: 'acct-follower-1' },
+      202,
+      swAfterWake,
+    );
+    assert.equal(followerReg.ok, true);
+    assert.equal(followerReg.disarmed, false);
+    assert.equal(followerReg.state.masterAccountId, 'acct-master-A', 'Follower heartbeat MUST NEVER hijack masterAccountId');
+    assert.equal(followerReg.state.masterTabId, 101, 'Follower heartbeat MUST NEVER hijack masterTabId');
+    assert.equal(followerReg.state.armed, true);
+    assert.equal(followerReg.state.tabRegistry['202'].accountId, 'acct-follower-1');
+
+    // Permission check: follower tab 202 is rejected, master tab 101 with acct-master-A is allowed
+    const followerPerm = ml.evaluateMasterCopyPermission(followerReg.state, {
+      configuredMasterId: 'acct-master-A',
+      eventAccountId: 'acct-follower-1',
+      tabId: 202,
+    });
+    assert.equal(followerPerm.allowed, false);
+    assert.equal(followerPerm.reason, 'non_master_account');
+
+    const masterPerm = ml.evaluateMasterCopyPermission(followerReg.state, {
+      configuredMasterId: 'acct-master-A',
+      eventAccountId: 'acct-master-A',
+      tabId: 101,
+    });
+    assert.equal(masterPerm.allowed, true);
+  });
+
+  it('Master tab reload & DOM-hydration race: ignores partial/loading scrapes and preserves Master on valid resolution', async () => {
+    const ml = await import('../src/shared/master-lock.js');
+    const accountLockMod = await import('../src/content/account-lock.js');
+    const area = makeMemoryStorage();
+    const svc = ml.createMasterLockService({ area });
+
+    await svc.confirmMaster({ masterAccountId: 'acct-master-A', tabId: 101 });
+
+    // During page reload, partial/loading/placeholder values MUST be ignored (no disarm, no mutation)
+    for (const bad of ['', '   ', 'master', 'loading', 'Loading...', 'null', 'undefined', '—', '-', 'pending', 'syncing', 'acct with spaces']) {
+      assert.equal(ml.isValidCanonicalAccountId(bad), false, `Should reject invalid sentinel: ${JSON.stringify(bad)}`);
+      const reg = await svc.registerTab({ tabId: 101, accountId: bad });
+      assert.equal(reg.ignored, true);
+      assert.equal(reg.disarmed, false);
+      assert.equal(reg.state.masterAccountId, 'acct-master-A');
+      assert.equal(reg.state.masterTabId, 101);
+      assert.equal(reg.state.armed, true);
+    }
+
+    // readVestActiveAccountFromStorage also rejects loading sentinels and supports sessionOnly isolation
+    const fakeSession = {
+      length: 1,
+      key: () => 'vest-active-account:main',
+      getItem: () => '"loading"',
+    };
+    const fakeLocal = {
+      length: 1,
+      key: () => 'vest-active-account:main',
+      getItem: () => '"acct-other-tab"',
+    };
+    assert.equal(
+      accountLockMod.readVestActiveAccountFromStorage(fakeSession, fakeLocal, { sessionOnly: true }),
+      null,
+      'sessionOnly MUST ignore loading sentinel and NOT bleed another tab localStorage',
+    );
+
+    // account-lock.js source MUST NOT contain the unsafe raw[0] fallback on reload
+    const alSrc = readFileSync(join(ROOT, 'src/content/account-lock.js'), 'utf8');
+    assert.doesNotMatch(alSrc, /const\s+first\s*=\s*raw\[0\]/, 'account-lock.js must never guess raw[0] on reload');
+
+    // Once valid canonical master account resolves after reload -> remains locked & armed
+    const afterReload = await svc.registerTab({ tabId: 101, accountId: 'acct-master-A' });
+    assert.equal(afterReload.ignored, false);
+    assert.equal(afterReload.disarmed, false);
+    assert.equal(afterReload.state.masterAccountId, 'acct-master-A');
+    assert.equal(afterReload.state.masterTabId, 101);
+    assert.equal(afterReload.state.armed, true);
+  });
+
+  it('Master tab closed with active followers: immediately disarms fail-closed, preserves Master, NEVER promotes a follower', async () => {
+    const ml = await import('../src/shared/master-lock.js');
+    const copierMod = await import('../src/content/trade-copier.js');
+    const area = makeMemoryStorage();
+    const svc = ml.createMasterLockService({ area });
+
+    await svc.confirmMaster({ masterAccountId: 'acct-master-A', tabId: 101 });
+    await svc.registerTab({ tabId: 202, accountId: 'acct-follower-1' });
+    await svc.registerTab({ tabId: 303, accountId: 'acct-follower-2' });
+
+    // Closing a follower tab does NOT disarm Master
+    const fClose = await svc.onTabRemoved(303);
+    assert.equal(fClose.disarmed, false);
+    assert.equal(fClose.state.armed, true);
+    assert.equal(fClose.state.masterAccountId, 'acct-master-A');
+
+    // Closing the Master tab (101) while follower 202 is still open -> FAIL-CLOSED DISARM!
+    const mClose = await svc.onTabRemoved(101);
+    assert.equal(mClose.disarmed, true);
+    assert.equal(mClose.state.armed, false);
+    assert.equal(mClose.state.masterTabId, null);
+    assert.equal(mClose.state.disarmedReason, ml.MASTER_DISARM_REASONS.TAB_CLOSED);
+    assert.equal(mClose.state.masterAccountId, 'acct-master-A', 'Master ID preserved — NEVER promotes follower 202');
+
+    // TradeCopierEngine refuses copying while disarmed
+    const simAdapter = copierMod.createSimulatedOrderAdapter();
+    const engine = new copierMod.TradeCopierEngine({
+      adapter: simAdapter,
+      config: {
+        masterAccountId: 'acct-master-A',
+        followers: [{ accountId: 'acct-follower-1', enabled: true, sizingMode: 'multiplier', multiplier: 1 }],
+        liveExecution: true,
+        masterLockDisarmed: !mClose.state.armed,
+        masterLockReason: mClose.state.disarmedReason,
+      },
+    });
+    const res = await engine.onMasterEvent({
+      id: 'ord-after-close',
+      accountId: 'acct-master-A',
+      symbol: 'BTC-PERP',
+      side: 'long',
+      qty: 1,
+    });
+    assert.equal(res[0].status, 'master_lock_disarmed');
+    assert.equal(res[0].reason, 'master_tab_closed');
+    assert.equal(simAdapter.calls.length, 0, 'ZERO follower orders placed while disarmed');
+
+    // Explicit re-confirm by user re-arms Master on new tab 404
+    const reconfirmed = await svc.confirmMaster({ masterAccountId: 'acct-master-A', tabId: 404 });
+    assert.equal(reconfirmed.ok, true);
+    assert.equal(reconfirmed.state.armed, true);
+    assert.equal(reconfirmed.state.masterTabId, 404);
+    assert.equal(reconfirmed.state.disarmedReason, null);
+  });
+
+  it('Account mismatch on Master tab (reload/switch to different account): immediately disarms fail-closed and NEVER silently switches Master', async () => {
+    const ml = await import('../src/shared/master-lock.js');
+    const area = makeMemoryStorage();
+    const svc = ml.createMasterLockService({ area });
+
+    await svc.confirmMaster({ masterAccountId: 'acct-master-A', tabId: 101 });
+
+    // Master tab 101 reloads onto a different account (acct-follower-2)
+    const mismatch = await svc.registerTab({ tabId: 101, accountId: 'acct-follower-2' });
+    assert.equal(mismatch.disarmed, true);
+    assert.equal(mismatch.reason, ml.MASTER_DISARM_REASONS.ACCOUNT_MISMATCH);
+    assert.equal(mismatch.state.armed, false);
+    assert.equal(mismatch.state.masterAccountId, 'acct-master-A', 'MUST NEVER silently switch Master to acct-follower-2');
+    assert.equal(mismatch.state.mismatchAccountId, 'acct-follower-2');
+    assert.equal(mismatch.state.masterTabId, null);
+
+    // evaluateMasterCopyPermission blocks BOTH acct-follower-2 AND acct-master-A until re-confirmed
+    assert.equal(
+      ml.evaluateMasterCopyPermission(mismatch.state, {
+        configuredMasterId: 'acct-master-A',
+        eventAccountId: 'acct-follower-2',
+        tabId: 101,
+      }).allowed,
+      false,
+    );
+    assert.equal(
+      ml.evaluateMasterCopyPermission(mismatch.state, {
+        configuredMasterId: 'acct-master-A',
+        eventAccountId: 'acct-master-A',
+        tabId: 101,
+      }).allowed,
+      false,
+    );
+  });
+
+  it('Disconnect / Master missing from active accounts / stale-snapshot saveSettings & Load Accounts NEVER overwrite Master', async () => {
+    const ml = await import('../src/shared/master-lock.js');
+    const area = makeMemoryStorage({
+      copier: {
+        masterAccountId: 'acct-master-A',
+        masterEquity: 50000,
+        followers: [{ accountId: 'acct-follower-1', enabled: true, sizingMode: 'multiplier', multiplier: 1 }],
+        liveExecution: true,
+      },
+    });
+
+    // 1. Stale tab/popup calling buildExecutionModePatch with outdated/default masterAccountId='master' or 'acct-old'
+    const stalePopupSettings = {
+      ...settingsMod.DEFAULT_SETTINGS,
+      copier: { ...settingsMod.DEFAULT_COPIER, masterAccountId: 'acct-old-stale' },
+    };
+    await settingsMod.saveSettings(settingsMod.buildExecutionModePatch(stalePopupSettings, false), area);
+    assert.equal(area.store.copier.masterAccountId, 'acct-master-A', 'Stale execution-mode toggle MUST preserve persisted Master');
+    assert.equal(area.store.copier.liveExecution, false);
+    assert.equal('_preserveExistingMaster' in area.store.copier, false, 'Internal marker stripped before persisting');
+
+    // 2. Default placeholder 'master' or empty '' can NEVER downgrade a persisted canonical Master
+    await settingsMod.saveSettings({ copier: { masterAccountId: 'master', killSwitch: true } }, area);
+    assert.equal(area.store.copier.masterAccountId, 'acct-master-A');
+    assert.equal(area.store.copier.killSwitch, true);
+
+    // 3. buildSyncedCopierAccountsPatch preserves already-configured Master even when activeAccountId differs or Master is missing
+    const accountsFixture = {
+      accounts: [
+        { id: 'acct-follower-1', attempt_index: 0, initial_capital: '10000' },
+        { id: 'acct-master-A', attempt_index: 1, initial_capital: '50000' },
+      ],
+    };
+    const syncedKeep = vestLiveAdapter.buildSyncedCopierAccountsPatch(accountsFixture, {
+      activeAccountId: 'acct-follower-1',
+      currentCopier: { masterAccountId: 'acct-master-A', followers: [] },
+    });
+    assert.equal(syncedKeep.masterAccountId, 'acct-master-A', 'Load Accounts MUST NOT overwrite existing Master with activeAccountId');
+    assert.equal(syncedKeep.masterPreserved, true);
+    assert.equal(syncedKeep.masterMissing, false);
+
+    const syncedMissing = vestLiveAdapter.buildSyncedCopierAccountsPatch(
+      { accounts: [{ id: 'acct-follower-1', attempt_index: 0, initial_capital: '10000' }] },
+      { activeAccountId: 'acct-follower-1', currentCopier: { masterAccountId: 'acct-master-A', followers: [] } },
+    );
+    assert.equal(syncedMissing.masterAccountId, 'acct-master-A', 'Missing Master MUST NOT fallback to valid[0]');
+    assert.equal(syncedMissing.masterMissing, true);
+
+    // 4. verifyMasterPresenceInAccounts disarms fail-closed when locked Master disappears from active Vest accounts
+    const lockArmed = ml.confirmMasterLock(null, { masterAccountId: 'acct-master-A', tabId: 101 }).state;
+    const presence = ml.verifyMasterPresenceInAccounts(lockArmed, [{ accountId: 'acct-follower-1' }]);
+    assert.equal(presence.missing, true);
+    assert.equal(presence.state.armed, false);
+    assert.equal(presence.state.disarmedReason, ml.MASTER_DISARM_REASONS.MISSING_FROM_ACCOUNTS);
+    assert.equal(presence.state.masterAccountId, 'acct-master-A');
+
+    // 5. normalizeVestAccountsAndPositions with strictMasterLock:true NEVER promotes accounts[0] when Master is missing
+    const rows = vestLiveAdapter.normalizeVestAccountsAndPositions(
+      { accounts: [{ id: 'acct-follower-1' }, { id: 'acct-follower-2' }] },
+      { positions: [] },
+      { masterAccountId: 'master', strictMasterLock: true, followers: [] },
+      { activeAccountId: '' },
+    );
+    assert.ok(rows.every((r) => r.role === 'follower'), 'strictMasterLock MUST NEVER promote accounts[0] to Master');
+
+    // 6. 6-locale i18n parity for all Master-Lock warning keys & zero extra manifest permissions
+    const mlKeys = [
+      'cm.masterLock.disarmedTitle',
+      'cm.masterLock.reason.master_tab_closed',
+      'cm.masterLock.reason.master_account_mismatch',
+      'cm.masterLock.reason.master_disconnected',
+      'cm.masterLock.reason.master_missing_from_accounts',
+      'cm.masterLock.reconfirmBtn',
+      'cm.masterLock.confirmedToast',
+      'cm.masterLock.blockedToast',
+    ];
+    for (const loc of i18n.SUPPORTED_LOCALES) {
+      for (const k of mlKeys) {
+        const val = i18n.MESSAGES[loc]?.[k];
+        assert.ok(typeof val === 'string' && val.trim().length > 0, `Missing ${k} for ${loc}`);
+      }
+    }
+  });
+});

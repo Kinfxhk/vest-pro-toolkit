@@ -87,6 +87,7 @@ export const CACHE_KEYS = Object.freeze({
   econCalendar: 'cache_econCalendar',
   notifiedEvents: 'cache_notifiedEvents',
   updateState: 'vpt_update_state',
+  masterLockState: 'vpt_master_lock_state',
 });
 
 export const ALARMS = Object.freeze({
@@ -102,6 +103,10 @@ export const MSG = Object.freeze({
   checkUpdate: 'vpt:check-update',
   openDeviceWindow: 'vpt:open-device-window',
   heartbeat: 'vpt:heartbeat',
+  masterLockGet: 'vpt:master-lock-get',
+  masterLockRegister: 'vpt:master-lock-register',
+  masterLockConfirm: 'vpt:master-lock-confirm',
+  masterLockDisarm: 'vpt:master-lock-disarm',
 });
 
 /** Validate that a target URL for native device windows belongs strictly to https://next.vestmarkets.com/. */

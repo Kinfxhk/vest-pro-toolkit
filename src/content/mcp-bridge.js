@@ -141,13 +141,16 @@ export async function handleMcpToolCall(name, args = {}, deps = {}) {
       }
     }
 
+    const explicitMaster = typeof safeArgs.masterAccountId === 'string' && safeArgs.masterAccountId.trim().length > 0;
     const nextCopier = sanitizeCopier({
       ...curCopier,
       masterAccountId: nextMaster,
       killSwitch: nextKillSwitch,
       followers: nextFollowers,
     });
-    await saveSettings({ copier: nextCopier });
+    await saveSettings({
+      copier: explicitMaster ? { ...nextCopier, _explicitMasterChange: true } : nextCopier,
+    });
     return { ok: true, data: { copier: nextCopier } };
   }
 

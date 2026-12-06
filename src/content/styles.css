@@ -2422,6 +2422,38 @@ html.vpt-tweak-compact .vpt-tab {
   margin-left: 3px;
 }
 
+/* Fail-closed Master-Lock disarmed warning banner */
+.vpt-cm-masterlock-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  margin: 0;
+  background: rgba(245, 158, 11, 0.14);
+  border-bottom: 1px solid rgba(245, 158, 11, 0.42);
+  color: var(--vpt-text);
+  font-size: 11px;
+  line-height: 1.35;
+}
+.vpt-cm-masterlock-text {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.vpt-cm-masterlock-title {
+  font-weight: 700;
+  color: #f59e0b;
+  margin-bottom: 2px;
+}
+.vpt-cm-masterlock-desc {
+  color: var(--vpt-muted);
+  word-break: break-word;
+}
+.vpt-cm-masterlock-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .vpt-rf-danger, .vpt-rf-critical, .vpt-kill-banner, .vpt-toast, .vpt-cm-armed { animation: none; }
   .vpt-snap-ghost { transition: none; }

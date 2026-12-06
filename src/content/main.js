@@ -3,6 +3,12 @@
 import { CACHE_KEYS, MSG } from '../shared/constants.js';
 import { ERROR_LOG_KEY, installGlobalErrorCapture, recordError } from '../shared/error-log.js';
 import { loadSettings, saveSettings, isConsentValid, isFeatureActive, isCopierLive, isAutoBeLive } from '../shared/settings.js';
+import {
+  sanitizeMasterLockState,
+  isValidCanonicalAccountId,
+  evaluateMasterCopyPermission,
+  MASTER_DISARM_REASONS,
+} from '../shared/master-lock.js';
 import { DEFAULT_CHART_VISUALS, normalizeChartVisuals } from '../shared/chart-visuals.js';
 import { WORKSPACES_STORAGE_KEY, loadWorkspaces, saveWorkspaces, getWorkspaceColorHex } from '../shared/workspaces.js';
 import { findSymbolSpec } from '../shared/data-sources.js';
@@ -18,7 +24,7 @@ import { createCouponSwap } from './coupon-swap.js';
 import { createRedFolder } from './red-folder.js';
 import { createHud } from './risk-panel.js';
 import { createCopyMonitor } from './copy-monitor.js';
-import { createAccountLock } from './account-lock.js';
+import { createAccountLock, readVestActiveAccountFromStorage } from './account-lock.js';
 import { createKeepAwake } from './keep-awake.js';
 import { createMcpBridge } from './mcp-bridge.js';
 import { createLayoutCoordinator } from './layout-coordinator.js';
@@ -60,6 +66,9 @@ export function createController() {
   let symbols = [];
   let econ = null;
   let updateState = null;
+  let masterLockState = sanitizeMasterLockState(null);
+  let currentTabId = null;
+  let lastRegisteredAccountId = '';
   let workspaces = [];
   let activeWorkspaceId = readActiveWorkspaceId();
   let consentUi = null;
@@ -270,6 +279,54 @@ export function createController() {
     };
   }
 
+  function isMasterLockDisarmed() {
+    return Boolean(masterLockState?.masterAccountId) && masterLockState.armed !== true;
+  }
+
+  async function sendMasterLockMsg(payload) {
+    if (!ensureContextOrTeardown()) return null;
+    if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return null;
+    try {
+      const res = await chrome.runtime.sendMessage(payload);
+      if (res && typeof res.tabId === 'number') {
+        currentTabId = res.tabId;
+      }
+      if (res?.state) {
+        masterLockState = sanitizeMasterLockState(res.state);
+        syncEngineAdapters();
+        if (settings && f.copyMonitor) f.copyMonitor.update(settings);
+      }
+      return res;
+    } catch {
+      ensureContextOrTeardown();
+      return null;
+    }
+  }
+
+  async function registerTabAccountIfValid(accountId) {
+    if (!isValidCanonicalAccountId(accountId)) return null;
+    const clean = String(accountId).trim();
+    if (clean === lastRegisteredAccountId && currentTabId !== null) return null;
+    lastRegisteredAccountId = clean;
+    return sendMasterLockMsg({ type: MSG.masterLockRegister, accountId: clean });
+  }
+
+  async function confirmMasterIdentity(masterAccountId, { bindTab = true } = {}) {
+    if (!isValidCanonicalAccountId(masterAccountId)) return null;
+    const clean = String(masterAccountId).trim();
+    lastRegisteredAccountId = clean;
+    return sendMasterLockMsg({ type: MSG.masterLockConfirm, masterAccountId: clean, bindTab });
+  }
+
+  async function disarmMasterIdentity(reason = MASTER_DISARM_REASONS.DISCONNECTED, { mismatchAccountId = null, clearTabId = false } = {}) {
+    return sendMasterLockMsg({
+      type: MSG.masterLockDisarm,
+      reason,
+      mismatchAccountId,
+      clearTabId,
+    });
+  }
+
   function syncEngineAdapters() {
     if (!settings) return;
     const copierLive = isCopierLive(settings) && hasVestSession && !!liveAdapter;
@@ -288,6 +345,8 @@ export function createController() {
     engines.copier.setConfig({
       ...settings.copier,
       liveExecution: copierLive,
+      masterLockDisarmed: isMasterLockDisarmed(),
+      masterLockReason: masterLockState?.disarmedReason || null,
     });
   }
 
@@ -317,6 +376,23 @@ export function createController() {
     // Enrich currentPrice from live ticker / Copy Monitor markPrice so maxSlippageBps works end-to-end
     const livePrice = masterEvt.currentPrice ?? lookupLiveTickerPrice(masterEvt.symbol);
     const enrichedEvt = livePrice !== undefined ? { ...masterEvt, currentPrice: livePrice } : masterEvt;
+
+    // Fail-closed Master-Lock check before copying ANY order to followers
+    const perm = evaluateMasterCopyPermission(masterLockState, {
+      configuredMasterId: settings.copier?.masterAccountId || '',
+      eventAccountId: enrichedEvt.accountId || '',
+      tabId: currentTabId,
+    });
+    if (!perm.allowed) {
+      if (isMasterLockDisarmed()) {
+        showToast({
+          message: t(settings.locale, 'cm.masterLock.blockedToast', { reason: perm.reason || 'disarmed' }),
+          tone: 'warn',
+          timeoutMs: 5000,
+        });
+      }
+      return;
+    }
 
     // Respect per-account daily max-loss / profit-lock / manual pause guards from Copy Monitor
     const monitorAccounts = f.copyMonitor?.getLiveAccounts?.() || [];
@@ -573,6 +649,10 @@ export function createController() {
             syncEngineAdapters();
           }
         },
+        getMasterLockState: () => masterLockState,
+        onConfirmMaster: confirmMasterIdentity,
+        onDisarmMaster: disarmMasterIdentity,
+        onRegisterTabAccount: registerTabAccountIfValid,
       });
       f.copyMonitor.update(settings);
     } else if (f.copyMonitor) {
@@ -652,10 +732,20 @@ export function createController() {
   async function reload() {
     if (!ensureContextOrTeardown()) return;
     [settings, workspaces] = await Promise.all([loadSettings(), loadWorkspaces()]);
-    const caches = await chrome.storage.local.get([CACHE_KEYS.exchangeInfo, CACHE_KEYS.econCalendar, CACHE_KEYS.updateState]);
+    const caches = await chrome.storage.local.get([
+      CACHE_KEYS.exchangeInfo,
+      CACHE_KEYS.econCalendar,
+      CACHE_KEYS.updateState,
+      CACHE_KEYS.masterLockState,
+    ]);
     symbols = caches[CACHE_KEYS.exchangeInfo]?.symbols || [];
     econ = caches[CACHE_KEYS.econCalendar] || null;
     updateState = caches[CACHE_KEYS.updateState] || null;
+    masterLockState = sanitizeMasterLockState(caches[CACHE_KEYS.masterLockState]);
+    const activeFromStorage = readVestActiveAccountFromStorage(undefined, undefined, { sessionOnly: true })?.accountId;
+    if (isValidCanonicalAccountId(activeFromStorage)) {
+      void registerTabAccountIfValid(activeFromStorage);
+    }
     apply();
   }
 

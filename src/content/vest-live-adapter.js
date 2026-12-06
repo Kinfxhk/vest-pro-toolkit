@@ -1147,7 +1147,18 @@ export function buildSyncedCopierAccountsPatch(accountsResp, { activeAccountId =
   if (valid.length === 0) return null;
 
   const activeClean = typeof activeAccountId === 'string' ? activeAccountId.trim() : '';
-  const masterEntry = (activeClean && valid.find((a) => a.id === activeClean)) || valid[0];
+  const existingMasterRaw = typeof currentCopier?.masterAccountId === 'string' ? currentCopier.masterAccountId.trim() : '';
+  const hasConfiguredMaster = Boolean(existingMasterRaw) && existingMasterRaw.toLowerCase() !== 'master';
+  const preservedMasterEntry = hasConfiguredMaster ? valid.find((a) => a.id === existingMasterRaw) || null : null;
+  const masterMissing = hasConfiguredMaster && !preservedMasterEntry;
+
+  // NEVER silently overwrite an already-configured Master account with activeAccountId or valid[0].
+  // If the configured Master is missing from the returned list, keep masterAccountId intact and flag masterMissing.
+  const masterEntry = preservedMasterEntry
+    ? preservedMasterEntry
+    : masterMissing
+      ? { id: existingMasterRaw, raw: {}, label: existingMasterRaw }
+      : (activeClean && valid.find((a) => a.id === activeClean)) || valid[0];
   const existingFollowers = Array.isArray(currentCopier?.followers) ? currentCopier.followers : [];
   const existingMap = new Map(existingFollowers.map((f) => [String(f.accountId), f]));
 
@@ -1187,6 +1198,8 @@ export function buildSyncedCopierAccountsPatch(accountsResp, { activeAccountId =
     masterEquity,
     followers,
     totalAccounts: valid.length,
+    masterPreserved: hasConfiguredMaster,
+    masterMissing,
   };
 }
 
@@ -1288,6 +1301,7 @@ export function normalizeVestAccountsAndPositions(
   );
   const configuredMasterId = typeof copierSettings?.masterAccountId === 'string' ? copierSettings.masterAccountId.trim() : '';
   const isDefaultMaster = !configuredMasterId || configuredMasterId === 'master';
+  const strictMasterLock = copierSettings?.strictMasterLock === true;
   const effectiveMasterId = !isDefaultMaster
     ? configuredMasterId
     : activeAccountId && accountIdSet.has(activeAccountId)
@@ -1311,7 +1325,7 @@ export function normalizeVestAccountsAndPositions(
     if (!acc || typeof acc !== 'object') return;
     const accountId = String(acc.accountId ?? acc.id ?? acc.account_id ?? `account-${idx + 1}`);
     const fCfg = followerMap.get(accountId);
-    const isMaster = effectiveMasterId ? accountId === effectiveMasterId : idx === 0;
+    const isMaster = effectiveMasterId ? accountId === effectiveMasterId : strictMasterLock ? false : idx === 0;
     const positions = posByAccount.get(accountId) || [];
 
     const normalizedPositions = positions.map((p) => {
