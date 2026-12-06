@@ -135,6 +135,7 @@ function main() {
   const chromeDir = join(DIST, chromeDirName);
   const firefoxDir = join(DIST, firefoxDirName);
   const chromeZip = join(DIST, `vest-pro-toolkit-${versionTag}-chrome.zip`);
+  const cwsZip = join(DIST, `vest-pro-toolkit-${versionTag}-cws-upload.zip`);
   const firefoxXpi = join(DIST, `vest-pro-toolkit-${versionTag}-firefox.xpi`);
 
   // Start clean
@@ -149,6 +150,13 @@ function main() {
     targets: [chromeDirName],
   });
 
+  // 1b. Chrome Web Store upload zip: manifest.json at archive root (required by CWS Developer Dashboard)
+  const cwsBytes = runZip({
+    cwd: chromeDir,
+    archivePath: cwsZip,
+    targets: ['.'],
+  });
+
   // 2. Firefox package: unwrapped folder + .xpi with manifest.json at archive root (required by Firefox)
   copyRuntimeFiles(firefoxDir, firefoxManifestPath);
   const firefoxBytes = runZip({
@@ -159,7 +167,8 @@ function main() {
 
   console.log('✓ Built extension packages in dist/:');
   console.log(`  - ${chromeDirName}/`);
-  console.log(`  - ${basename(chromeZip)} (${formatKb(chromeBytes)})`);
+  console.log(`  - ${basename(chromeZip)} (${formatKb(chromeBytes)}) [Load Unpacked]`);
+  console.log(`  - ${basename(cwsZip)} (${formatKb(cwsBytes)}) [Chrome Web Store Upload]`);
   console.log(`  - ${firefoxDirName}/`);
   console.log(`  - ${basename(firefoxXpi)} (${formatKb(firefoxBytes)})`);
 }
