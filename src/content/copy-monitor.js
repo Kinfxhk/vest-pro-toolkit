@@ -37,6 +37,7 @@ import {
   buildAccountsFromCopierSettings,
 } from '../shared/copy-monitor-state.js';
 import { h, debounce, showToast, showSnapGhost, hideSnapGhost } from './dom-utils.js';
+import { requestLayoutReflow } from './layout-coordinator.js';
 import { recordError } from '../shared/error-log.js';
 import { clampHudPosition } from './risk-panel.js';
 import { readVestActiveAccountFromStorage } from './account-lock.js';
@@ -1760,6 +1761,7 @@ export function createCopyMonitor({
     persistSettings(settingsPatch);
     render();
     if (localPosition) applyPosition(localPosition);
+    requestLayoutReflow('cm-expand');
   }
 
   function dockToHeader() {
@@ -1771,6 +1773,7 @@ export function createCopyMonitor({
     persistSettings(settingsPatch);
     applyPosition(null);
     render();
+    requestLayoutReflow('cm-dock-header');
   }
 
   function setMode(nextMode) {
@@ -2486,6 +2489,7 @@ export function createCopyMonitor({
       }
 
       applyPosition(localPosition);
+      requestLayoutReflow('cm-render-mini');
       return;
     }
 
@@ -2507,6 +2511,7 @@ export function createCopyMonitor({
     });
     root.append(...panelNodes);
     applyPosition(localPosition);
+    requestLayoutReflow('cm-render-expanded');
   }
 
   function onRootEnter() {

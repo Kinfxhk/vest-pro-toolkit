@@ -402,7 +402,7 @@ html:not(.dark)[data-vpt-theme="vest_native"] {
 .vpt-rf-critical .vpt-rf-badge-label { background: #fff; color: #b91c1c; }
 .vpt-rf-critical .vpt-rf-sub, .vpt-rf-critical .vpt-rf-time, .vpt-rf-critical .vpt-rf-more, .vpt-rf-critical .vpt-rf-close, .vpt-rf-critical .vpt-rf-countdown { color: #fff; }
 @keyframes vpt-pulse { 0%, 100% { background: #b3112f; } 50% { background: #ff2a55; } }
-.vpt-rf-warn { position: fixed; z-index: calc(var(--vpt-z) + 4); max-width: 280px; background: rgba(220, 20, 60, 0.94); color: #fff; font-size: 11.5px; font-weight: 600; padding: 5px 9px; border-radius: 8px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4); pointer-events: none; }
+.vpt-rf-warn { position: fixed; z-index: calc(var(--vpt-z) + 4); max-width: 300px; height: 30px; display: inline-flex; align-items: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: rgba(220, 20, 60, 0.94); color: #fff; font-size: 11px; font-weight: 700; padding: 0 10px; border-radius: 999px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4); pointer-events: none; }
 
 /* ---------- Viewport Mode (Desktop <-> Tablet / Mobile) ---------- */
 html.vpt-viewport-tablet,
@@ -519,6 +519,7 @@ html.vpt-viewport-mobile body.vpt-viewport-mobile {
   width: 356px;
   max-width: calc(100vw - 24px);
   max-height: calc(100vh - 96px);
+  max-height: calc(100dvh - 96px);
   display: flex;
   flex-direction: column;
   background: var(--vpt-bg);
@@ -608,6 +609,8 @@ html.vpt-viewport-mobile body.vpt-viewport-mobile {
   font-weight: 700;
   white-space: nowrap;
   touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 .vpt-hud.vpt-dragging .vpt-capsule { cursor: grabbing; }
 .vpt-capsule:hover { background: var(--vpt-accent-soft); }
@@ -662,18 +665,20 @@ html.vpt-viewport-mobile .vpt-hud:not(.vpt-collapsed) {
 .vpt-hud-header {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   padding: 8px 10px;
   border-bottom: 1px solid var(--vpt-border);
   background: var(--vpt-surface);
   cursor: grab;
   touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 .vpt-hud.vpt-dragging .vpt-hud-header { cursor: grabbing; }
 .vpt-hud-logo { width: 20px; height: 20px; border-radius: 6px; background: linear-gradient(135deg, var(--vpt-accent), var(--vpt-accent-2)); color: var(--vpt-accent-ink); display: inline-flex; align-items: center; justify-content: center; font-weight: 900; font-size: 12px; flex-shrink: 0; }
 .vpt-hud-title { font-weight: 700; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vpt-spacer { flex: 1; }
-.vpt-icon-btn { background: none; border: none; color: var(--vpt-muted); cursor: pointer; font-size: 14px; padding: 2px 6px; border-radius: 6px; }
+.vpt-icon-btn { background: none; border: none; color: var(--vpt-muted); cursor: pointer; font-size: 13.5px; min-width: 24px; min-height: 24px; padding: 2px 5px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .vpt-icon-btn:hover { background: var(--vpt-btn-hover); color: var(--vpt-text); }
 
 .vpt-tabs { display: flex; gap: 2px; padding: 6px 8px 0; border-bottom: 1px solid var(--vpt-border); overflow-x: auto; }
@@ -686,7 +691,7 @@ html.vpt-viewport-mobile .vpt-hud:not(.vpt-collapsed) {
 [data-vpt-theme="light"] .vpt-tab-dry { background: rgba(2, 132, 199, 0.14); color: #0369a1; }
 [data-vpt-theme="light"] .vpt-tab-live { background: rgba(5, 150, 105, 0.15); color: #047857; }
 
-.vpt-hud-body { overflow: auto; padding: 10px 12px 12px; }
+.vpt-hud-body { overflow: auto; flex: 1 1 auto; min-height: 0; padding: 10px 12px 12px; }
 .vpt-tab-body { display: flex; flex-direction: column; gap: 8px; }
 .vpt-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .vpt-grid-4 { grid-template-columns: 1fr 1fr; }
@@ -1087,6 +1092,7 @@ html.vpt-viewport-mobile .vpt-hud:not(.vpt-collapsed) {
   z-index: calc(var(--vpt-z) + 2);
   width: min(680px, calc(100vw - 24px));
   max-height: calc(100vh - 110px);
+  max-height: calc(100dvh - 110px);
   display: flex;
   flex-direction: column;
   background: var(--vpt-bg);
@@ -1100,6 +1106,9 @@ html.vpt-viewport-mobile .vpt-hud:not(.vpt-collapsed) {
   font-variant-numeric: tabular-nums;
   overflow: hidden;
   transition: border-color 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s cubic-bezier(0.22, 1, 0.36, 1), transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.vpt-cm:not(.vpt-cm-mini) {
+  container: vpt-cm / inline-size;
 }
 .vpt-cm.vpt-cm-mini:not([data-positioned="1"]) {
   bottom: 54px;
@@ -1181,6 +1190,8 @@ html.vpt-viewport-mobile .vpt-hud:not(.vpt-collapsed) {
   cursor: pointer;
   white-space: nowrap;
   touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
   font-size: 11px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -1449,7 +1460,7 @@ html.vpt-viewport-mobile .vpt-hud:not(.vpt-collapsed) {
 [data-vpt-theme="light"] .vpt-cm-dry-note { color: #0369a1; background: rgba(2, 132, 199, 0.08); }
 .vpt-cm-live-note { padding: 5px 10px; font-size: 10.5px; color: var(--vpt-pos); background: rgba(16, 185, 129, 0.1); border-bottom: 1px solid var(--vpt-border); }
 
-.vpt-cm-rows { display: flex; flex-direction: column; overflow-y: auto; overflow-x: hidden; }
+.vpt-cm-rows { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; }
 .vpt-cm-row {
   border-bottom: 1px solid var(--vpt-border);
   border-left: 3px solid transparent;
@@ -1487,6 +1498,15 @@ html.vpt-viewport-mobile .vpt-hud:not(.vpt-collapsed) {
   grid-template-columns: minmax(190px, 1.55fr) minmax(105px, 0.9fr) minmax(92px, 0.72fr) auto;
   align-items: center;
   gap: 8px;
+}
+@container vpt-cm (inline-size < 600px) {
+  .vpt-cm-row { gap: 4px; padding: 6px 8px; }
+  .vpt-cm-row-main {
+    grid-template-columns: minmax(118px, 1.15fr) minmax(72px, 0.75fr) minmax(62px, 0.6fr) auto;
+    gap: 5px;
+  }
+  .vpt-cm-act { padding: 3px 5px; font-size: 10px; white-space: nowrap; }
+  .vpt-cm-head-row { padding: 6px 8px; }
 }
 .vpt-cm-col-acct { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .vpt-cm-acct-top { display: flex; align-items: center; gap: 5px; min-width: 0; }

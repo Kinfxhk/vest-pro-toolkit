@@ -21,6 +21,8 @@ import { createCopyMonitor } from './copy-monitor.js';
 import { createAccountLock } from './account-lock.js';
 import { createKeepAwake } from './keep-awake.js';
 import { createMcpBridge } from './mcp-bridge.js';
+import { createLayoutCoordinator } from './layout-coordinator.js';
+import { writeMagneticDockState } from '../shared/magnetic-dock.js';
 import { readActiveWorkspaceId, writeActiveWorkspaceId } from './workspace-panel.js';
 import { AutoBeEngine, createSimulatedStopAdapter } from './auto-be.js';
 import { TradeCopierEngine, createSimulatedOrderAdapter } from './trade-copier.js';
@@ -89,6 +91,7 @@ export function createController() {
     accountLock: null,
     keepAwake: null,
     mcpBridge: null,
+    layout: null,
   };
 
   const getSymbolSpec = (s) => findSymbolSpec(symbols, s);
@@ -399,6 +402,7 @@ export function createController() {
     f.accountLock?.destroy();
     f.keepAwake?.stop();
     f.mcpBridge?.stop();
+    f.layout?.stop();
     if (bridgeListenersAttached && typeof globalThis.window?.removeEventListener === 'function') {
       globalThis.window.removeEventListener('vpt:session-state', onSessionState);
       globalThis.window.removeEventListener('vpt:master-order', onMasterOrder);
@@ -410,7 +414,7 @@ export function createController() {
     }
     lastChartVisualsPayloadKey = '';
     clearDocumentTheme();
-    f.translator = f.newsTranslator = f.coupon = f.redFolder = f.hud = f.copyMonitor = f.accountLock = f.keepAwake = f.mcpBridge = null;
+    f.translator = f.newsTranslator = f.coupon = f.redFolder = f.hud = f.copyMonitor = f.accountLock = f.keepAwake = f.mcpBridge = f.layout = null;
     lastNewsTranslateKey = '';
   }
 
@@ -623,6 +627,26 @@ export function createController() {
       f.hud.destroy();
       f.hud = null;
     }
+
+    // Viewport-aware Layout & Collision Manager (prevents panel overlaps & Vest button obstruction)
+    f.layout ||= createLayoutCoordinator({
+      getSettings: () => settings,
+      onCollapseAll: () => {
+        if (!settings) return;
+        const patch = { hudCollapsed: true };
+        if (settings.copyMonitorMode === 'expanded') patch.copyMonitorMode = 'mini';
+        void save(patch);
+        showToast({ message: t(settings.locale, 'hud.collapsedAllToast'), tone: 'info', timeoutMs: 2400 });
+      },
+      onResetLayout: () => {
+        if (!settings) return;
+        writeMagneticDockState({ zone: null, linked: false, order: 'hud-left' });
+        void save({ hudPosition: null, copyMonitorPosition: null, hudDock: 'bottom-right' });
+        showToast({ message: t(settings.locale, 'hud.layoutResetToast'), tone: 'success', timeoutMs: 2600 });
+      },
+    });
+    f.layout.start();
+    f.layout.reflow();
   }
 
   async function reload() {

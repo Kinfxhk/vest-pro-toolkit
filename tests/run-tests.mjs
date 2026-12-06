@@ -9812,3 +9812,127 @@ describe('clean-room Phase 1: risk sizing/slippage, account risk glance, discipl
     assert.equal(ec.getEventStatus(ev, ev.endMs + 60_000).isCritical, false); // alert_after
   });
 });
+
+// ============================================================================
+// Viewport-Aware Layout & Collision Manager (1280x720, 1440x900, 1920x1080, 2560x1440)
+// ============================================================================
+describe('layout-manager: responsive safe-zone docking & zero-collision solver', () => {
+  it('places expanded HUD + Copy Monitor + bottom rail with zero overlaps and zero Vest control obstruction across 1280x720, 1440x900, 1920x1080, 2560x1440', async () => {
+    const lm = await import('../src/shared/layout-manager.js');
+
+    for (const [vw, vh] of [
+      [1280, 720],
+      [1440, 900],
+      [1920, 1080],
+      [2560, 1440],
+    ]) {
+      const res = lm.computeResponsiveLayout({
+        viewportWidth: vw,
+        viewportHeight: vh,
+        panels: {
+          hud: { visible: true, mode: 'expanded', width: 356, height: 445, dock: 'bottom-right', manualPos: null },
+          copyMonitor: { visible: true, mode: 'expanded', width: 680, height: 321, manualPos: null },
+          redFolder: { visible: true, width: 275, height: 30 },
+          lockPill: { visible: true, width: 155, height: 28 },
+          redFolderWarn: { visible: true, width: 280, height: 30 },
+        },
+      });
+
+      const S = res.safeZones.chartSafeRect;
+      const hudP = res.placements.hud;
+      const cmP = res.placements.copyMonitor;
+      const rfP = res.placements.redFolder;
+      const lpP = res.placements.lockPill;
+      const rfwP = res.placements.redFolderWarn;
+
+      const hudRect = { x: hudP.x, y: hudP.y, width: Math.min(356, hudP.maxWidth), height: Math.min(445, hudP.maxHeight) };
+      const cmRect = { x: cmP.x, y: cmP.y, width: Math.min(680, cmP.maxWidth), height: Math.min(321, cmP.maxHeight) };
+      const rfRect = { x: rfP.x, y: rfP.y, width: Math.min(275, rfP.maxWidth), height: 30 };
+      const lpRect = { x: lpP.x, y: lpP.y, width: Math.min(155, lpP.maxWidth), height: 28 };
+      const rfwRect = { x: rfwP.x, y: rfwP.y, width: Math.min(280, rfwP.maxWidth), height: 30 };
+
+      // Zero overlap between expanded HUD & Copy Monitor
+      assert.equal(lm.rectsOverlap(hudRect, cmRect), false, `${vw}x${vh}: hud overlaps copyMonitor`);
+      // Both strictly inside chartSafeRect (clear of Header, Ticker, Left TV toolbar, Right Order Ticket, Bottom Positions panel)
+      assert.ok(hudRect.x >= S.left && hudRect.x + hudRect.width <= S.right + 1, `${vw}x${vh}: hud outside chartSafeRect X`);
+      assert.ok(hudRect.y >= S.top && hudRect.y + hudRect.height <= S.bottom + 1, `${vw}x${vh}: hud outside chartSafeRect Y`);
+      assert.ok(cmRect.x >= S.left && cmRect.x + cmRect.width <= S.right + 1, `${vw}x${vh}: cm outside chartSafeRect X`);
+      assert.ok(cmRect.y >= S.top && cmRect.y + cmRect.height <= S.bottom + 1, `${vw}x${vh}: cm outside chartSafeRect Y`);
+
+      // Zero overlap on bottom status rail (redFolder, lockPill, redFolderWarn)
+      assert.equal(lm.rectsOverlap(rfRect, lpRect), false, `${vw}x${vh}: redFolder overlaps lockPill`);
+      assert.equal(lm.rectsOverlap(lpRect, rfwRect), false, `${vw}x${vh}: lockPill overlaps redFolderWarn`);
+      assert.equal(lm.rectsOverlap(rfRect, rfwRect), false, `${vw}x${vh}: redFolder overlaps redFolderWarn`);
+      // Bottom rail never touches Right Order Ticket
+      assert.ok(rfwRect.x + rfwRect.width <= res.safeZones.rightTicketLeft, `${vw}x${vh}: bottom rail touches order ticket`);
+    }
+  });
+
+  it('places collapsed HUD capsule + Copy Monitor mini pill side-by-side in header without colliding with each other or Account button', async () => {
+    const lm = await import('../src/shared/layout-manager.js');
+
+    for (const vw of [1280, 1440, 1920, 2560]) {
+      const res = lm.computeResponsiveLayout({
+        viewportWidth: vw,
+        viewportHeight: 900,
+        panels: {
+          hud: { visible: true, mode: 'capsule', width: 190, height: 32, manualPos: null },
+          copyMonitor: { visible: true, mode: 'mini', width: 250, height: 34, manualPos: null },
+        },
+      });
+      const hP = res.placements.hud;
+      const cP = res.placements.copyMonitor;
+      const hRect = { x: hP.x, y: hP.y, width: Math.min(190, hP.maxWidth), height: 32 };
+      const cRect = { x: cP.x, y: cP.y, width: Math.min(250, cP.maxWidth), height: 34 };
+      assert.equal(lm.rectsOverlap(hRect, cRect), false, `${vw}: collapsed capsule overlaps mini pill`);
+      assert.ok(hRect.x >= res.safeZones.headerRect.navRight, `${vw}: capsule overlaps nav`);
+      assert.ok(cRect.x + cRect.width <= res.safeZones.headerRect.accountLeft + 1, `${vw}: mini pill overlaps account button`);
+    }
+  });
+
+  it('stacks panels vertically on ultra-narrow screens and clamps manually dragged positions when viewport shrinks', async () => {
+    const lm = await import('../src/shared/layout-manager.js');
+
+    // Ultra-narrow viewport (760x720 -> chartSafeRect.width < SIDE_BY_SIDE_MIN_W) stacks expanded panels vertically with zero overlap
+    const narrow = lm.computeResponsiveLayout({
+      viewportWidth: 760,
+      viewportHeight: 720,
+      panels: {
+        hud: { visible: true, mode: 'expanded', width: 356, height: 420, dock: 'bottom-right', manualPos: null },
+        copyMonitor: { visible: true, mode: 'expanded', width: 680, height: 320, manualPos: null },
+      },
+    });
+    assert.equal(narrow.placements.hud.stacked, true);
+    assert.equal(narrow.placements.copyMonitor.stacked, true);
+    const hR = { x: narrow.placements.hud.x, y: narrow.placements.hud.y, width: narrow.placements.hud.maxWidth, height: narrow.placements.hud.maxHeight };
+    const cR = { x: narrow.placements.copyMonitor.x, y: narrow.placements.copyMonitor.y, width: narrow.placements.copyMonitor.maxWidth, height: narrow.placements.copyMonitor.maxHeight };
+    assert.equal(lm.rectsOverlap(hR, cR), false);
+
+    // Manually dragged panel saved at 1920x1080 is strictly clamped when resized down to 1280x720
+    const shrunk = lm.computeResponsiveLayout({
+      viewportWidth: 1280,
+      viewportHeight: 720,
+      panels: {
+        hud: { visible: true, mode: 'expanded', width: 356, height: 420, manualPos: { x: 1500, y: 600 } },
+      },
+    });
+    assert.ok(shrunk.placements.hud.x + 356 <= 1280);
+    assert.ok(shrunk.placements.hud.y + 420 <= 720);
+  });
+
+  it('imports layout-coordinator cleanly in Node and maintains 6-locale i18n parity for new layout controls', async () => {
+    const coord = await import('../src/content/layout-coordinator.js');
+    assert.equal(typeof coord.createLayoutCoordinator, 'function');
+    assert.equal(typeof coord.requestLayoutReflow, 'function');
+    assert.equal(typeof coord.triggerCollapseAll, 'function');
+    assert.equal(typeof coord.triggerResetLayout, 'function');
+
+    const keys = ['hud.collapseAll', 'hud.collapsedAllToast', 'hud.resetLayout', 'hud.layoutResetToast'];
+    for (const loc of i18n.SUPPORTED_LOCALES) {
+      for (const k of keys) {
+        const val = i18n.MESSAGES[loc]?.[k];
+        assert.ok(typeof val === 'string' && val.trim().length > 0, `Missing ${k} for ${loc}`);
+      }
+    }
+  });
+});

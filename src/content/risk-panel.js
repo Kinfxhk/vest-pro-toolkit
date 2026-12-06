@@ -53,6 +53,7 @@ import {
   buildOfficialFavoritesPatch,
 } from '../shared/watchlist-presets.js';
 import { h, setNativeValue, debounce, showToast, showSnapGhost, hideSnapGhost } from './dom-utils.js';
+import { requestLayoutReflow, triggerCollapseAll, triggerResetLayout } from './layout-coordinator.js';
 import { findOrderInputs, detectSymbolFromPage } from './page-readers.js';
 import {
   buildAutoBeTab,
@@ -458,6 +459,7 @@ export function createHud({
     handleEl.addEventListener('pointermove', onPointerMove);
     handleEl.addEventListener('pointerup', finish);
     handleEl.addEventListener('pointercancel', finish);
+    handleEl.addEventListener('lostpointercapture', finish);
   }
 
   // ------------------------------------------------------------------ risk tab
@@ -1547,6 +1549,7 @@ export function createHud({
       root.style.display = '';
       if (localPosition) applyPosition(localPosition);
       saveSettings({ hudVisible: true, hudCollapsed: false });
+      requestLayoutReflow('hud-expand');
       if (activeTab === 'risk') riskApi?.sync();
       if (activeTab === 'watchlist') watchlistApi?.sync();
       if (activeTab === 'workspaces') workspacesApi?.sync();
@@ -1559,6 +1562,7 @@ export function createHud({
     root.style.display = nextState.visible ? '' : 'none';
     if (localPosition) applyPosition(localPosition);
     saveSettings({ hudCollapsed: true });
+    requestLayoutReflow('hud-collapse');
   }
 
   function build() {
@@ -1704,12 +1708,42 @@ export function createHud({
     );
 
     // Expanded panel header (also draggable)
+    const collapseAllBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'vpt-icon-btn',
+        title: tr('hud.collapseAll'),
+        'aria-label': tr('hud.collapseAll'),
+        onClick: () => triggerCollapseAll(),
+      },
+      '⊟',
+    );
+    const resetLayoutBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'vpt-icon-btn',
+        title: tr('hud.resetLayout'),
+        'aria-label': tr('hud.resetLayout'),
+        onClick: () => {
+          localPosition = null;
+          dockState = writeMagneticDockState({ zone: null, linked: false, order: 'hud-left' });
+          updateCapsuleBadge();
+          emitDockSync({ type: 'unlink', linked: false });
+          applyPosition(null);
+          triggerResetLayout();
+        },
+      },
+      '↺',
+    );
     const collapseBtn = h(
       'button',
       {
         type: 'button',
         class: 'vpt-icon-btn',
         title: tr('hud.collapse'),
+        'aria-label': tr('hud.collapse'),
         onClick: () => setCollapsed(true),
       },
       '–',
@@ -1720,12 +1754,14 @@ export function createHud({
         type: 'button',
         class: 'vpt-icon-btn',
         title: tr('hud.dock'),
+        'aria-label': tr('hud.dock'),
         onClick: () => {
           localPosition = null;
           applyPosition(null);
           const next = DOCK_POSITIONS[(DOCK_POSITIONS.indexOf(root.dataset.dock) + 1) % DOCK_POSITIONS.length];
           root.dataset.dock = next;
           saveSettings({ hudDock: next, hudPosition: null });
+          requestLayoutReflow('hud-dock');
         },
       },
       '⤢',
@@ -1737,6 +1773,7 @@ export function createHud({
         type: 'button',
         class: 'vpt-icon-btn',
         title: tr('hud.hide'),
+        'aria-label': tr('hud.hide'),
         onClick: () => saveSettings({ hudVisible: false }),
       },
       '×',
@@ -1748,6 +1785,8 @@ export function createHud({
       h('span', { class: 'vpt-hud-logo' }, 'V'),
       h('span', { class: 'vpt-hud-title' }, t(loc(), 'app.name')),
       h('span', { class: 'vpt-spacer' }),
+      resetLayoutBtn,
+      collapseAllBtn,
       dockBtn,
       collapseBtn,
       hideBtn,
@@ -1781,6 +1820,7 @@ export function createHud({
     root.append(capsuleWrap, header, updateBannerApi.el, tabBar, body);
     show(activeTab);
     applyPosition(localPosition);
+    requestLayoutReflow('hud-build');
   }
 
   return {

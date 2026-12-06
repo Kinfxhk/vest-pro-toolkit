@@ -4,6 +4,7 @@ import { DEFAULT_THEME } from '../shared/constants.js';
 import { t } from '../shared/i18n.js';
 import { WORKSPACE_COLORS, DEFAULT_WORKSPACE_COLOR, getWorkspaceColorHex } from '../shared/workspaces.js';
 import { h, showToast } from './dom-utils.js';
+import { requestLayoutReflow } from './layout-coordinator.js';
 import { dispatchBridgeCommand, parseBridgePayload, formatVestAccountLabel } from './vest-live-adapter.js';
 
 export const TAB_LOCK_STORAGE_KEY = 'vpt_tab_locked_account';
@@ -456,6 +457,7 @@ export function createAccountLock({
       bannerEl.remove();
       bannerEl = null;
     }
+    requestLayoutReflow('account-lock');
   }
 
   function tick() {

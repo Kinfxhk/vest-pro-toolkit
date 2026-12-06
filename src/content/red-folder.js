@@ -13,6 +13,7 @@ import {
 import { mergeWithOfflineFallback } from '../shared/offline-macro-schedule.js';
 import { DEFAULT_THEME, ZERO_OBSTRUCTION_LAYOUT } from '../shared/constants.js';
 import { h } from './dom-utils.js';
+import { requestLayoutReflow } from './layout-coordinator.js';
 import { findOrderInputs } from './page-readers.js';
 
 /** Pure zero-obstruction default dock position for the compact Red Folder header pill (unit-testable in Node). */
@@ -65,6 +66,7 @@ export function createRedFolder() {
   }
 
   function placeBadge() {
+    if (badge?.dataset?.vptManaged === '1') return;
     // Dock cleanly beside the bottom-left Red Folder pill so it NEVER covers the order ticket, leverage, or order book
     const wide = (globalThis.window?.innerWidth || 1440) >= ZERO_OBSTRUCTION_LAYOUT.desktopMinWidth;
     badge.style.left = wide ? '326px' : '12px';
@@ -148,6 +150,7 @@ export function createRedFolder() {
       badge.remove();
       badge = null;
     }
+    requestLayoutReflow('red-folder');
   }
 
   return {
