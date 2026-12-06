@@ -9604,3 +9604,211 @@ describe('v1.3.3-beta.1: Real-Money Trading Safety Hardening (Grok 4.7 Audit P0/
     }
   });
 });
+
+describe('clean-room Phase 1: risk sizing/slippage, account risk glance, discipline lock & offline macro', () => {
+  it('Phase 1A: calcRiskBudgetUsd, estimateSpreadAndSlippage & calcWhatIfPreview compute fill impact accurately', async () => {
+    const rm = await import('../src/shared/risk-math.js');
+    // 1. Risk budget from $ or % of balance
+    assert.equal(rm.calcRiskBudgetUsd({ accountBalance: 10000, riskPct: 1 }), 100);
+    assert.equal(rm.calcRiskBudgetUsd({ accountBalance: 25000, riskPct: 0.5 }), 125);
+    assert.equal(rm.calcRiskBudgetUsd({ accountBalance: 10000, riskUsd: 75, riskPct: 2 }), 75);
+    assert.equal(rm.calcRiskBudgetUsd({ accountBalance: 0, riskPct: 1 }), 0);
+
+    // 2. Top-of-book & multi-level orderbook walk slippage
+    const topOnly = rm.estimateSpreadAndSlippage({ bid: 21000, ask: 21002, qty: 2, side: 'long' });
+    assert.equal(topOnly.valid, true);
+    assert.equal(topOnly.spreadPoints, 2);
+    assert.equal(topOnly.estFillPrice, 21002);
+    assert.equal(topOnly.spreadCostUsd, 2); // half-spread $1 * 2 qty
+    assert.equal(topOnly.slippagePoints, 0);
+
+    const bookWalk = rm.estimateSpreadAndSlippage({
+      bid: 21000,
+      ask: 21002,
+      qty: 5,
+      side: 'long',
+      orderBookLevels: [
+        [21002, 2],
+        [21004, 2],
+        [21006, 2],
+      ],
+    });
+    assert.equal(bookWalk.valid, true);
+    assert.equal(bookWalk.bookExhausted, false);
+    // (2*21002 + 2*21004 + 1*21006) / 5 = 21003.6
+    assert.ok(Math.abs(bookWalk.estFillPrice - 21003.6) < 1e-6);
+    assert.ok(Math.abs(bookWalk.slippagePoints - 1.6) < 1e-6);
+    assert.ok(Math.abs(bookWalk.slippageCostUsd - 8) < 1e-6);
+
+    const exhausted = rm.estimateSpreadAndSlippage({
+      bid: 21000,
+      ask: 21002,
+      qty: 10,
+      side: 'long',
+      orderBookLevels: [{ price: 21002, size: 3 }],
+    });
+    assert.equal(exhausted.bookExhausted, true);
+
+    // 3. What-If preview uses effective fill price & computes net R:R
+    const preview = rm.calcWhatIfPreview({
+      entryPrice: 21000,
+      stopPrice: 20950,
+      takeProfitPrice: 21150,
+      qty: 2,
+      side: 'long',
+      bid: 21000,
+      ask: 21002,
+      symbolSpec: { sizeDecimals: 4, priceDecimals: 2, initMarginRatio: 0.05, takerFee: 0.0004 },
+      accountBalance: 10000,
+    });
+    assert.equal(preview.valid, true);
+    assert.equal(preview.effectiveEntryPrice, 21002);
+    assert.ok(preview.grossRiskUsd > 100); // 2 * (21002 - 20950) = 104
+    assert.ok(preview.effectiveRr > 0 && preview.effectiveRr < preview.rrRatio);
+  });
+
+  it('Phase 1B: computeAccountRiskGlance & sortAccountsWithPins track buffers, targets, nicknames & pins', async () => {
+    const cm = await import('../src/shared/copy-monitor-state.js');
+
+    const safeGlance = cm.computeAccountRiskGlance({
+      initialCapital: 50000,
+      balanceUsd: 50600,
+      equityUsd: 50800,
+      dailyRealizedPnlUsd: 200,
+      unrealizedPnlUsd: 200,
+      maxDailyLossUsd: 1000,
+      maxLossLimitUsd: 2500,
+      profitTargetUsd: 3000,
+    });
+    assert.equal(safeGlance.riskStatus, 'safe');
+    assert.equal(safeGlance.remainingDailyLossUsd, 1400);
+    assert.equal(safeGlance.dailyLossUsedPct, 0);
+    assert.equal(safeGlance.remainingMaxLossUsd, 3300);
+    assert.equal(safeGlance.distanceToTargetUsd, 2200);
+    assert.ok(Math.abs(safeGlance.targetProgressPct - (800 / 3000) * 100) < 1e-6);
+
+    const dangerGlance = cm.computeAccountRiskGlance({
+      initialCapital: 50000,
+      balanceUsd: 49150,
+      equityUsd: 49150,
+      dailyRealizedPnlUsd: -850,
+      unrealizedPnlUsd: 0,
+      maxDailyLossUsd: 1000,
+      maxLossLimitUsd: 2500,
+    });
+    assert.equal(dangerGlance.riskStatus, 'danger');
+    assert.equal(dangerGlance.remainingDailyLossUsd, 150);
+    assert.equal(dangerGlance.dailyLossUsedPct, 85);
+
+    const breachedGlance = cm.computeAccountRiskGlance({
+      initialCapital: 50000,
+      balanceUsd: 48900,
+      equityUsd: 48900,
+      dailyRealizedPnlUsd: -1100,
+      maxDailyLossUsd: 1000,
+    });
+    assert.equal(breachedGlance.riskStatus, 'breached');
+    assert.equal(breachedGlance.remainingDailyLossUsd, -100);
+
+    // Pin sorting + custom nicknames
+    const sorted = cm.sortAccountsWithPins(
+      [
+        { accountId: 'a1', name: 'Eval 1' },
+        { accountId: 'a2', name: 'Eval 2' },
+        { accountId: 'a3', name: 'Funded 1' },
+      ],
+      {
+        a3: { nickname: 'Main Funded', pinned: true },
+        a2: { nickname: 'Backup', pinned: false },
+      },
+    );
+    assert.deepEqual(sorted.map((x) => x.accountId), ['a3', 'a1', 'a2']);
+    assert.equal(sorted[0].displayName, 'Main Funded');
+    assert.equal(sorted[0].pinned, true);
+    assert.equal(sorted[1].displayName, 'Eval 1');
+    assert.equal(sorted[2].displayName, 'Backup');
+  });
+
+  it('Phase 1C: discipline-lock enforces N-loss cooldown, NY 17:00 ET DST-safe rollover & NEVER blocks exits', async () => {
+    const dl = await import('../src/shared/discipline-lock.js');
+
+    // 1. DST-safe NY 17:00 ET calculation
+    // Winter (EST = UTC-5): 2026-12-06 15:00 UTC = 10:00 EST -> cutoff same day 17:00 EST = 22:00 UTC
+    const winterBefore = Date.parse('2026-12-06T15:00:00Z');
+    const winterCutoff = dl.computeNextNyDayEndMs(winterBefore, 17);
+    assert.equal(new Date(winterCutoff).toISOString(), '2026-12-06T22:00:00.000Z');
+
+    // After 17:00 EST (23:00 UTC = 18:00 EST) -> rolls to next day 22:00 UTC
+    const winterAfter = Date.parse('2026-12-06T23:00:00Z');
+    assert.equal(new Date(dl.computeNextNyDayEndMs(winterAfter, 17)).toISOString(), '2026-12-07T22:00:00.000Z');
+
+    // Summer (EDT = UTC-4): 2027-07-06 15:00 UTC = 11:00 EDT -> cutoff same day 17:00 EDT = 21:00 UTC
+    const summerBefore = Date.parse('2027-07-06T15:00:00Z');
+    assert.equal(new Date(dl.computeNextNyDayEndMs(summerBefore, 17)).toISOString(), '2027-07-06T21:00:00.000Z');
+
+    // 2. N-loss auto-cooldown + win reset
+    const cfg = { enabled: true, maxConsecutiveLosses: 2, cooldownMinutes: 30 };
+    const t0 = Date.parse('2026-12-06T16:00:00Z');
+    let st = dl.createDisciplineLockState();
+    st = dl.recordTradeOutcome(st, -50, cfg, t0);
+    assert.equal(dl.getDisciplineLockStatus(st, t0).active, false);
+    assert.equal(st.consecutiveLosses, 1);
+
+    st = dl.recordTradeOutcome(st, -40, cfg, t0 + 1000);
+    const activeStatus = dl.getDisciplineLockStatus(st, t0 + 2000);
+    assert.equal(activeStatus.active, true);
+    assert.equal(activeStatus.mode, 'cooldown');
+    assert.equal(activeStatus.reason, 'consecutive_losses');
+
+    // 3. HARD SAFETY INVARIANT: entry actions blocked, exit/protective actions NEVER blocked
+    for (const entryAct of dl.ENTRY_ACTIONS) {
+      assert.equal(dl.isActionBlockedByDisciplineLock(st, entryAct, t0 + 2000), true, `${entryAct} must be blocked`);
+    }
+    for (const safeAct of dl.ALWAYS_ALLOWED_ACTIONS) {
+      assert.equal(dl.isActionBlockedByDisciplineLock(st, safeAct, t0 + 2000), false, `${safeAct} must NEVER be blocked`);
+    }
+
+    // Expires automatically after cooldownMinutes
+    assert.equal(dl.isActionBlockedByDisciplineLock(st, 'open', t0 + 31 * 60_000), false);
+
+    // Profitable trade resets consecutiveLosses
+    const resetSt = dl.recordTradeOutcome(st, 120, cfg, t0 + 32 * 60_000);
+    assert.equal(resetSt.consecutiveLosses, 0);
+
+    // Manual NY day-end lock
+    const nyLock = dl.triggerManualLock(resetSt, { untilNyDayEnd: true, nowMs: winterBefore });
+    assert.equal(nyLock.mode, 'ny_day_end');
+    assert.equal(nyLock.lockedUntilMs, Date.parse('2026-12-06T22:00:00.000Z'));
+    assert.equal(dl.isActionBlockedByDisciplineLock(nyLock, 'open', winterBefore + 1000), true);
+    assert.equal(dl.isActionBlockedByDisciplineLock(nyLock, 'flatten_all', winterBefore + 1000), false);
+  });
+
+  it('Phase 1D: offline US macro fallback schedule & <5 min critical red alert status', async () => {
+    const oms = await import('../src/shared/offline-macro-schedule.js');
+    const ec = await import('../src/shared/econ-calendar.js');
+
+    const offline = oms.getOfflineMacroCalendar();
+    assert.equal(offline.source, 'offline_bundled');
+    assert.ok(offline.events.length >= 24);
+
+    const normalized = ec.normalizeEvents(offline);
+    assert.equal(normalized.length, offline.events.length);
+    const joinedNames = normalized.map((e) => e.nameEn).join(' ');
+    for (const kw of ['FOMC', 'CPI', 'PPI', 'NFP', 'GDP', 'PCE']) {
+      assert.ok(joinedNames.includes(kw), `offline schedule should include ${kw}`);
+    }
+
+    // Fallback logic prefers non-empty remote, falls back to offline when null/empty
+    assert.equal(oms.mergeWithOfflineFallback(null).source, 'offline_bundled');
+    assert.equal(oms.mergeWithOfflineFallback({ events: [] }).source, 'offline_bundled');
+    const remote = { source: 'remote', tz: 'HKT', events: [{ date: '2026-12-10', time: '21:30', name_en: 'Custom', impact: 'high' }] };
+    assert.equal(oms.mergeWithOfflineFallback(remote).source, 'remote');
+
+    // <5 min critical red status
+    const ev = normalized[0];
+    assert.equal(ec.getEventStatus(ev, ev.startMs - 6 * 60_000).isCritical, false);
+    assert.equal(ec.getEventStatus(ev, ev.startMs - 4 * 60_000).isCritical, true);
+    assert.equal(ec.getEventStatus(ev, ev.startMs + 60_000).isCritical, true); // active
+    assert.equal(ec.getEventStatus(ev, ev.endMs + 60_000).isCritical, false); // alert_after
+  });
+});

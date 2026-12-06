@@ -10,6 +10,7 @@ import {
   formatLocalTime,
   localizedEventName,
 } from '../shared/econ-calendar.js';
+import { mergeWithOfflineFallback } from '../shared/offline-macro-schedule.js';
 import { DEFAULT_THEME, ZERO_OBSTRUCTION_LAYOUT } from '../shared/constants.js';
 import { h } from './dom-utils.js';
 import { findOrderInputs } from './page-readers.js';
@@ -130,6 +131,7 @@ export function createRedFolder() {
         .filter(Boolean)
         .join(' · ');
       bar.classList.toggle('vpt-rf-danger', isActiveDanger);
+      bar.classList.toggle('vpt-rf-critical', status.isCritical === true);
     }
 
     // soft warning badge near the bottom-left bar (only before/during release, never after finished)
@@ -151,7 +153,7 @@ export function createRedFolder() {
   return {
     update({ settings: s, econCalendar }) {
       settings = s;
-      events = econCalendar ? normalizeEvents(econCalendar) : [];
+      events = normalizeEvents(mergeWithOfflineFallback(econCalendar));
       if (!timer) timer = setInterval(render, 1000);
       render();
     },

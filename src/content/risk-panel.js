@@ -11,7 +11,7 @@ import {
   ZERO_OBSTRUCTION_LAYOUT,
 } from '../shared/constants.js';
 import { t, SUPPORTED_LOCALES, LOCALE_LABELS, normalizeLocale } from '../shared/i18n.js';
-import { calcRiskMetrics, calcQtyFromRisk, getSizeDecimals, getPriceDecimals } from '../shared/risk-math.js';
+import { calcRiskMetrics, calcQtyFromRisk, calcRiskBudgetUsd, getSizeDecimals, getPriceDecimals } from '../shared/risk-math.js';
 import { fmtUsd, fmtNum, fmtPct, fmtQty, parseNumber } from '../shared/format.js';
 import {
   DISPLAY_CURRENCIES,
@@ -83,6 +83,7 @@ const FIELDS = [
   ['qty', 'qty', 'risk.qty'],
 ];
 const PRESETS = [50, 100, 200];
+const PCT_PRESETS = [0.5, 1, 2];
 const DRAG_THRESHOLD_PX = 4;
 
 const THEME_SWATCHES = Object.freeze({
@@ -513,9 +514,26 @@ export function createHud({
 
     // reverse calculator
     const riskInput = h('input', { class: 'vpt-input', type: 'text', inputmode: 'decimal', value: state.riskUsd });
-    const presetBtns = PRESETS.map((p) =>
-      h('button', { type: 'button', class: 'vpt-chip', onClick: () => { state.riskUsd = String(p); riskInput.value = String(p); compute(); } }, `$${p}`),
-    );
+    const presetBtns = [
+      ...PRESETS.map((p) =>
+        h('button', { type: 'button', class: 'vpt-chip', onClick: () => { state.riskUsd = String(p); riskInput.value = String(p); compute(); } }, `$${p}`),
+      ),
+      ...PCT_PRESETS.map((pct) =>
+        h('button', {
+          type: 'button',
+          class: 'vpt-chip',
+          onClick: () => {
+            const usd = calcRiskBudgetUsd({ accountBalance: settings?.accountBalance, riskPct: pct });
+            if (usd > 0) {
+              const formatted = String(Number(usd.toFixed(2)));
+              state.riskUsd = formatted;
+              riskInput.value = formatted;
+              compute();
+            }
+          },
+        }, `${pct}%`),
+      ),
+    ];
     riskInput.addEventListener('input', () => { state.riskUsd = riskInput.value; compute(); });
     const feesBox = h('input', { type: 'checkbox' });
     feesBox.checked = state.includeFees;
