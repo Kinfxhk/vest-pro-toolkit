@@ -354,11 +354,15 @@ export function createController() {
     if (!ensureContextOrTeardown()) return;
     const detail = parseBridgePayload(event?.detail);
     if (!detail) return;
-    if ((detail.hasSession === true || detail.hasPrimarySession === true) && !hasVestSession) {
+    if (detail.hasSession === true || detail.hasPrimarySession === true) {
+      const becameReady = !hasVestSession;
       hasVestSession = true;
       cachedBridgeStatus.hasPrimarySession = true;
-      syncEngineAdapters();
-      if (settings && f.copyMonitor) f.copyMonitor.update(settings);
+      if (becameReady) syncEngineAdapters();
+      if (settings && f.copyMonitor) {
+        if (becameReady) f.copyMonitor.update(settings);
+        f.copyMonitor.kickImmediatePoll?.();
+      }
     }
   }
 
@@ -460,7 +464,10 @@ export function createController() {
           if (res?.hasSession && !hasVestSession) {
             hasVestSession = true;
             syncEngineAdapters();
-            if (settings && f.copyMonitor) f.copyMonitor.update(settings);
+            if (settings && f.copyMonitor) {
+              f.copyMonitor.update(settings);
+              f.copyMonitor.kickImmediatePoll?.();
+            }
           }
         })
         .catch(() => {});

@@ -45,6 +45,9 @@
   let silentRefreshInFlight = null;
   let lastSilentRefreshAttemptAt = 0;
   const accountTokenCache = new Map(); // accountId -> { token: string, expiresAt: number }
+  const accountTokenInflight = new Map(); // accountId -> Promise<string>
+  let externalAuthRefreshWait = null;
+  let primaryProbeInFlight = null;
 
   let accountLockState = {
     enabled: false,
@@ -463,6 +466,22 @@
 
       const promise = origFetch(input, init);
       const isAuthRefresh = isPrimaryAuthRefreshPathname(parsed.pathname);
+      if (isAuthRefresh && method === 'POST') {
+        const finishExternalRefresh = beginExternalAuthRefreshWait();
+        promise
+          .then(async (res) => {
+            try {
+              if (res && res.ok && typeof res.clone === 'function') {
+                const json = await res.clone().json().catch(() => null);
+                if (json) capturePrimaryTokenFromAuthResponse(json);
+              }
+            } catch {
+              /* capture is best-effort; the existing response handler also records it */
+            }
+            finishExternalRefresh(!!primaryBearerToken);
+          })
+          .catch(() => finishExternalRefresh(false));
+      }
       if (action || parsed.pathname === '/v3/auth/account-token' || isAuthRefresh) {
         promise
           .then((res) => {
@@ -689,6 +708,70 @@
     return payload;
   }
 
+  function beginExternalAuthRefreshWait() {
+    let resolveWait = () => {};
+    const waiter = new Promise((resolve) => {
+      resolveWait = resolve;
+    });
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      resolveWait(ok === true);
+    };
+    const tracked = waiter.finally(() => {
+      if (externalAuthRefreshWait === tracked) externalAuthRefreshWait = null;
+    });
+    externalAuthRefreshWait = tracked;
+    tracked.catch(() => {});
+    return finish;
+  }
+
+  async function ensurePrimaryBearer(allowSilentRefresh = true) {
+    if (tornDown) return false;
+    if (primaryBearerToken) return true;
+    // Vest's own /v3/auth/refresh is already in flight — share it instead of racing a second POST.
+    if (externalAuthRefreshWait) {
+      try {
+        await externalAuthRefreshWait;
+      } catch {
+        /* ignore */
+      }
+      if (primaryBearerToken) return true;
+    }
+    if (!allowSilentRefresh) return !!primaryBearerToken;
+    const refreshed = await trySilentPrimaryRefresh();
+    if (primaryBearerToken) return true;
+    if (!refreshed && externalAuthRefreshWait) {
+      try {
+        await externalAuthRefreshWait;
+      } catch {
+        /* ignore */
+      }
+    }
+    return !!primaryBearerToken;
+  }
+
+  async function primarySessionRejected() {
+    if (!primaryBearerToken || !origFetch) return !primaryBearerToken;
+    if (primaryProbeInFlight) return primaryProbeInFlight;
+    const tokenAtProbe = primaryBearerToken;
+    primaryProbeInFlight = (async () => {
+      try {
+        const res = await fetchWithTimeout(`${GATEWAY_ORIGIN}/v3/capital/accounts/active`, {
+          method: 'GET',
+          headers: { Authorization: tokenAtProbe },
+        });
+        return res.status === 401 && primaryBearerToken === tokenAtProbe;
+      } catch {
+        return false;
+      } finally {
+        primaryProbeInFlight = null;
+      }
+    })();
+    return primaryProbeInFlight;
+  }
+
   async function trySilentPrimaryRefresh() {
     if (tornDown || !origFetch) return false;
     if (silentRefreshInFlight) return silentRefreshInFlight;
@@ -728,8 +811,8 @@
   async function getAccountToken(accountId, { forceRefresh = false, allowSilentRefresh = true } = {}) {
     if (tornDown) throw new Error('BRIDGE_TORN_DOWN');
     if (!primaryBearerToken) {
-      const refreshed = allowSilentRefresh ? await trySilentPrimaryRefresh() : false;
-      if (!refreshed || !primaryBearerToken) throw new Error('NO_VEST_SESSION');
+      const ok = allowSilentRefresh ? await ensurePrimaryBearer(true) : false;
+      if (!ok || !primaryBearerToken) throw new Error('NO_VEST_SESSION');
     }
     if (!accountId) return primaryBearerToken;
     const key = String(accountId);
@@ -737,7 +820,11 @@
     if (!forceRefresh && cached && Date.now() < cached.expiresAt) {
       return cached.token;
     }
+    if (!forceRefresh && accountTokenInflight.has(key)) {
+      return accountTokenInflight.get(key);
+    }
     if (!origFetch) throw new Error('FETCH_UNAVAILABLE');
+    const mintPromise = (async () => {
     const res = await fetchWithTimeout(`${GATEWAY_ORIGIN}/v3/auth/account-token`, {
       method: 'POST',
       headers: {
@@ -749,10 +836,12 @@
     const text = await res.text();
     const json = parseJsonSafe(text);
     if (!res.ok) {
-      if (res.status === 401) {
-        primaryBearerToken = null;
-        accountTokenCache.clear();
-        if (allowSilentRefresh) {
+      accountTokenCache.delete(key);
+      if (res.status === 401 && allowSilentRefresh) {
+        const primaryDead = await primarySessionRejected();
+        if (primaryDead) {
+          primaryBearerToken = null;
+          accountTokenCache.clear();
           const refreshed = await trySilentPrimaryRefresh();
           if (refreshed && primaryBearerToken) {
             return getAccountToken(accountId, { forceRefresh: true, allowSilentRefresh: false });
@@ -772,6 +861,13 @@
     }
     accountTokenCache.set(key, { token: bearer, expiresAt: Date.now() + ACCOUNT_TOKEN_TTL_MS });
     return bearer;
+    })();
+    if (!forceRefresh) accountTokenInflight.set(key, mintPromise);
+    try {
+      return await mintPromise;
+    } finally {
+      if (accountTokenInflight.get(key) === mintPromise) accountTokenInflight.delete(key);
+    }
   }
 
   const MUTATING_TRADE_OPS = new Set([
@@ -884,8 +980,8 @@
       return;
     }
     if (!primaryBearerToken) {
-      const refreshed = await trySilentPrimaryRefresh();
-      if (!refreshed || !primaryBearerToken) {
+      const ok = await ensurePrimaryBearer(true);
+      if (!ok || !primaryBearerToken) {
         reply(reqId, { ok: false, status: 401, data: null, error: 'NO_VEST_SESSION' });
         return;
       }

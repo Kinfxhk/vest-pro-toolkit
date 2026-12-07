@@ -947,7 +947,7 @@ export async function mapWithConcurrency(items, limit, fn) {
 export async function fetchAllAccountsPositions(
   liveAdapter,
   accountsResp,
-  { maxAccounts = MAX_FOLLOWERS + 1, concurrency = 6 } = {},
+  { maxAccounts = MAX_FOLLOWERS + 1, concurrency = 6, onProgress } = {},
 ) {
   const attachFailed = (arr, failed) => {
     Object.defineProperty(arr, 'failedAccountIds', {
@@ -979,8 +979,14 @@ export async function fetchAllAccountsPositions(
   const settled = await mapWithConcurrency(accountIds, concurrency, async (id) => {
     try {
       const value = await liveAdapter.fetchOpenedPositions(id);
+      if (typeof onProgress === 'function') {
+        try { onProgress(id); } catch { /* progress must never fail the poll */ }
+      }
       return { status: 'fulfilled', value };
     } catch (reason) {
+      if (typeof onProgress === 'function') {
+        try { onProgress(id); } catch { /* ignore */ }
+      }
       return { status: 'rejected', reason };
     }
   });
@@ -1017,7 +1023,7 @@ export async function fetchAllAccountsPositions(
 export async function fetchAllAccountsOpenOrders(
   liveAdapter,
   accountsResp,
-  { maxAccounts = MAX_FOLLOWERS + 1, concurrency = 6 } = {},
+  { maxAccounts = MAX_FOLLOWERS + 1, concurrency = 6, onProgress } = {},
 ) {
   const fetchFn =
     typeof liveAdapter?.fetchOpenOrders === 'function'
@@ -1050,8 +1056,14 @@ export async function fetchAllAccountsOpenOrders(
   const settled = await mapWithConcurrency(accountIds, concurrency, async (id) => {
     try {
       const value = await fetchFn(id);
+      if (typeof onProgress === 'function') {
+        try { onProgress(id); } catch { /* ignore */ }
+      }
       return { status: 'fulfilled', value };
     } catch (reason) {
+      if (typeof onProgress === 'function') {
+        try { onProgress(id); } catch { /* ignore */ }
+      }
       return { status: 'rejected', reason };
     }
   });
@@ -1460,7 +1472,8 @@ export function normalizeVestAccountsAndPositions(
         Number.isFinite(entryPrice) &&
         qty > 0 &&
         ((side === 'long' && stopPrice >= entryPrice) || (side === 'short' && stopPrice <= entryPrice)),
-      paused: fCfg ? fCfg.paused === true || fCfg.enabled === false : false,
+      enabled: isMaster ? true : fCfg ? fCfg.enabled === true : false,
+      paused: fCfg ? fCfg.paused === true : false,
       maxDailyLossUsd: fCfg ? Math.max(0, toNum(fCfg.maxDailyLossUsd) || 0) : 0,
       dailyProfitLockUsd: fCfg ? Math.max(0, toNum(fCfg.dailyProfitLockUsd) || 0) : 0,
       openPositions: normalizedPositions,

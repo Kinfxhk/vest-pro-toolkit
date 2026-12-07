@@ -314,6 +314,22 @@ export function applyAccountAction(accounts, action) {
       return { accounts: next, affectedIds, type: 'toggle_pause' };
     }
 
+    case 'toggle_enable': {
+      const next = list.map((acc) => {
+        if (acc.accountId !== action.accountId) return { ...acc };
+        affectedIds.push(acc.accountId);
+        const nextEnabled = typeof action.enabled === 'boolean' ? action.enabled : acc.enabled !== true;
+        // Enabling is explicit and fail-closed the other way: never leave a freshly
+        // enabled row paused, and never imply enabled by clearing paused alone.
+        return {
+          ...acc,
+          enabled: nextEnabled,
+          paused: nextEnabled ? false : acc.paused === true,
+        };
+      });
+      return { accounts: next, affectedIds, type: 'toggle_enable' };
+    }
+
     case 'set_guards': {
       const next = list.map((acc) => {
         if (acc.accountId !== action.accountId) return { ...acc };
@@ -459,7 +475,8 @@ export function buildAccountsFromCopierSettings(copier) {
       unrealizedPnlUsd: 0,
       dailyRealizedPnlUsd: 0,
       beApplied: false,
-      paused: f.paused === true || f.enabled === false,
+      enabled: f.enabled === true,
+      paused: f.paused === true,
       maxDailyLossUsd: Math.max(0, num(f.maxDailyLossUsd, 0)),
       dailyProfitLockUsd: Math.max(0, num(f.dailyProfitLockUsd, 0)),
     });

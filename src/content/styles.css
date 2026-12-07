@@ -1576,6 +1576,7 @@ html.vpt-viewport-mobile .vpt-hud:not(.vpt-collapsed) {
 .vpt-cm-state { font-size: 8.5px; font-weight: 800; padding: 1px 5px; border-radius: 4px; letter-spacing: 0.03em; }
 .vpt-cm-state-active { background: rgba(52, 211, 153, 0.14); color: var(--vpt-pos); }
 .vpt-cm-state-paused { background: var(--vpt-btn-bg); color: var(--vpt-muted); }
+.vpt-cm-state-disabled { background: rgba(148, 163, 184, 0.16); color: var(--vpt-muted); border: 1px dashed var(--vpt-border); }
 .vpt-cm-state-be { background: var(--vpt-accent-soft); color: var(--vpt-accent); }
 .vpt-cm-state-protected { background: rgba(251, 191, 36, 0.22); color: var(--vpt-warn); border: 1px solid rgba(251, 191, 36, 0.55); }
 

@@ -497,6 +497,8 @@ const ROWS = [
   ['cm.side.flat', 'FLAT', '空倉', '空倉', '空仓', 'FLAT', '무포지션'],
   ['cm.badge.active', 'ACTIVE', '跟單中', '跟單中', '跟单中', '稼働中', '활성'],
   ['cm.badge.paused', 'PAUSED', '已暫停', '已暫停', '已暂停', '停止中', '일시중지'],
+  ['cm.badge.disabled', 'DISABLED', '未啟用', '未啟用', '未启用', '無効', '비활성'],
+  ['cm.enable', 'Enable', '啟用', '啟用', '启用', '有効化', '활성화'],
   ['cm.badge.protected', 'PROTECTED', '已觸發保護', '已觸發保護', '已触发保护', '保護発動', '보호됨'],
   ['cm.badge.be', 'BE SET', '已保本', '已保本', '已保本', '建値済', '본절됨'],
   ['cm.entry', 'Entry', '入場', '進場', '入场', '建値', '진입'],

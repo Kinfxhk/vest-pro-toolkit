@@ -10234,3 +10234,5 @@ describe('fail-closed master-lock: SW restart, reload race, tab close, mismatch,
     }
   });
 });
+
+await import('./sync-speed-resume-cases.mjs');

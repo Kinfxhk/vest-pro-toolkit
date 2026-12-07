@@ -119,11 +119,17 @@ export function shouldWatchdogRecover({
   now = Date.now(),
   pollStartedAt = 0,
   lastPollFinishedAt = 0,
+  lastPollProgressAt = 0,
   pollMs = DEFAULT_COPY_MONITOR_POLL_SEC * 1000,
 } = {}) {
   const currentNow = Number.isFinite(now) ? now : Date.now();
   if (pollInFlight) {
-    return Number.isFinite(pollStartedAt) && pollStartedAt > 0 && currentNow - pollStartedAt > STUCK_POLL_THRESHOLD_MS;
+    // Multi-wave fan-outs (31 accounts × positions/orders/balances) stay healthy while
+    // any wave is still reporting progress. Callers that omit lastPollProgressAt keep
+    // the original pollStartedAt stuck-check.
+    const progressAt =
+      Number.isFinite(lastPollProgressAt) && lastPollProgressAt > 0 ? lastPollProgressAt : pollStartedAt;
+    return Number.isFinite(progressAt) && progressAt > 0 && currentNow - progressAt > STUCK_POLL_THRESHOLD_MS;
   }
   if (!hasTimer) {
     return true;
@@ -842,6 +848,170 @@ export function applyPartialLiveActionResult(accounts, action, succeededLegs = [
 }
 
 /**
+ * True when a poll result belongs to a generation that a newer poll (or watchdog
+ * invalidation) has already superseded. Stale waves must not publish enabled/paused.
+ */
+export function isStalePollGeneration(pollGen, activePollGen) {
+  return !(Number.isFinite(pollGen) && Number.isFinite(activePollGen) && pollGen === activePollGen);
+}
+
+/**
+ * Overlay stored copier `enabled` and `paused` onto live rows.
+ * These flags stay independent: `enabled: false` is never rewritten as `paused: true`.
+ * Master role is re-applied only when that master id is actually in the account list.
+ */
+export function applyStoredFollowerFlags(accounts, copier) {
+  const list = Array.isArray(accounts) ? accounts : [];
+  const followers = Array.isArray(copier?.followers) ? copier.followers : [];
+  const byId = new Map();
+  for (const f of followers) {
+    const id = String(f?.accountId || '').trim();
+    if (id) byId.set(id, f);
+  }
+  const masterId = typeof copier?.masterAccountId === 'string' ? copier.masterAccountId.trim() : '';
+  const canReassignMaster =
+    Boolean(masterId) && masterId !== 'master' && list.some((a) => String(a?.accountId || '').trim() === masterId);
+  return list.map((acc) => {
+    if (!acc || typeof acc !== 'object') return acc;
+    const id = String(acc.accountId || '').trim();
+    const role = canReassignMaster ? (id === masterId ? 'master' : 'follower') : acc.role;
+    if (role === 'master') {
+      return { ...acc, role: 'master', enabled: true };
+    }
+    const f = byId.get(id);
+    if (!f) {
+      return {
+        ...acc,
+        role: role || acc.role || 'follower',
+        enabled: acc.enabled === true,
+        paused: acc.paused === true,
+      };
+    }
+    return {
+      ...acc,
+      role: 'follower',
+      enabled: f.enabled === true,
+      paused: f.paused === true,
+    };
+  });
+}
+
+/**
+ * Keep last-known positions and balances on the accounts-only wave so Copy Monitor
+ * can render the fleet before the positions/orders/balances fan-out finishes.
+ */
+export function preservePriorAccountSnapshots(normalizedAccounts, priorAccounts = []) {
+  const list = Array.isArray(normalizedAccounts) ? normalizedAccounts : [];
+  const priorMap = new Map(
+    (Array.isArray(priorAccounts) ? priorAccounts : [])
+      .filter((a) => a && typeof a === 'object' && a.accountId)
+      .map((a) => [String(a.accountId), a]),
+  );
+  if (priorMap.size === 0) return list;
+  return list.map((acc) => {
+    const prev = priorMap.get(String(acc?.accountId || ''));
+    if (!prev) return acc;
+    const prevOpen = Array.isArray(prev.openPositions) ? prev.openPositions.map((p) => ({ ...p })) : [];
+    const hadPosition = prevOpen.length > 0 || ((prev.side === 'long' || prev.side === 'short') && Number(prev.qty) > 0);
+    const hasBalance = typeof prev.balanceUsd === 'number' && Number.isFinite(prev.balanceUsd);
+    if (!hadPosition && !hasBalance) return acc;
+    return {
+      ...acc,
+      ...(hadPosition
+        ? {
+            symbol: prev.symbol,
+            displaySymbol: prev.displaySymbol,
+            side: prev.side,
+            qty: prev.qty,
+            positionId: prev.positionId,
+            stopLossId: prev.stopLossId,
+            entryPrice: prev.entryPrice,
+            markPrice: prev.markPrice,
+            stopPrice: prev.stopPrice,
+            unrealizedPnlUsd: prev.unrealizedPnlUsd,
+            beApplied: prev.beApplied,
+            openPositions: prevOpen,
+          }
+        : {}),
+      ...(hasBalance
+        ? {
+            balanceUsd: prev.balanceUsd,
+            equityUsd:
+              typeof prev.equityUsd === 'number' && Number.isFinite(prev.equityUsd) ? prev.equityUsd : prev.balanceUsd,
+            realizedPnlUsd: prev.realizedPnlUsd,
+            dailyRealizedPnlUsd: prev.dailyRealizedPnlUsd,
+          }
+        : {}),
+      provisional: true,
+    };
+  });
+}
+
+/**
+ * Synchronous follower patch. Callers must install the returned settings before any
+ * async save so a second row click cannot persist a stale followers array.
+ */
+export function applyFollowerSettingsPatch(settings, accountId, patch) {
+  const followers = settings?.copier?.followers;
+  if (!Array.isArray(followers) || !accountId || !patch || typeof patch !== 'object') {
+    return { settings, changed: false, followers: Array.isArray(followers) ? followers : [] };
+  }
+  const id = String(accountId);
+  const idx = followers.findIndex((f) => String(f?.accountId || '') === id);
+  if (idx < 0) {
+    return { settings, changed: false, followers };
+  }
+  const nextFollowers = followers.map((f, i) => (i === idx ? { ...f, ...patch } : f));
+  return {
+    changed: true,
+    followers: nextFollowers,
+    settings: {
+      ...settings,
+      copier: {
+        ...settings.copier,
+        followers: nextFollowers,
+      },
+    },
+  };
+}
+
+/**
+ * Row control for enabled vs paused. Disabled followers get an explicit Enable
+ * action (`enabled: true, paused: false`). Enabled rows only toggle `paused`.
+ */
+export function resolveFollowerRowControl(acc) {
+  const accountId = acc?.accountId;
+  if (acc?.role !== 'master' && acc?.enabled === false) {
+    return {
+      kind: 'disabled',
+      badgeKey: 'cm.badge.disabled',
+      badgeClass: 'vpt-cm-state vpt-cm-state-disabled',
+      buttonKey: 'cm.enable',
+      buttonClass: 'vpt-btn vpt-btn-xs vpt-cm-act vpt-btn-primary',
+      action: { type: 'toggle_enable', accountId, enabled: true },
+    };
+  }
+  if (acc?.paused === true) {
+    return {
+      kind: 'paused',
+      badgeKey: 'cm.badge.paused',
+      badgeClass: 'vpt-cm-state vpt-cm-state-paused',
+      buttonKey: 'cm.resume',
+      buttonClass: 'vpt-btn vpt-btn-xs vpt-cm-act vpt-btn-primary',
+      action: { type: 'toggle_pause', accountId, paused: false },
+    };
+  }
+  return {
+    kind: 'active',
+    badgeKey: 'cm.badge.active',
+    badgeClass: 'vpt-cm-state vpt-cm-state-active',
+    buttonKey: 'cm.pause',
+    buttonClass: 'vpt-btn vpt-btn-xs vpt-cm-act vpt-btn-ghost',
+    action: { type: 'toggle_pause', accountId, paused: true },
+  };
+}
+
+/**
  * Create the floating Trade Copy Monitor controller.
  * @param {{ saveSettings?:(patch:object)=>Promise<void>, onSaveSettings?:(patch:object)=>Promise<void>, liveAdapter?:object|null, engines?:object|null,
  *           getHasSession?:()=>boolean, setHasSession?:(v:boolean)=>void }} deps
@@ -885,7 +1055,10 @@ export function createCopyMonitor({
   let lastPollFinishedAt = 0;
   let lastPollErrorLogAt = 0;
   let pollSeq = 0;
+  let pollGen = 0;
   let activePollId = 0;
+  let lastPollProgressAt = 0;
+  let userToggleGen = 0;
   let consecutiveErrors = 0;
   let expandedGuards = new Set(); // accountIds with guard config drawer open
   let cachedTickerPrices = {};
@@ -1051,12 +1224,14 @@ export function createCopyMonitor({
         now,
         pollStartedAt,
         lastPollFinishedAt,
+        lastPollProgressAt,
         pollMs: getPollMs(),
       })
     ) {
-      if (pollInFlight && pollStartedAt > 0 && now - pollStartedAt > STUCK_POLL_THRESHOLD_MS) {
+      if (pollInFlight) {
         pollInFlight = false;
         activePollId = 0;
+        pollGen += 1;
       }
       stopPolling();
       void pollLiveData();
@@ -1097,16 +1272,51 @@ export function createCopyMonitor({
     render();
   }
 
+  function publishProgressiveAccounts(accountsResp) {
+    const earlyActiveAccountId = readVestActiveAccountFromStorage()?.accountId || '';
+    const earlyLock = getMasterLockState?.() || null;
+    const earlyLockedMasterId = earlyLock?.masterAccountId || '';
+    let earlyCopier = settings?.copier || {};
+    if (earlyLockedMasterId && !isMasterAccountConfigured(earlyCopier)) {
+      earlyCopier = { ...earlyCopier, masterAccountId: earlyLockedMasterId };
+    }
+    const earlyCopierForNormalize = earlyLockedMasterId
+      ? { ...earlyCopier, masterAccountId: earlyLockedMasterId, strictMasterLock: true }
+      : earlyCopier;
+    const provisional = applyStoredFollowerFlags(
+      preservePriorAccountSnapshots(
+        normalizeVestAccountsAndPositions(accountsResp, { positions: [] }, earlyCopierForNormalize, {
+          livePricesBySymbol: buildLivePricesMap(),
+          activeAccountId: earlyActiveAccountId,
+        }),
+        liveAccounts,
+      ),
+      settings?.copier,
+    );
+    if (provisional.length === 0) return;
+    liveAccounts = provisional;
+    hasFetchedLiveData = true;
+    hasSyncedLiveOnce = true;
+    safePollRender();
+  }
+
   async function pollLiveData() {
     if (pollInFlight || !root || !liveAdapter || !isLiveRequested()) return;
     if (globalThis.document?.hidden) return;
     const myPollId = ++pollSeq;
+    const myPollGen = ++pollGen;
+    const toggleGenAtStart = userToggleGen;
     activePollId = myPollId;
     pollInFlight = true;
     pollStartedAt = Date.now();
+    lastPollProgressAt = pollStartedAt;
+    const pollStillCurrent = () => activePollId === myPollId && !isStalePollGeneration(myPollGen, pollGen);
+    const notePollProgress = () => {
+      if (pollStillCurrent()) lastPollProgressAt = Date.now();
+    };
     try {
       const acctRes = await liveAdapter.fetchActiveAccounts();
-      if (activePollId !== myPollId) return;
+      if (!pollStillCurrent()) return;
 
       if (acctRes?.status === 401 || acctRes?.error === 'NO_VEST_SESSION') {
         liveConnected = false;
@@ -1139,21 +1349,29 @@ export function createCopyMonitor({
       consecutiveErrors = 0;
       liveConnected = true;
       setHasSession(true);
+      notePollProgress();
+      publishProgressiveAccounts(acctRes.data);
 
       const now = Date.now();
       const shouldRefreshTicker =
         typeof liveAdapter.fetchTicker24hr === 'function' && now - lastTickerFetchAt >= TICKER_CACHE_TTL_MS;
       const openOrdersPromise =
         typeof liveAdapter.fetchOpenOrders === 'function' || typeof liveAdapter.fetchOpenedOrders === 'function'
-          ? fetchAllAccountsOpenOrders(liveAdapter, acctRes.data, { maxAccounts: MAX_FOLLOWERS + 1 }).catch(() => [])
+          ? fetchAllAccountsOpenOrders(liveAdapter, acctRes.data, {
+              maxAccounts: MAX_FOLLOWERS + 1,
+              onProgress: notePollProgress,
+            }).catch(() => [])
           : Promise.resolve([]);
 
       const [mergedPositions, openOrders, tickerRes] = await Promise.all([
-        fetchAllAccountsPositions(liveAdapter, acctRes.data, { maxAccounts: MAX_FOLLOWERS + 1 }),
+        fetchAllAccountsPositions(liveAdapter, acctRes.data, {
+          maxAccounts: MAX_FOLLOWERS + 1,
+          onProgress: notePollProgress,
+        }),
         openOrdersPromise,
         shouldRefreshTicker ? liveAdapter.fetchTicker24hr().catch(() => null) : Promise.resolve(null),
       ]);
-      if (activePollId !== myPollId) return;
+      if (!pollStillCurrent()) return;
 
       // Immediately fetch fresh /v3/accounts balances right after positions & open orders settle
       // so available `amount` and locked `collateral` are captured tightly together without open/close spikes.
@@ -1161,7 +1379,8 @@ export function createCopyMonitor({
         typeof liveAdapter.fetchAccountBalances === 'function'
           ? await liveAdapter.fetchAccountBalances().catch(() => null)
           : null;
-      if (activePollId !== myPollId) return;
+      if (!pollStillCurrent()) return;
+      notePollProgress();
 
       if (tickerRes?.ok && tickerRes.data) {
         const extracted = extractTickerPrices(tickerRes.data);
@@ -1251,7 +1470,10 @@ export function createCopyMonitor({
           discoveredNewAccounts = findUndiscoveredLiveAccounts(normalized, effectiveCopier);
         }
 
-        liveAccounts = normalized;
+        liveAccounts = applyStoredFollowerFlags(normalized, settings?.copier);
+        if (userToggleGen !== toggleGenAtStart) {
+          liveAccounts = applyStoredFollowerFlags(liveAccounts, settings?.copier);
+        }
         hasFetchedLiveData = true;
         hasSyncedLiveOnce = true;
       }
@@ -1272,23 +1494,34 @@ export function createCopyMonitor({
         if (allPositions.length > 0 && Object.keys(priceBySymbol).length > 0) {
           await engines.autoBe.processTicks(allPositions, priceBySymbol);
           if (myPollId !== activePollId) return;
+          if (isStalePollGeneration(myPollGen, pollGen)) return;
         }
       }
 
-      if (myPollId !== activePollId) return;
+      if (myPollId !== activePollId || isStalePollGeneration(myPollGen, pollGen)) return;
       safePollRender();
       scheduleNextPoll(getPollMs());
     } catch (err) {
-      if (activePollId !== myPollId) return;
+      if (!pollStillCurrent()) return;
       consecutiveErrors += 1;
       logPollErrorThrottled(err);
       scheduleNextPoll(getBackoffDelayMs(consecutiveErrors));
     } finally {
-      if (activePollId === myPollId) {
+      if (activePollId === myPollId && !isStalePollGeneration(myPollGen, pollGen)) {
         pollInFlight = false;
         lastPollFinishedAt = Date.now();
       }
     }
+  }
+
+  function kickImmediatePoll() {
+    if (!root || !isLiveRequested() || !liveAdapter) return false;
+    if (globalThis.document?.hidden) return false;
+    if (pollInFlight) return false;
+    consecutiveErrors = 0;
+    stopPolling();
+    void pollLiveData();
+    return true;
   }
 
   function triggerPollIfStale() {
@@ -1314,9 +1547,13 @@ export function createCopyMonitor({
     if (globalThis.document?.hidden) {
       stopPolling();
     } else if (isLiveRequested() && liveAdapter) {
-      if (pollInFlight && pollStartedAt > 0 && Date.now() - pollStartedAt > STUCK_POLL_THRESHOLD_MS) {
-        pollInFlight = false;
-        activePollId = 0;
+      if (pollInFlight) {
+        const progressAt = lastPollProgressAt > 0 ? lastPollProgressAt : pollStartedAt;
+        if (progressAt > 0 && Date.now() - progressAt > STUCK_POLL_THRESHOLD_MS) {
+          pollInFlight = false;
+          activePollId = 0;
+          pollGen += 1;
+        }
       }
       if (pendingSettlementVerify) {
         pendingSettlementVerify = false;
@@ -1593,11 +1830,15 @@ export function createCopyMonitor({
   }
 
   function persistFollowerGuardPatch(accountId, patch) {
-    if (!settings?.copier?.followers) return;
-    const idx = settings.copier.followers.findIndex((f) => f.accountId === accountId);
-    if (idx < 0) return;
-    const nextFollowers = settings.copier.followers.map((f, i) => (i === idx ? { ...f, ...patch } : f));
-    persistSettings({ copier: { followers: nextFollowers } });
+    const applied = applyFollowerSettingsPatch(settings, accountId, patch);
+    if (!applied.changed) return;
+    settings = applied.settings;
+    userToggleGen += 1;
+    const liveIdx = liveAccounts.findIndex((a) => String(a?.accountId || '') === String(accountId));
+    if (liveIdx >= 0) {
+      liveAccounts = liveAccounts.map((a, i) => (i === liveIdx ? { ...a, ...patch } : a));
+    }
+    persistSettings({ copier: { followers: applied.followers } });
   }
 
   async function executeLiveAction(action, currentAccounts) {
@@ -1737,7 +1978,12 @@ export function createCopyMonitor({
       }
     } else if (action.type === 'toggle_pause') {
       const acc = res.accounts.find((a) => a.accountId === action.accountId);
-      if (!isSamplePreview() && acc) persistFollowerGuardPatch(acc.accountId, { paused: acc.paused });
+      if (!isSamplePreview() && acc) persistFollowerGuardPatch(acc.accountId, { paused: acc.paused === true });
+    } else if (action.type === 'toggle_enable') {
+      const acc = res.accounts.find((a) => a.accountId === action.accountId);
+      if (!isSamplePreview() && acc) {
+        persistFollowerGuardPatch(acc.accountId, { enabled: acc.enabled === true, paused: acc.paused === true });
+      }
     } else if (action.type === 'set_guards') {
       const acc = res.accounts.find((a) => a.accountId === action.accountId);
       if (!isSamplePreview() && acc) {
@@ -1845,7 +2091,7 @@ export function createCopyMonitor({
     settings = { ...settings, copier: nextCopier };
     persistSettings({ copier: nextCopier });
     const addedIds = new Set(discoveredNewAccounts.map((a) => a.accountId));
-    liveAccounts = liveAccounts.map((a) => (addedIds.has(a.accountId) ? { ...a, paused: true } : a));
+    liveAccounts = liveAccounts.map((a) => (addedIds.has(a.accountId) ? { ...a, enabled: false, paused: false } : a));
     discoveredNewAccounts = [];
     render();
     showToast({
@@ -1871,8 +2117,8 @@ export function createCopyMonitor({
     const updatedAccounts = currentAccounts.map((a) => ({
       ...a,
       role: a.accountId === acc.accountId ? 'master' : 'follower',
-      ...(a.accountId === acc.accountId ? { paused: false } : {}),
-      ...(prevMasterId && a.accountId === prevMasterId ? { paused: true } : {}),
+      ...(a.accountId === acc.accountId ? { enabled: true, paused: false } : {}),
+      ...(prevMasterId && a.accountId === prevMasterId ? { enabled: false, paused: false } : {}),
     }));
     setActiveAccounts(updatedAccounts);
     render();
@@ -1933,12 +2179,15 @@ export function createCopyMonitor({
     const symShort = acc.displaySymbol || acc.symbol || '';
     const posText = acc.isOpen ? `${symShort} × ${fmtQty(acc.qty, 4)}` : '—';
 
-    // Protection state badge
+    // Protection / enablement badge. Disabled is not paused.
+    const rowControl = resolveFollowerRowControl(acc);
     let stateBadge;
-    if (acc.guard.protected) {
+    if (rowControl.kind === 'disabled') {
+      stateBadge = h('span', { class: rowControl.badgeClass }, tr(rowControl.badgeKey));
+    } else if (acc.guard.protected) {
       stateBadge = h('span', { class: 'vpt-cm-state vpt-cm-state-protected' }, tr('cm.badge.protected'));
-    } else if (acc.guard.paused) {
-      stateBadge = h('span', { class: 'vpt-cm-state vpt-cm-state-paused' }, tr('cm.badge.paused'));
+    } else if (rowControl.kind === 'paused') {
+      stateBadge = h('span', { class: rowControl.badgeClass }, tr(rowControl.badgeKey));
     } else if (acc.beApplied) {
       stateBadge = h('span', { class: 'vpt-cm-state vpt-cm-state-be' }, tr('cm.badge.be'));
     } else {
@@ -1970,10 +2219,10 @@ export function createCopyMonitor({
       'button',
       {
         type: 'button',
-        class: `vpt-btn vpt-btn-xs vpt-cm-act ${acc.paused ? 'vpt-btn-primary' : 'vpt-btn-ghost'}`,
-        onClick: () => dispatchAction({ type: 'toggle_pause', accountId: acc.accountId }),
+        class: rowControl.buttonClass,
+        onClick: () => dispatchAction(rowControl.action),
       },
-      acc.paused ? tr('cm.resume') : tr('cm.pause'),
+      tr(rowControl.buttonKey),
     );
     const guardBtn = h(
       'button',
@@ -2651,6 +2900,7 @@ export function createCopyMonitor({
     refreshNow() {
       if (isLiveRequested() && liveAdapter) void pollLiveData();
     },
+    kickImmediatePoll,
     update(nextSettings) {
       const prevPollSec = settings ? getPollSec() : null;
       settings = nextSettings;
@@ -2658,13 +2908,7 @@ export function createCopyMonitor({
       if (!hasFetchedLiveData) {
         liveAccounts = buildAccountsFromCopierSettings(settings.copier);
       } else if (liveAccounts.length > 0) {
-        const nextMasterId = typeof settings?.copier?.masterAccountId === 'string' ? settings.copier.masterAccountId.trim() : '';
-        if (nextMasterId && nextMasterId !== 'master' && liveAccounts.some((a) => a.accountId === nextMasterId)) {
-          liveAccounts = liveAccounts.map((a) => ({
-            ...a,
-            role: a.accountId === nextMasterId ? 'master' : 'follower',
-          }));
-        }
+        liveAccounts = applyStoredFollowerFlags(liveAccounts, settings?.copier);
         discoveredNewAccounts = findUndiscoveredLiveAccounts(liveAccounts, settings?.copier);
       }
       if (getHasSession()) liveConnected = true;
