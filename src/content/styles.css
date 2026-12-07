@@ -548,9 +548,7 @@ html.vpt-viewport-mobile body.vpt-viewport-mobile {
   .vpt-hud:not(.vpt-collapsed)[data-dock="top-right"]:not([data-positioned="1"]) { right: 326px; top: 58px; }
 }
 
-/* Collapsed Settings/HUD — dark left-edge tab (Vest Feedback style).
-   Hardcoded dark fill: vest_native / light tokens map --vpt-bg-solid to Vest's --card,
-   which is white on a light page and was painting this shell bright white. */
+/* Collapsed Settings/HUD — edge-docked vertical tab following active VPT theme tokens. */
 .vpt-hud.vpt-collapsed,
 .vpt-hud.vpt-collapsed[data-vpt-theme],
 [data-vpt-theme].vpt-hud.vpt-collapsed {
@@ -560,12 +558,12 @@ html.vpt-viewport-mobile body.vpt-viewport-mobile {
   max-width: 40px;
   max-height: none;
   border-radius: 0 8px 8px 0;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: #12161c;
-  background-color: #12161c;
-  color: #e8edf2;
-  color-scheme: dark;
-  box-shadow: 2px 0 12px rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--vpt-border);
+  background: var(--vpt-bg-solid);
+  background-color: var(--vpt-bg-solid);
+  color: var(--vpt-text);
+  color-scheme: light dark;
+  box-shadow: var(--vpt-shadow);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   overflow: visible;
@@ -600,7 +598,7 @@ html.vpt-viewport-mobile body.vpt-viewport-mobile {
   appearance: none;
   border: none;
   background: transparent;
-  color: #e8edf2;
+  color: var(--vpt-text);
   color-scheme: light dark;
   display: inline-flex;
   flex-direction: column;
@@ -628,7 +626,7 @@ html.vpt-viewport-mobile body.vpt-viewport-mobile {
   transform: none;
 }
 .vpt-capsule:hover {
-  background-color: rgba(255, 255, 255, 0.06);
+  background-color: var(--vpt-accent-soft);
 }
 .vpt-hud.vpt-collapsed :is(.vpt-capsule, .vpt-capsule-ws-btn, .vpt-link-detach-btn):focus-visible {
   outline: 2px solid CanvasText;
@@ -652,8 +650,8 @@ html.vpt-viewport-mobile body.vpt-viewport-mobile {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #34d399;
-  box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.28);
+  background: var(--vpt-pos);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--vpt-pos) 28%, transparent);
   flex-shrink: 0;
   writing-mode: horizontal-tb;
 }
@@ -661,7 +659,7 @@ html.vpt-viewport-mobile body.vpt-viewport-mobile {
   writing-mode: vertical-rl;
   transform: rotate(180deg);
   letter-spacing: 0.08em;
-  color: #e8edf2;
+  color: var(--vpt-text);
   line-height: 1;
 }
 .vpt-capsule-badge {
@@ -671,9 +669,9 @@ html.vpt-viewport-mobile body.vpt-viewport-mobile {
   max-width: 100%;
   padding: 2px 3px;
   border-radius: 4px;
-  background: rgba(52, 211, 153, 0.14);
-  border: 1px solid rgba(52, 211, 153, 0.4);
-  color: #34d399;
+  background: var(--vpt-accent-soft);
+  border: 1px solid var(--vpt-accent-border);
+  color: var(--vpt-accent);
   font-size: 9px;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
@@ -682,9 +680,9 @@ html.vpt-viewport-mobile body.vpt-viewport-mobile {
 }
 .vpt-capsule-badge:empty { display: none; }
 .vpt-capsule-badge.vpt-neg {
-  background: rgba(251, 113, 133, 0.14);
-  border-color: rgba(251, 113, 133, 0.45);
-  color: #fb7185;
+  background: color-mix(in oklab, var(--vpt-neg) 14%, transparent);
+  border-color: color-mix(in oklab, var(--vpt-neg) 45%, transparent);
+  color: var(--vpt-neg);
 }
 .vpt-hud.vpt-collapsed .vpt-capsule-chevron { display: none; }
 
@@ -1868,18 +1866,18 @@ html.vpt-viewport-mobile .vpt-hud:not(.vpt-collapsed) {
 .vpt-hud.vpt-collapsed .vpt-capsule-ws-btn {
   writing-mode: horizontal-tb;
   border-left: none;
-  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  border-top: 1px solid var(--vpt-border);
   border-radius: 0 0 8px 0;
   justify-content: center;
   width: 100%;
   max-width: none;
   padding: 6px 0;
-  color: #e8edf2;
+  color: var(--vpt-text);
   background: transparent;
   transition: background-color 150ms ease-out, border-color 150ms ease-out;
 }
 .vpt-hud.vpt-collapsed .vpt-capsule-ws-btn:hover {
-  background-color: rgba(255, 255, 255, 0.06);
+  background-color: var(--vpt-accent-soft);
 }
 .vpt-hud.vpt-collapsed .vpt-capsule-ws-name {
   position: absolute;
