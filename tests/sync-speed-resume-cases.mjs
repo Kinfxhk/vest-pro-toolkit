@@ -129,6 +129,21 @@ function installMiniDom() {
         el.children.push(node);
       }
     };
+    el.insertBefore = (node, before) => {
+      if (!node || typeof node !== 'object') return node;
+      const detach = (parent) => {
+        if (!parent || !Array.isArray(parent.children)) return;
+        const idx = parent.children.indexOf(node);
+        if (idx >= 0) parent.children.splice(idx, 1);
+      };
+      if (node.parentEl && node.parentEl !== el) detach(node.parentEl);
+      detach(el);
+      node.parentEl = el;
+      const beforeIdx = before == null ? -1 : el.children.indexOf(before);
+      if (beforeIdx >= 0) el.children.splice(beforeIdx, 0, node);
+      else el.children.push(node);
+      return node;
+    };
     el.remove = () => {
       el.isConnected = false;
       const parent = el.parentEl;

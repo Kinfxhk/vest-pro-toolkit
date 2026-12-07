@@ -88,10 +88,21 @@ export const WATCHLIST_PRESET_MAP = Object.freeze(Object.fromEntries(WATCHLIST_P
 const ALIAS_TO_CANONICAL = Object.freeze({
   'NQ-PERP': 'NDX-USD-PERP',
   NQ: 'NDX-USD-PERP',
+  // Vest web UI + document.title use index-style slugs, not the exchangeInfo symbol.
+  'NAS100-PERP': 'NDX-USD-PERP',
+  NAS100: 'NDX-USD-PERP',
   'ES-PERP': 'SPX-USD-PERP',
   ES: 'SPX-USD-PERP',
+  'US500-PERP': 'SPX-USD-PERP',
+  US500: 'SPX-USD-PERP',
   'RTY-PERP': 'RTY-USD-PERP',
   RTY: 'RTY-USD-PERP',
+  'US2000-PERP': 'RTY-USD-PERP',
+  US2000: 'RTY-USD-PERP',
+  'GOLD-PERP': 'GC-PERP',
+  GOLD: 'GC-PERP',
+  'SILVER-PERP': 'SI-PERP',
+  SILVER: 'SI-PERP',
 });
 
 /** Normalize a symbol or futures alias to its canonical exchangeInfo symbol. */

@@ -239,7 +239,15 @@ export function createAccountLock({
   let pollTimer = null;
   let lastBridgeLookupAt = 0;
   let pillEl = null;
+  let pillDotEl = null;
+  let pillLabelEl = null;
   let bannerEl = null;
+  let bannerTitleEl = null;
+  let bannerMsgEl = null;
+  let bannerSwitchBtn = null;
+  let bannerUnlockBtn = null;
+  let lastRenderSig = '';
+  let lastLayoutSig = '';
   let active = false;
 
   const loc = () => getSettings?.()?.locale || 'zh-HK';
@@ -331,10 +339,22 @@ export function createAccountLock({
   };
 
   function removeUi() {
+    const hadUi = Boolean(pillEl || bannerEl);
     pillEl?.remove();
     pillEl = null;
+    pillDotEl = null;
+    pillLabelEl = null;
     bannerEl?.remove();
     bannerEl = null;
+    bannerTitleEl = null;
+    bannerMsgEl = null;
+    bannerSwitchBtn = null;
+    bannerUnlockBtn = null;
+    lastRenderSig = '';
+    if (hadUi || (lastLayoutSig && lastLayoutSig !== '0|0')) {
+      lastLayoutSig = '0|0';
+      requestLayoutReflow('account-lock');
+    }
   }
 
   function switchBackToLocked() {
@@ -399,68 +419,99 @@ export function createAccountLock({
     }
 
     const lockedLabel = labelFor(state.lockedAccountId, state.label);
+    const currentLabel = state.mismatch ? labelFor(state.currentAccountId, state.currentAccountId) : '';
+    const renderSig = [
+      curTheme,
+      loc(),
+      state.locked ? 1 : 0,
+      state.mismatch ? 1 : 0,
+      lockedLabel,
+      currentLabel,
+      state.colorHex || '',
+    ].join('|');
+    if (renderSig === lastRenderSig && pillEl?.isConnected && (!state.mismatch || bannerEl?.isConnected)) {
+      return;
+    }
+    lastRenderSig = renderSig;
+
     const pillText = state.mismatch
       ? tr('lock.pillMismatch', { account: lockedLabel })
       : tr('lock.pillLocked', { account: lockedLabel });
 
     if (!pillEl || !pillEl.isConnected) {
-      pillEl = h('button', {
-        id: 'vpt-lock-pill',
-        type: 'button',
-        class: 'vpt-lock-pill',
-        'data-vpt-ui': '1',
-        'data-vpt-theme': curTheme,
-        title: tr('lock.pillHint'),
-        onClick: () => unlock(),
-      });
+      pillDotEl = h('span', { class: 'vpt-ws-dot' });
+      pillLabelEl = h('span', {});
+      pillEl = h(
+        'button',
+        {
+          id: 'vpt-lock-pill',
+          type: 'button',
+          class: 'vpt-lock-pill',
+          'data-vpt-ui': '1',
+          'data-vpt-theme': curTheme,
+          title: tr('lock.pillHint'),
+          onClick: () => unlock(),
+        },
+        pillDotEl,
+        pillLabelEl,
+      );
       document.documentElement.append(pillEl);
     }
     pillEl.dataset.vptTheme = curTheme;
+    pillEl.title = tr('lock.pillHint');
     pillEl.classList.toggle('vpt-lock-pill-mismatch', state.mismatch);
-    pillEl.textContent = '';
-    pillEl.append(
-      h('span', { class: 'vpt-ws-dot', style: { background: state.colorHex || 'var(--vpt-accent)' } }),
-      h('span', {}, `🔒 ${pillText}`),
-    );
+    pillDotEl.style.background = state.colorHex || 'var(--vpt-accent)';
+    pillLabelEl.textContent = `🔒 ${pillText}`;
 
     // 2. Non-destructive Mismatch Warning Banner at top-right near order ticket
     if (state.mismatch) {
-      const currentLabel = labelFor(state.currentAccountId, state.currentAccountId);
       if (!bannerEl || !bannerEl.isConnected) {
-        bannerEl = h('div', {
-          id: 'vpt-lock-banner',
-          class: 'vpt-lock-banner',
-          'data-vpt-ui': '1',
-          'data-vpt-theme': curTheme,
-          role: 'alert',
-        });
+        bannerTitleEl = h('div', { class: 'vpt-lock-banner-title' });
+        bannerMsgEl = h('div', { class: 'vpt-lock-banner-msg' });
+        bannerSwitchBtn = h(
+          'button',
+          { type: 'button', class: 'vpt-btn vpt-btn-primary vpt-btn-xs', onClick: switchBackToLocked },
+          tr('lock.switchBack'),
+        );
+        bannerUnlockBtn = h(
+          'button',
+          { type: 'button', class: 'vpt-btn vpt-btn-ghost vpt-btn-xs', onClick: unlock },
+          tr('lock.unlockTab'),
+        );
+        bannerEl = h(
+          'div',
+          {
+            id: 'vpt-lock-banner',
+            class: 'vpt-lock-banner',
+            'data-vpt-ui': '1',
+            'data-vpt-theme': curTheme,
+            role: 'alert',
+          },
+          bannerTitleEl,
+          bannerMsgEl,
+          h('div', { class: 'vpt-lock-banner-acts' }, bannerSwitchBtn, bannerUnlockBtn),
+        );
         document.documentElement.append(bannerEl);
       }
       bannerEl.dataset.vptTheme = curTheme;
-      bannerEl.textContent = '';
-      bannerEl.append(
-        h('div', { class: 'vpt-lock-banner-title' }, `⚠ ${tr('lock.mismatchTitle')}`),
-        h('div', { class: 'vpt-lock-banner-msg' }, tr('lock.mismatchBanner', { locked: lockedLabel, current: currentLabel })),
-        h(
-          'div',
-          { class: 'vpt-lock-banner-acts' },
-          h(
-            'button',
-            { type: 'button', class: 'vpt-btn vpt-btn-primary vpt-btn-xs', onClick: switchBackToLocked },
-            tr('lock.switchBack'),
-          ),
-          h(
-            'button',
-            { type: 'button', class: 'vpt-btn vpt-btn-ghost vpt-btn-xs', onClick: unlock },
-            tr('lock.unlockTab'),
-          ),
-        ),
-      );
+      bannerTitleEl.textContent = `⚠ ${tr('lock.mismatchTitle')}`;
+      bannerMsgEl.textContent = tr('lock.mismatchBanner', { locked: lockedLabel, current: currentLabel });
+      bannerSwitchBtn.textContent = tr('lock.switchBack');
+      bannerUnlockBtn.textContent = tr('lock.unlockTab');
     } else if (bannerEl) {
       bannerEl.remove();
       bannerEl = null;
+      bannerTitleEl = null;
+      bannerMsgEl = null;
+      bannerSwitchBtn = null;
+      bannerUnlockBtn = null;
     }
-    requestLayoutReflow('account-lock');
+
+    const nextLayoutSig = `${pillEl?.isConnected ? 1 : 0}|${bannerEl?.isConnected ? 1 : 0}`;
+    if (nextLayoutSig !== lastLayoutSig) {
+      lastLayoutSig = nextLayoutSig;
+      requestLayoutReflow('account-lock');
+    }
   }
 
   function tick() {

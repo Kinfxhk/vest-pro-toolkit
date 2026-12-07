@@ -6200,7 +6200,7 @@ describe('v1.2.7-beta.1: Copy Monitor Dynamic Island Hover/Pin UX, 260ms Leave G
     assert.match(cmSrc, /vpt-cm-dock-btn/);
     assert.match(cmSrc, /pointerenter/);
     assert.match(cmSrc, /pointerleave/);
-    assert.match(css, /top:\s*9px;\s*left:\s*730px;[\s\S]*height:\s*34px;/);
+    assert.match(css, /top:\s*9px;\s*left:\s*730px;[\s\S]*height:\s*30px;/);
     assert.match(css, /0\.22s cubic-bezier\(0\.22, 1, 0\.36, 1\)/);
     assert.match(css, /\.vpt-cm-preview-panel/);
     assert.match(css, /\.vpt-cm-dot-pulse/);
@@ -7193,7 +7193,7 @@ describe('v1.3.1-beta.1: Position Drift Warning, Cold-Start Syncing, Safe Auto-D
     assert.ok(laptopMatch, 'Expected @media (min-width: 1200px) and (max-width: 1540px) block in styles.css');
     const block = laptopMatch[1];
     assert.doesNotMatch(block, /\.vpt-hud\.vpt-collapsed/);
-    assert.match(block, /\.vpt-cm\.vpt-cm-mini[^{]*\{[^}]*top:\s*9px;[^}]*left:\s*668px;[^}]*max-width:\s*240px;[^}]*height:\s*34px;/);
+    assert.match(block, /\.vpt-cm\.vpt-cm-mini[^{]*\{[^}]*top:\s*9px;[^}]*left:\s*668px;[^}]*max-width:\s*240px;[^}]*height:\s*30px;/);
   });
 
   it('v1.3.1-beta.1 version constants, 6-locale i18n keys, and Copy Monitor UI safety invariants', () => {
@@ -7338,14 +7338,17 @@ describe('multi-account prop-trader hardening (30 followers, compact pill, dense
     const css = readFileSync(join(ROOT, 'src/content/styles.css'), 'utf8');
     assert.match(css, /\.vpt-cm\s*\{[^}]*width:\s*min\(680px,\s*calc\(100vw - 24px\)\)/);
     assert.match(css, /\.vpt-cm-preview-panel\s*\{[^}]*width:\s*min\(680px,\s*calc\(100vw - 24px\)\)/);
+    assert.match(css, /--vpt-cm-cols:\s*minmax\(0,\s*1fr\)\s+128px\s+84px\s+156px/);
     assert.match(
       css,
-      /\.vpt-cm-row-main\s*\{[^}]*grid-template-columns:\s*minmax\(190px,\s*1\.55fr\)\s+minmax\(105px,\s*0\.9fr\)\s+minmax\(92px,\s*0\.72fr\)\s+auto/,
+      /\.vpt-cm-col-head \.vpt-cm-row-main,\s*\.vpt-cm-row \.vpt-cm-row-main\s*\{[^}]*grid-template-columns:\s*var\(--vpt-cm-cols\)/,
     );
+    assert.match(css, /@media \(max-width:\s*720px\)/);
+    assert.match(css, /\.vpt-cm-col-head\.vpt-cm-rows-dense,\s*\.vpt-cm-rows\.vpt-cm-rows-dense\s*\{[^}]*--vpt-cm-cols:/);
     assert.match(css, /\.vpt-cm-rows\s*\{[^}]*overflow-y:\s*auto;\s*overflow-x:\s*hidden;/);
     assert.match(css, /\.vpt-cm-rows\s*\{[^}]*scrollbar-gutter:\s*stable/);
     assert.match(css, /\.vpt-cm:not\(\.vpt-cm-mini\)\s*\{[^}]*height:\s*min\(440px,\s*calc\(100dvh - 128px\)\)/);
-    assert.match(css, /\.vpt-cm-pill-pnl\s*\{[^}]*min-width:\s*12\.5ch/);
+    assert.match(css, /\.vpt-cm-pill-pnl\s*\{[^}]*min-width:\s*12ch/);
     assert.match(css, /\.vpt-cm-slot-reserved\s*\{[^}]*visibility:\s*hidden/);
     assert.match(css, /\.vpt-cm-rows-dense\s+\.vpt-cm-row\s*\{[^}]*padding:\s*4px 8px 4px 6px;[^}]*gap:\s*3px;/);
     assert.match(css, /\.vpt-cm-col-acts\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*flex-shrink:\s*0;/);
@@ -8742,19 +8745,62 @@ describe('polish & reliability fixes: chart visuals diff guard, balance/PnL sett
     near(withOrdersArr[0].balanceUsd, 500);
     near(withOrdersArr[0].realizedPnlUsd, 0);
 
-    // 4. Verify copy-monitor.js fetches balances AFTER fetchAllAccountsPositions and schedules 1200ms + 3000ms settlement re-verify
+    // 4. Balances fan out in parallel with positions and paint before the 20s bridge timeout can stall orders/ticker
     const cmSrc = readFileSync(join(ROOT, 'src/content/copy-monitor.js'), 'utf8');
     const pollFnIdx = cmSrc.indexOf('async function pollLiveData()');
     assert.ok(pollFnIdx >= 0);
-    const pollSlice = cmSrc.slice(pollFnIdx, pollFnIdx + 3200);
+    const pollSlice = cmSrc.slice(pollFnIdx, pollFnIdx + 8000);
     const acctIdx = pollSlice.indexOf('fetchActiveAccounts');
     const posIdx = pollSlice.indexOf('fetchAllAccountsPositions');
+    const promiseAllIdx = pollSlice.indexOf('Promise.all([');
     const balIdx = pollSlice.indexOf('fetchAccountBalances');
-    assert.ok(acctIdx > 0 && posIdx > acctIdx && balIdx > posIdx, 'expected fetchActiveAccounts -> fetchAllAccountsPositions -> fetchAccountBalances order');
+    assert.ok(acctIdx > 0 && posIdx > acctIdx, 'expected fetchActiveAccounts before the positions fan-out');
+    assert.ok(
+      promiseAllIdx > balIdx && posIdx > promiseAllIdx,
+      'expected fetchAccountBalances to start before Promise.all and positions to be awaited inside it',
+    );
+    assert.equal(pollSlice.includes('await liveAdapter.fetchAccountBalances'), false);
+    assert.match(pollSlice, /publishProgressiveAccounts\(\s*acctRes\.data,\s*res\s*\)/);
+    assert.match(pollSlice, /root\.dataset\.vptSyncTimings\s*=\s*JSON\.stringify/);
+    assert.match(pollSlice, /acctMs/);
+    assert.match(pollSlice, /posMs/);
+    assert.match(pollSlice, /ordersMs/);
+    assert.match(pollSlice, /tickerMs/);
+    assert.match(pollSlice, /balMs/);
+    assert.match(pollSlice, /totalMs/);
     assert.match(cmSrc, /POST_CLOSE_POLL_DELAY_MS\s*=\s*1200/);
     assert.match(cmSrc, /POST_CLOSE_REVERIFY_DELAY_MS\s*=\s*3000/);
     assert.match(cmSrc, /function\s+schedulePostClosePoll\s*\(/);
     assert.match(cmSrc, /clearTimeout\(postCloseReverifyTimer\)/);
+  });
+
+  it('overlayFreshAccountBalances replaces provisional initial-capital balances without dropping preserved positions', () => {
+    const preserved = [{
+      accountId: 'acc-1',
+      balanceUsd: 500,
+      equityUsd: 502.5,
+      unrealizedPnlUsd: 2.5,
+      realizedPnlUsd: 0,
+      dailyRealizedPnlUsd: 0,
+      initialCapital: 500,
+      openPositions: [{ symbol: 'BTC-PERP' }],
+    }];
+    const fresh = [{
+      accountId: 'acc-1',
+      balanceUsd: 480.14,
+      equityUsd: 480.14,
+      unrealizedPnlUsd: 0,
+      realizedPnlUsd: -19.86,
+      dailyRealizedPnlUsd: -19.86,
+      initialCapital: 500,
+    }];
+    const out = copyMonitorMod.overlayFreshAccountBalances(preserved, fresh);
+    assert.equal(out[0].balanceUsd, 480.14);
+    near(out[0].equityUsd, 482.64);
+    assert.equal(out[0].realizedPnlUsd, -19.86);
+    assert.equal(out[0].unrealizedPnlUsd, 2.5);
+    assert.equal(out[0].openPositions[0].symbol, 'BTC-PERP');
+    assert.equal(copyMonitorMod.overlayFreshAccountBalances(preserved, [{ accountId: 'acc-1' }])[0].balanceUsd, 500);
   });
 
   it('Fix 3: 3h updateCheck interval (180m), background.js syncUpdateBadge sets NEW / clears "", and capsule update pill pulses without innerHTML', async () => {

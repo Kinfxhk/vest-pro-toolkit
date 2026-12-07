@@ -32,6 +32,7 @@ export function createRedFolder() {
   let dismissed = null; // { id, danger }
   let anchorEl = null;
   let anchorAt = 0;
+  let lastLayoutSig = '';
 
   const alertOpts = () => ({ beforeMin: settings.redFolderAlertMinutes, afterMin: settings.redFolderAlertMinutes });
 
@@ -75,6 +76,10 @@ export function createRedFolder() {
     badge.style.right = 'auto';
   }
 
+  function setTextIfChanged(el, text) {
+    if (el && el.textContent !== text) el.textContent = text;
+  }
+
   function render() {
     if (!settings) return;
     const now = Date.now();
@@ -82,12 +87,17 @@ export function createRedFolder() {
     const list = selectRedFolderEvents(events, now, { windowHours: 24, ...opts });
     const primary = pickPrimaryEvent(list, now, opts);
     if (!primary) {
+      const hadUi = Boolean(bar || badge);
       current = null;
       bar?.remove();
       bar = null;
       badge?.remove();
       badge = null;
       document.documentElement.classList.remove('vpt-has-rf');
+      if (hadUi || (lastLayoutSig && lastLayoutSig !== '0|0|0|0')) {
+        lastLayoutSig = '0|0|0|0';
+        requestLayoutReflow('red-folder');
+      }
       return;
     }
     const status = getEventStatus(primary, now, opts);
@@ -102,7 +112,8 @@ export function createRedFolder() {
     } else {
       if (!bar || !bar.isConnected) buildBar();
       document.documentElement.classList.add('vpt-has-rf');
-      bar.dataset.vptTheme = settings.theme || DEFAULT_THEME;
+      const nextTheme = settings.theme || DEFAULT_THEME;
+      if (bar.dataset.vptTheme !== nextTheme) bar.dataset.vptTheme = nextTheme;
       const name = localizedEventName(primary, loc);
       const localTimeText = formatLocalTime(primary.startMs, loc);
       const ms = status.msUntilStart;
@@ -114,24 +125,27 @@ export function createRedFolder() {
             : t(loc, 'rf.in', { time: formatCountdown(ms) });
       const isActiveDanger = status.inDanger && status.phase !== 'alert_after';
       const moreText = list.length > 1 ? t(loc, 'rf.more', { n: list.length - 1 }) : '';
-      refs.badge.textContent = t(loc, 'rf.badge');
-      refs.name.textContent = name.primary;
-      refs.sub.textContent = name.secondary;
-      refs.time.textContent = localTimeText;
-      refs.time.title = t(loc, 'rf.local');
-      refs.countdown.textContent = countdownText;
-      refs.more.textContent = moreText;
-      refs.close.title = t(loc, 'rf.dismiss');
-      bar.title = [
+      setTextIfChanged(refs.badge, t(loc, 'rf.badge'));
+      setTextIfChanged(refs.name, name.primary);
+      setTextIfChanged(refs.sub, name.secondary);
+      setTextIfChanged(refs.time, localTimeText);
+      const localLabel = t(loc, 'rf.local');
+      if (refs.time.title !== localLabel) refs.time.title = localLabel;
+      setTextIfChanged(refs.countdown, countdownText);
+      setTextIfChanged(refs.more, moreText);
+      const dismissLabel = t(loc, 'rf.dismiss');
+      if (refs.close.title !== dismissLabel) refs.close.title = dismissLabel;
+      const barTitle = [
         t(loc, 'rf.badge'),
         name.primary,
         name.secondary,
-        `${localTimeText} (${t(loc, 'rf.local')})`,
+        `${localTimeText} (${localLabel})`,
         countdownText,
         moreText,
       ]
         .filter(Boolean)
         .join(' · ');
+      if (bar.title !== barTitle) bar.title = barTitle;
       bar.classList.toggle('vpt-rf-danger', isActiveDanger);
       bar.classList.toggle('vpt-rf-critical', status.isCritical === true);
     }
@@ -142,15 +156,23 @@ export function createRedFolder() {
         badge = h('div', { class: 'vpt-rf-warn', 'data-vpt-ui': '1', 'data-vpt-theme': settings.theme || DEFAULT_THEME });
         document.documentElement.append(badge);
       }
-      badge.dataset.vptTheme = settings.theme || DEFAULT_THEME;
+      const nextTheme = settings.theme || DEFAULT_THEME;
+      if (badge.dataset.vptTheme !== nextTheme) badge.dataset.vptTheme = nextTheme;
       const name = localizedEventName(primary, loc).primary;
-      badge.textContent = `⚠ ${t(loc, 'rf.orderWarn')} · ${name}`;
+      setTextIfChanged(badge, `⚠ ${t(loc, 'rf.orderWarn')} · ${name}`);
       placeBadge();
     } else if (badge) {
       badge.remove();
       badge = null;
     }
-    requestLayoutReflow('red-folder');
+
+    // Only trigger a global layout reflow when structural presence or alert mode changes,
+    // never on every 1-second countdown tick.
+    const nextLayoutSig = `${bar && bar.isConnected ? 1 : 0}|${badge && badge.isConnected ? 1 : 0}|${bar?.classList?.contains('vpt-rf-danger') ? 1 : 0}|${bar?.classList?.contains('vpt-rf-critical') ? 1 : 0}`;
+    if (nextLayoutSig !== lastLayoutSig) {
+      lastLayoutSig = nextLayoutSig;
+      requestLayoutReflow('red-folder');
+    }
   }
 
   return {
@@ -168,6 +190,7 @@ export function createRedFolder() {
       bar = null;
       badge = null;
       current = null;
+      lastLayoutSig = '';
       document.documentElement.classList.remove('vpt-has-rf');
     },
   };

@@ -766,6 +766,27 @@ export function createController() {
           ensureContextOrTeardown();
         }, CONTEXT_CHECK_INTERVAL_MS);
       }
+      // Inject MAIN-world passive bearer sniffer as early as possible (document_start)
+      // when user consent is already granted, so we capture Vest's initial /v3/auth/refresh
+      // and avoid a 25s cold-reload 401 backoff.
+      try {
+        settings = await loadSettings();
+        if (isConsentValid(settings)) {
+          ensureLiveBridge();
+        }
+      } catch {
+        /* ignore early settings read errors; reload() retries */
+      }
+      if (
+        typeof document !== 'undefined' &&
+        (document.readyState === 'loading' || !document.body) &&
+        typeof document.addEventListener === 'function'
+      ) {
+        await new Promise((resolve) => {
+          document.addEventListener('DOMContentLoaded', () => resolve(), { once: true });
+        });
+        if (!ensureContextOrTeardown()) return;
+      }
       await reload();
       const onChange = debounce(
         () =>

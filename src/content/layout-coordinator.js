@@ -77,13 +77,15 @@ export function createLayoutCoordinator({
 } = {}) {
   let active = false;
   let rafId = null;
+  let rafKind = null;
   let resizeObserver = null;
   let observedEls = new Set();
   let isApplying = false;
   let settleTimer = null;
   let lastViewportKey = '';
-  const appliedAnchors = { copyMonitor: null };
-  const appliedModes = { copyMonitor: null };
+  const appliedAnchors = { hud: null, copyMonitor: null };
+  const appliedModes = { hud: null, copyMonitor: null };
+  const appliedStyleCache = new WeakMap();
 
   function queryElements() {
     const doc = globalThis.document;
@@ -101,8 +103,8 @@ export function createLayoutCoordinator({
   function syncObservedElements(els) {
     if (!resizeObserver) return;
     const nextSet = new Set();
-    const docEl = globalThis.document?.documentElement;
-    if (docEl) nextSet.add(docEl);
+    // Only observe extension overlay elements (window 'resize' handles viewport changes;
+    // observing documentElement triggers constant reflows from Vest/TradingView DOM updates).
     for (const el of Object.values(els)) {
       if (el && el.isConnected) nextSet.add(el);
     }
@@ -131,28 +133,62 @@ export function createLayoutCoordinator({
     if (!el || !placement) return;
     if (el.classList?.contains?.('vpt-dragging')) return;
 
+    const nextLeft = `${Math.round(placement.x)}px`;
+    const nextRight = 'auto';
+    const hasBottom = typeof placement.bottom === 'number';
+    const nextTop = hasBottom ? 'auto' : `${Math.round(placement.y)}px`;
+    const nextBottom = hasBottom ? `${Math.round(placement.bottom)}px` : 'auto';
+    const nextMaxWidth =
+      typeof placement.maxWidth === 'number' && placement.maxWidth > 0
+        ? `${Math.round(placement.maxWidth)}px`
+        : !isExpanded
+          ? ''
+          : null;
+    const nextMaxHeight =
+      typeof placement.maxHeight === 'number' && placement.maxHeight > 0
+        ? `${Math.round(placement.maxHeight)}px`
+        : !isExpanded
+          ? ''
+          : null;
+
+    const prev = appliedStyleCache.get(el);
+    if (
+      prev &&
+      el.dataset.vptManaged === '1' &&
+      prev.left === nextLeft &&
+      prev.right === nextRight &&
+      prev.top === nextTop &&
+      prev.bottom === nextBottom &&
+      prev.maxWidth === nextMaxWidth &&
+      prev.maxHeight === nextMaxHeight &&
+      el.style.left === nextLeft &&
+      el.style.top === nextTop &&
+      el.style.bottom === nextBottom
+    ) {
+      return;
+    }
+
     el.dataset.vptManaged = '1';
-    el.style.left = `${placement.x}px`;
-    el.style.right = 'auto';
-    if (typeof placement.bottom === 'number') {
-      el.style.top = 'auto';
-      el.style.bottom = `${placement.bottom}px`;
-    } else {
-      el.style.top = `${placement.y}px`;
-      el.style.bottom = 'auto';
+    el.style.left = nextLeft;
+    el.style.right = nextRight;
+    el.style.top = nextTop;
+    el.style.bottom = nextBottom;
+
+    if (nextMaxWidth !== null) {
+      el.style.maxWidth = nextMaxWidth;
+    }
+    if (nextMaxHeight !== null) {
+      el.style.maxHeight = nextMaxHeight;
     }
 
-    if (typeof placement.maxWidth === 'number' && placement.maxWidth > 0) {
-      el.style.maxWidth = `${placement.maxWidth}px`;
-    } else if (!isExpanded) {
-      el.style.maxWidth = '';
-    }
-
-    if (typeof placement.maxHeight === 'number' && placement.maxHeight > 0) {
-      el.style.maxHeight = `${placement.maxHeight}px`;
-    } else if (!isExpanded) {
-      el.style.maxHeight = '';
-    }
+    appliedStyleCache.set(el, {
+      left: nextLeft,
+      right: nextRight,
+      top: nextTop,
+      bottom: nextBottom,
+      maxWidth: nextMaxWidth,
+      maxHeight: nextMaxHeight,
+    });
   }
 
   function reflowNow() {
@@ -219,6 +255,18 @@ export function createLayoutCoordinator({
     const viewportKey = `${win.innerWidth || 0}x${win.innerHeight || 0}`;
     const viewportChanged = viewportKey !== lastViewportKey;
     lastViewportKey = viewportKey;
+
+    const hudPlacement = layout.placements.hud || null;
+    const hudHasAnchor = Boolean(
+      els.hud?.style?.top || els.hud?.style?.bottom || els.hud?.style?.left,
+    );
+    const keepHudAnchor =
+      hudHasAnchor &&
+      shouldKeepStablePanelAnchor(appliedAnchors.hud, hudPlacement, {
+        modeChanged: appliedModes.hud !== hudMode,
+        viewportChanged,
+      });
+
     const cmPlacement = layout.placements.copyMonitor || null;
     const cmHasAnchor = Boolean(
       els.copyMonitor?.style?.top || els.copyMonitor?.style?.bottom || els.copyMonitor?.style?.left,
@@ -232,7 +280,11 @@ export function createLayoutCoordinator({
 
     isApplying = true;
     try {
-      applyPlacement(els.hud, layout.placements.hud, { isExpanded: hudMode === 'expanded' });
+      if (!keepHudAnchor) {
+        applyPlacement(els.hud, hudPlacement, { isExpanded: hudMode === 'expanded' });
+        appliedAnchors.hud = hudPlacement ? { ...hudPlacement } : null;
+        appliedModes.hud = hudSize ? hudMode : null;
+      }
       if (!keepCmAnchor) {
         applyPlacement(els.copyMonitor, cmPlacement, { isExpanded: cmMode === 'expanded' });
         appliedAnchors.copyMonitor = cmPlacement ? { ...cmPlacement } : null;
@@ -245,23 +297,34 @@ export function createLayoutCoordinator({
 
       // Re-measure heights after maxWidth/maxHeight constraints settle so bottom-aligned
       // expanded panels stay flush inside chartSafeRect without ever dipping below safeBottom.
-      // Skip Copy Monitor once its anchor is locked — chasing measured height is the tall/short shake.
+      // Skip once anchor is locked — chasing measured height is the tall/short shake.
       const S = layout.safeZones.chartSafeRect;
-      for (const [key, el, isExp] of [
-        ['hud', els.hud, hudMode === 'expanded'],
-        ['copyMonitor', els.copyMonitor, cmMode === 'expanded'],
+      for (const [key, el, isExp, keepAnchor] of [
+        ['hud', els.hud, hudMode === 'expanded', keepHudAnchor],
+        ['copyMonitor', els.copyMonitor, cmMode === 'expanded', keepCmAnchor],
       ]) {
-        if (key === 'copyMonitor' && keepCmAnchor) continue;
+        if (keepAnchor) continue;
         const pl = layout.placements[key];
         if (!el || !pl || !isExp || pl.manual || el.classList?.contains?.('vpt-dragging')) continue;
         const r = el.getBoundingClientRect?.();
+        const cached = appliedStyleCache.get(el);
         if (r && r.bottom > S.bottom + 4) {
           const adjustedY = Math.round(Math.max(S.top, S.bottom - r.height));
           el.style.top = `${adjustedY}px`;
+          el.style.bottom = 'auto';
+          if (cached) {
+            cached.top = `${adjustedY}px`;
+            cached.bottom = 'auto';
+          }
         }
         if (r && r.right > S.right + 4) {
           const adjustedX = Math.round(Math.max(S.left, S.right - r.width));
           el.style.left = `${adjustedX}px`;
+          el.style.right = 'auto';
+          if (cached) {
+            cached.left = `${adjustedX}px`;
+            cached.right = 'auto';
+          }
         }
       }
     } finally {
@@ -276,11 +339,23 @@ export function createLayoutCoordinator({
   function scheduleReflow() {
     if (!active) return;
     if (rafId !== null) return;
-    // Use a 16ms timer rather than rAF alone so background/throttled tabs still reflow immediately.
-    rafId = setTimeout(() => {
-      rafId = null;
-      reflowNow();
-    }, 16);
+    const useRaf =
+      !globalThis.document?.hidden && typeof globalThis.requestAnimationFrame === 'function';
+    if (useRaf) {
+      rafKind = 'raf';
+      rafId = globalThis.requestAnimationFrame(() => {
+        rafId = null;
+        rafKind = null;
+        reflowNow();
+      });
+    } else {
+      rafKind = 'timeout';
+      rafId = setTimeout(() => {
+        rafId = null;
+        rafKind = null;
+        reflowNow();
+      }, 16);
+    }
   }
 
   const onWindowResize = () => scheduleReflow();
@@ -324,8 +399,13 @@ export function createLayoutCoordinator({
     stop() {
       active = false;
       if (rafId !== null) {
-        clearTimeout(rafId);
+        if (rafKind === 'raf' && typeof globalThis.cancelAnimationFrame === 'function') {
+          globalThis.cancelAnimationFrame(rafId);
+        } else {
+          clearTimeout(rafId);
+        }
         rafId = null;
+        rafKind = null;
       }
       if (settleTimer) {
         clearTimeout(settleTimer);

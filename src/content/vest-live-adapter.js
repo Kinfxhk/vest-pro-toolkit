@@ -758,7 +758,7 @@ const SHORT_ALIAS_TO_CANONICAL = Object.freeze(
   ),
 );
 
-function resolveCanonicalPriceSymbol(token) {
+export function resolveCanonicalPriceSymbol(token) {
   if (typeof token !== 'string') return '';
   const clean = token.trim().toUpperCase();
   if (!clean) return '';
@@ -807,7 +807,7 @@ export function extractTickerPrices(tickerResp) {
       if (!rawSym) continue;
       const px = toNum(item.markPrice ?? item.lastPrice ?? item.price ?? item.indexPrice ?? item.close);
       if (Number.isFinite(px) && px > 0) {
-        const canon = normalizeWatchlistSymbol(rawSym);
+        const canon = resolveCanonicalPriceSymbol(rawSym) || normalizeWatchlistSymbol(rawSym);
         prices[canon] = px;
         if (canon !== rawSym) prices[rawSym] = px;
       }
@@ -823,8 +823,9 @@ export function extractTickerPrices(tickerResp) {
           ? toNum(v.markPrice ?? v.lastPrice ?? v.price ?? v.indexPrice ?? v.close)
           : NaN;
     if (Number.isFinite(px) && px > 0) {
-      const canon = normalizeWatchlistSymbol(k);
+      const canon = resolveCanonicalPriceSymbol(k) || normalizeWatchlistSymbol(k);
       prices[canon] = px;
+      if (canon !== k.trim().toUpperCase()) prices[k.trim().toUpperCase()] = px;
     }
   }
   return prices;
@@ -839,16 +840,40 @@ function lookupLivePrice(livePrices, rawSymbol, canonSym) {
     return Number.isFinite(n) && n > 0 ? n : NaN;
   };
   const candidates = [];
-  if (canonSym) candidates.push(canonSym);
+  const pushUnique = (k) => {
+    if (!k || candidates.includes(k)) return;
+    candidates.push(k);
+  };
   const upperRaw = typeof rawSymbol === 'string' ? rawSymbol.trim().toUpperCase() : '';
-  if (upperRaw && upperRaw !== canonSym) candidates.push(upperRaw);
-  const alias = canonSym && SYMBOL_META[canonSym]?.shortAlias ? SYMBOL_META[canonSym].shortAlias.toUpperCase() : '';
-  if (alias) candidates.push(alias);
-  const base = (canonSym || upperRaw).split('-')[0];
-  if (base && !candidates.includes(base)) candidates.push(base);
+  const normalizedCanon = normalizeWatchlistSymbol(canonSym || upperRaw);
+  const resolvedCanon = normalizedCanon ? resolveCanonicalPriceSymbol(normalizedCanon) : '';
+  const resolvedRaw = upperRaw ? resolveCanonicalPriceSymbol(upperRaw) : '';
+  pushUnique(resolvedCanon);
+  pushUnique(normalizedCanon);
+  pushUnique(typeof canonSym === 'string' ? canonSym.trim().toUpperCase() : '');
+  pushUnique(upperRaw);
+  pushUnique(resolvedRaw);
+  const metaKey = resolvedCanon && SYMBOL_META[resolvedCanon] ? resolvedCanon : normalizedCanon;
+  const alias = metaKey && SYMBOL_META[metaKey]?.shortAlias ? SYMBOL_META[metaKey].shortAlias.toUpperCase() : '';
+  if (alias) pushUnique(alias);
+  const route = metaKey && SYMBOL_META[metaKey]?.tradeRoute ? SYMBOL_META[metaKey].tradeRoute.toUpperCase() : '';
+  if (route) pushUnique(route);
+  const base = (resolvedCanon || normalizedCanon || upperRaw).split('-')[0];
+  if (base) pushUnique(base);
   for (const key of candidates) {
     const px = readKey(key);
     if (Number.isFinite(px) && px > 0) return px;
+  }
+  // Map keys may still be Vest UI slugs (NAS100-PERP) while the position is canonical (NDX-USD-PERP).
+  const target = resolvedCanon || normalizedCanon;
+  if (!target) return NaN;
+  const entries = livePrices instanceof Map ? livePrices.entries() : Object.entries(livePrices);
+  for (const [k, v] of entries) {
+    if (typeof k !== 'string' || !k.trim()) continue;
+    const keyCanon = resolveCanonicalPriceSymbol(k);
+    if (keyCanon !== target && normalizeWatchlistSymbol(k) !== target) continue;
+    const n = toNum(v);
+    if (Number.isFinite(n) && n > 0) return n;
   }
   return NaN;
 }
@@ -1216,26 +1241,28 @@ export function buildSyncedCopierAccountsPatch(accountsResp, { activeAccountId =
 }
 
 function computePositionUnrealizedPnl(p, { entryPrice, markPrice, qty, side }) {
+  const canComputeFromMarks =
+    Number.isFinite(markPrice) &&
+    markPrice > 0 &&
+    Number.isFinite(entryPrice) &&
+    entryPrice > 0 &&
+    qty > 0 &&
+    (side === 'long' || side === 'short');
+
   const explicitRaw = p.unrealizedPnl ?? p.uPnl ?? p.unrealizedPnlUsd;
   const hasExplicit = explicitRaw !== undefined && explicitRaw !== null && String(explicitRaw).trim() !== '';
   if (hasExplicit) {
     const v = toNum(explicitRaw);
-    if (Number.isFinite(v)) return v;
+    // Vest `/v3/positions/opened` often returns unrealizedPnl: 0 / "0" while entry/mark are live.
+    // Trust a non-zero explicit value, or a literal 0 only when mark/entry cannot recompute it.
+    if (Number.isFinite(v) && (v !== 0 || !canComputeFromMarks)) return v;
   }
 
   const pnlRaw = p.pnl;
   const pnlNum = pnlRaw !== undefined && pnlRaw !== null && String(pnlRaw).trim() !== '' ? toNum(pnlRaw) : NaN;
   const isZeroOrMissingPnl = !Number.isFinite(pnlNum) || pnlNum === 0;
 
-  if (
-    isZeroOrMissingPnl &&
-    Number.isFinite(markPrice) &&
-    markPrice > 0 &&
-    Number.isFinite(entryPrice) &&
-    entryPrice > 0 &&
-    qty > 0 &&
-    (side === 'long' || side === 'short')
-  ) {
+  if (isZeroOrMissingPnl && canComputeFromMarks) {
     return (markPrice - entryPrice) * qty * (side === 'long' ? 1 : -1);
   }
 
