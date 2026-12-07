@@ -97,14 +97,16 @@ const THEME_SWATCHES = Object.freeze({
 });
 
 /**
- * Pure zero-obstruction default dock coordinates for the compact Floating Capsule (unit-testable in Node).
- * Docks in Vest's empty top header dead-space (top: 10px, left: 572px, height: 32px) on desktop >= 1200px,
- * and gracefully falls back to bottom: 14px, right: 16px on narrow screens.
+ * Pure zero-obstruction default dock for the collapsed Settings/HUD edge tab (unit-testable in Node).
+ * Flush to the left viewport edge (`left: 0`, `bottom: 120`) on every width so it never covers
+ * Vest's mid-left Feedback tab or the header Copy Monitor pill.
  */
 export function getCapsuleDefaultDock(viewportWidth = 1440) {
   const isDesktop = typeof viewportWidth === 'number' && viewportWidth >= ZERO_OBSTRUCTION_LAYOUT.desktopMinWidth;
   return isDesktop ? ZERO_OBSTRUCTION_LAYOUT.capsule.desktop : ZERO_OBSTRUCTION_LAYOUT.capsule.narrow;
 }
+
+export { getDefaultCapsuleLayout } from '../shared/layout-manager.js';
 
 /**
  * Determine whether the HUD shell renders as 'expanded', compact persistent 'capsule', or 'hidden'.

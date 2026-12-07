@@ -5758,9 +5758,10 @@ describe('v1.2.6-beta.1: Zero-Obstruction Layout, Persistent Capsule, Real Devic
     assert.equal(S.DEFAULT_SETTINGS.copyMonitorMode, 'mini');
     assert.equal(S.mergeSettings({}).copyMonitorMode, 'mini');
 
-    // Desktop (>= 1200px) zero-obstruction header zone (x: 560..1129, y: 0..53) + bottom-left expanded dock
-    assert.deepEqual(riskPanel.getCapsuleDefaultDock(1606), { top: 10, left: 572, height: 32 });
-    assert.deepEqual(riskPanel.getCapsuleDefaultDock(1024), { bottom: 14, right: 16, height: 32 });
+    // Desktop (>= 1200px): collapsed HUD is a left-edge tab below Feedback; Copy Monitor mini stays in the header.
+    assert.deepEqual(riskPanel.getCapsuleDefaultDock(1606), { left: 0, bottom: 120, width: 36, height: 148 });
+    assert.deepEqual(riskPanel.getCapsuleDefaultDock(1024), { left: 0, bottom: 120, width: 36, height: 132 });
+    assert.equal(typeof riskPanel.getDefaultCapsuleLayout, 'function');
     assert.deepEqual(copyMonitorMod.getCopyMonitorDefaultDock('mini', 1606), { top: 9, left: 730, height: 34 });
     assert.deepEqual(copyMonitorMod.getCopyMonitorDefaultDock('expanded', 1606), { bottom: 44, left: 72 });
     assert.deepEqual(redFolderMod.getRedFolderDefaultDock(1606), { bottom: 10, left: 16, maxWidth: 300, height: 30 });
@@ -5768,7 +5769,12 @@ describe('v1.2.6-beta.1: Zero-Obstruction Layout, Persistent Capsule, Real Devic
     // Verify matching CSS rules in src/content/styles.css
     const css = readFileSync(join(ROOT, 'src/content/styles.css'), 'utf8');
     assert.match(css, /@media\s*\(min-width:\s*1200px\)/);
-    assert.match(css, /top:\s*10px;\s*left:\s*572px;/);
+    assert.match(css, /left:\s*0;\s*right:\s*auto;\s*top:\s*auto;\s*bottom:\s*120px;/);
+    assert.match(css, /writing-mode:\s*vertical-rl/);
+    assert.match(css, /background(?:-color)?:\s*#12161c/);
+    assert.match(css, /\.vpt-capsule:focus-visible|focus-visible[\s\S]{0,80}outline:\s*2px solid CanvasText/);
+    assert.match(css, /outline-offset:\s*2px/);
+    assert.match(css, /scale:\s*0\.97/);
     assert.match(css, /top:\s*9px;\s*left:\s*730px;/);
     assert.match(css, /bottom:\s*44px;\s*left:\s*72px;/);
     assert.match(css, /bottom:\s*10px;\s*left:\s*16px;\s*top:\s*auto;\s*right:\s*auto;\s*max-width:\s*300px;\s*height:\s*30px;/);
@@ -7177,16 +7183,16 @@ describe('v1.3.1-beta.1: Position Drift Warning, Cold-Start Syncing, Safe Auto-D
 
   it('1200px–1540px responsive CSS rule exists while preserving >= 1541px zero-collision coordinates', () => {
     const css = readFileSync(join(ROOT, 'src/content/styles.css'), 'utf8');
-    // Existing >= 1541px coordinates preserved
+    // Existing >= 1541px Copy Monitor header coordinates preserved; collapsed HUD is an edge tab, not a header pill.
     assert.match(css, /@media\s*\(min-width:\s*1200px\)/);
-    assert.match(css, /top:\s*10px;\s*left:\s*572px;/);
+    assert.match(css, /left:\s*0;\s*right:\s*auto;\s*top:\s*auto;\s*bottom:\s*120px;/);
     assert.match(css, /top:\s*9px;\s*left:\s*730px;/);
 
-    // New 1200px–1540px laptop rule
+    // 1200px–1540px laptop rule keeps Copy Monitor mini clear of Account and does not pull the edge tab into the header.
     const laptopMatch = css.match(/@media\s*\(min-width:\s*1200px\)\s*and\s*\(max-width:\s*1540px\)\s*\{([\s\S]*?)\n\}/);
     assert.ok(laptopMatch, 'Expected @media (min-width: 1200px) and (max-width: 1540px) block in styles.css');
     const block = laptopMatch[1];
-    assert.match(block, /\.vpt-hud\.vpt-collapsed[^{]*\{[^}]*top:\s*10px;[^}]*left:\s*536px;[^}]*height:\s*32px;/);
+    assert.doesNotMatch(block, /\.vpt-hud\.vpt-collapsed/);
     assert.match(block, /\.vpt-cm\.vpt-cm-mini[^{]*\{[^}]*top:\s*9px;[^}]*left:\s*668px;[^}]*max-width:\s*240px;[^}]*height:\s*34px;/);
   });
 
@@ -9868,26 +9874,59 @@ describe('layout-manager: responsive safe-zone docking & zero-collision solver',
     }
   });
 
-  it('places collapsed HUD capsule + Copy Monitor mini pill side-by-side in header without colliding with each other or Account button', async () => {
+  it('docks the collapsed HUD as a left-edge tab below Feedback and keeps Copy Monitor mini in the header', async () => {
     const lm = await import('../src/shared/layout-manager.js');
 
     for (const vw of [1280, 1440, 1920, 2560]) {
+      const vh = 900;
       const res = lm.computeResponsiveLayout({
         viewportWidth: vw,
-        viewportHeight: 900,
+        viewportHeight: vh,
         panels: {
-          hud: { visible: true, mode: 'capsule', width: 190, height: 32, manualPos: null },
+          hud: { visible: true, mode: 'capsule', width: 36, height: 148, manualPos: null },
           copyMonitor: { visible: true, mode: 'mini', width: 250, height: 34, manualPos: null },
         },
       });
       const hP = res.placements.hud;
       const cP = res.placements.copyMonitor;
-      const hRect = { x: hP.x, y: hP.y, width: Math.min(190, hP.maxWidth), height: 32 };
+      const hRect = { x: hP.x, y: hP.y, width: hP.maxWidth || 36, height: 148 };
       const cRect = { x: cP.x, y: cP.y, width: Math.min(250, cP.maxWidth), height: 34 };
-      assert.equal(lm.rectsOverlap(hRect, cRect), false, `${vw}: collapsed capsule overlaps mini pill`);
-      assert.ok(hRect.x >= res.safeZones.headerRect.navRight, `${vw}: capsule overlaps nav`);
+      const feedback = { x: 0, y: Math.round(vh / 2 - 48), width: 40, height: 96 };
+      assert.equal(hP.x, 0, `${vw}: edge tab not flush left`);
+      assert.equal(hP.edge, 'left', `${vw}: edge tab missing left dock`);
+      assert.ok(hRect.y >= Math.round(vh / 2 + 90) - 2, `${vw}: edge tab overlaps Feedback band`);
+      assert.equal(lm.rectsOverlap(hRect, feedback), false, `${vw}: edge tab overlaps Feedback`);
+      assert.equal(lm.rectsOverlap(hRect, cRect), false, `${vw}: edge tab overlaps mini pill`);
+      assert.ok(cRect.y < res.safeZones.headerRect.bottom, `${vw}: mini pill left the header`);
+      assert.ok(cRect.x >= res.safeZones.headerRect.navRight, `${vw}: mini pill overlaps nav`);
       assert.ok(cRect.x + cRect.width <= res.safeZones.headerRect.accountLeft + 1, `${vw}: mini pill overlaps account button`);
     }
+
+    const narrow = lm.computeResponsiveLayout({
+      viewportWidth: 1024,
+      viewportHeight: 800,
+      panels: {
+        hud: { visible: true, mode: 'capsule', width: 36, height: 132, manualPos: null },
+        copyMonitor: { visible: true, mode: 'mini', width: 200, height: 34, manualPos: null },
+      },
+    });
+    assert.equal(narrow.placements.hud.x, 0);
+    assert.ok(narrow.placements.copyMonitor.x > 400, 'narrow mini pill should stay on the right, not on the edge tab');
+    assert.equal(lm.rectsOverlap(
+      { x: narrow.placements.hud.x, y: narrow.placements.hud.y, width: 36, height: 132 },
+      { x: narrow.placements.copyMonitor.x, y: narrow.placements.copyMonitor.y, width: 200, height: 34 },
+    ), false);
+
+    const dragged = lm.computeResponsiveLayout({
+      viewportWidth: 1440,
+      viewportHeight: 900,
+      panels: {
+        hud: { visible: true, mode: 'capsule', width: 36, height: 148, manualPos: { x: 200, y: 300 } },
+      },
+    });
+    assert.equal(dragged.placements.hud.manual, true);
+    assert.equal(dragged.placements.hud.x, 200);
+    assert.equal(dragged.placements.hud.y, 300);
   });
 
   it('stacks panels vertically on ultra-narrow screens and clamps manually dragged positions when viewport shrinks', async () => {

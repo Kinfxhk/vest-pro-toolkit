@@ -64,8 +64,6 @@ html:not(.dark)[data-vpt-theme="vest_native"] {
   background: var(--vpt-bg);
   font-variant-numeric: tabular-nums;
 }
-[data-vpt-theme="vest_native"].vpt-hud.vpt-collapsed,
-[data-vpt-theme="vest_native"] .vpt-hud.vpt-collapsed,
 [data-vpt-theme="vest_native"].vpt-cm.vpt-cm-mini,
 [data-vpt-theme="vest_native"] .vpt-cm.vpt-cm-mini {
   border-radius: 999px;
@@ -550,38 +548,36 @@ html.vpt-viewport-mobile body.vpt-viewport-mobile {
   .vpt-hud:not(.vpt-collapsed)[data-dock="top-right"]:not([data-positioned="1"]) { right: 326px; top: 58px; }
 }
 
-/* Collapsed Floating Capsule — zero-obstruction header docking on desktop (>= 1200px), bottom-right fallback on narrow screens */
-.vpt-hud.vpt-collapsed {
-  width: auto;
-  height: 32px;
+/* Collapsed Settings/HUD — dark left-edge tab (Vest Feedback style).
+   Hardcoded dark fill: vest_native / light tokens map --vpt-bg-solid to Vest's --card,
+   which is white on a light page and was painting this shell bright white. */
+.vpt-hud.vpt-collapsed,
+.vpt-hud.vpt-collapsed[data-vpt-theme],
+[data-vpt-theme].vpt-hud.vpt-collapsed {
+  width: 36px;
+  height: auto;
+  min-height: 0;
+  max-width: 40px;
   max-height: none;
-  border-radius: 999px;
-  border-color: var(--vpt-accent-border);
-  background: var(--vpt-bg-solid);
+  border-radius: 0 8px 8px 0;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #12161c;
+  background-color: #12161c;
+  color: #e8edf2;
+  color-scheme: dark;
+  box-shadow: 2px 0 12px rgba(0, 0, 0, 0.28);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   overflow: visible;
   display: inline-flex;
-  align-items: center;
+  align-items: stretch;
+  padding: 0;
 }
 .vpt-hud.vpt-collapsed:not([data-positioned="1"]) {
-  right: 16px;
-  bottom: 14px;
-  left: auto;
+  left: 0;
+  right: auto;
   top: auto;
-}
-@media (min-width: 1200px) {
-  .vpt-hud.vpt-collapsed:not([data-positioned="1"]) {
-    top: 10px;
-    left: 572px;
-    right: auto;
-    bottom: auto;
-    height: 32px;
-  }
-  .vpt-hud.vpt-collapsed:not([data-positioned="1"]) .vpt-ws-popover {
-    top: calc(100% + 6px);
-    bottom: auto;
-    left: 0;
-    right: auto;
-  }
+  bottom: 120px;
 }
 .vpt-hud.vpt-collapsed .vpt-hud-header,
 .vpt-hud.vpt-collapsed .vpt-update-banner,
@@ -592,63 +588,105 @@ html.vpt-viewport-mobile body.vpt-viewport-mobile {
 .vpt-hud:not(.vpt-collapsed) .vpt-capsule {
   display: none !important;
 }
+.vpt-hud.vpt-collapsed .vpt-ws-popover {
+  top: 0;
+  bottom: auto;
+  left: calc(100% + 6px);
+  right: auto;
+  writing-mode: horizontal-tb;
+}
 
 .vpt-capsule {
   appearance: none;
   border: none;
   background: transparent;
-  color: var(--vpt-text);
+  color: #e8edf2;
+  color-scheme: light dark;
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
-  gap: 7px;
-  height: 32px;
-  padding: 0 11px 0 9px;
-  border-radius: 999px;
-  cursor: grab;
-  font-size: 11.5px;
+  justify-content: center;
+  gap: 8px;
+  width: 36px;
+  height: auto;
+  min-height: 112px;
+  padding: 10px 0;
+  border-radius: 0 8px 8px 0;
+  cursor: pointer;
+  font-size: 11px;
   font-weight: 700;
+  letter-spacing: 0.04em;
   white-space: nowrap;
   touch-action: none;
   -webkit-user-select: none;
   user-select: none;
+  transition: background-color 150ms ease-out, border-color 150ms ease-out;
 }
 .vpt-hud.vpt-dragging .vpt-capsule { cursor: grabbing; }
-.vpt-capsule:hover { background: var(--vpt-accent-soft); }
+.vpt-hud.vpt-collapsed.vpt-dragging,
+.vpt-hud.vpt-collapsed.vpt-dragging:has(.vpt-capsule:hover) {
+  transform: none;
+}
+.vpt-capsule:hover {
+  background-color: rgba(255, 255, 255, 0.06);
+}
+.vpt-hud.vpt-collapsed :is(.vpt-capsule, .vpt-capsule-ws-btn, .vpt-link-detach-btn):focus-visible {
+  outline: 2px solid CanvasText;
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .vpt-hud.vpt-collapsed {
+    transition: transform 150ms ease-out, background-color 150ms ease-out, border-color 150ms ease-out;
+  }
+  .vpt-capsule {
+    transition: transform 150ms ease-out, background-color 150ms ease-out, border-color 150ms ease-out;
+  }
+  .vpt-hud.vpt-collapsed:has(.vpt-capsule:hover) {
+    transform: translateX(3px);
+  }
+  .vpt-capsule:active {
+    scale: 0.97;
+  }
+}
 .vpt-capsule-dot {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: var(--vpt-pos);
-  box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.22);
+  background: #34d399;
+  box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.28);
   flex-shrink: 0;
+  writing-mode: horizontal-tb;
 }
 .vpt-capsule-label {
-  letter-spacing: 0.01em;
-  color: var(--vpt-text);
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  letter-spacing: 0.08em;
+  color: #e8edf2;
+  line-height: 1;
 }
 .vpt-capsule-badge {
   display: inline-flex;
   align-items: center;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: var(--vpt-accent-soft);
-  border: 1px solid var(--vpt-accent-border);
-  color: var(--vpt-accent);
-  font-size: 10.5px;
+  justify-content: center;
+  max-width: 100%;
+  padding: 2px 3px;
+  border-radius: 4px;
+  background: rgba(52, 211, 153, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.4);
+  color: #34d399;
+  font-size: 9px;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
+  writing-mode: horizontal-tb;
+  overflow: hidden;
 }
 .vpt-capsule-badge:empty { display: none; }
 .vpt-capsule-badge.vpt-neg {
   background: rgba(251, 113, 133, 0.14);
   border-color: rgba(251, 113, 133, 0.45);
-  color: var(--vpt-neg);
+  color: #fb7185;
 }
-.vpt-capsule-chevron {
-  color: var(--vpt-muted);
-  font-size: 11px;
-  line-height: 1;
-}
+.vpt-hud.vpt-collapsed .vpt-capsule-chevron { display: none; }
 
 /* Mobile viewport -> compact bottom sheet for expanded HUD */
 html.vpt-viewport-mobile .vpt-hud:not(.vpt-collapsed) {
@@ -1134,15 +1172,9 @@ html.vpt-viewport-mobile .vpt-hud:not(.vpt-collapsed) {
     height: 34px;
   }
 }
-/* 1200px–1540px laptop screens: shift capsule & mini pill left and cap mini pill width to avoid right Account N button */
+/* 1200px–1540px laptop screens: cap Copy Monitor mini so it stays clear of the Account button.
+   The collapsed HUD is an edge tab and must not be pulled back into the header here. */
 @media (min-width: 1200px) and (max-width: 1540px) {
-  .vpt-hud.vpt-collapsed:not([data-positioned="1"]) {
-    top: 10px;
-    left: 536px;
-    right: auto;
-    bottom: auto;
-    height: 32px;
-  }
   .vpt-cm.vpt-cm-mini:not([data-positioned="1"]) {
     top: 9px;
     left: 668px;
@@ -1769,9 +1801,30 @@ html.vpt-viewport-mobile .vpt-hud:not(.vpt-collapsed) {
   border-radius: 50%;
   background: #f59e0b;
   flex-shrink: 0;
-  animation: vpt-update-pulse 2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .vpt-capsule-update-dot {
+    animation: vpt-update-pulse 2s ease-in-out infinite;
+  }
 }
 .vpt-capsule-update:empty { display: none; }
+.vpt-hud.vpt-collapsed .vpt-capsule-update {
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+.vpt-hud.vpt-collapsed .vpt-capsule-update-text {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
 
 /* ---------- Capsule Workspace Quick Switcher ---------- */
 .vpt-capsule-wrap {
@@ -1805,6 +1858,43 @@ html.vpt-viewport-mobile .vpt-hud:not(.vpt-collapsed) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.vpt-hud.vpt-collapsed .vpt-capsule-wrap {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  width: 100%;
+}
+.vpt-hud.vpt-collapsed .vpt-capsule-ws-btn {
+  writing-mode: horizontal-tb;
+  border-left: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 0 0 8px 0;
+  justify-content: center;
+  width: 100%;
+  max-width: none;
+  padding: 6px 0;
+  color: #e8edf2;
+  background: transparent;
+  transition: background-color 150ms ease-out, border-color 150ms ease-out;
+}
+.vpt-hud.vpt-collapsed .vpt-capsule-ws-btn:hover {
+  background-color: rgba(255, 255, 255, 0.06);
+}
+.vpt-hud.vpt-collapsed .vpt-capsule-ws-name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.vpt-hud.vpt-collapsed .vpt-link-detach-btn {
+  margin: 4px auto;
+  writing-mode: horizontal-tb;
 }
 .vpt-ws-dot {
   width: 8px;

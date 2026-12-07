@@ -4,6 +4,8 @@
 // Bottom Positions Panel) and resolves non-overlapping, viewport-clamped placements across
 // 1280x720, 1440x900, 1920x1080, 2560x1440, and arbitrary resized windows.
 
+import { ZERO_OBSTRUCTION_LAYOUT } from './constants.js';
+
 export const LAYOUT_REFLOW_EVENT = 'vpt:layout-reflow';
 export const LAYOUT_COLLAPSE_ALL_EVENT = 'vpt:collapse-all';
 export const LAYOUT_RESET_EVENT = 'vpt:reset-layout';
@@ -63,6 +65,36 @@ export function clampRectToViewport(rect, { viewportWidth = 1440, viewportHeight
     y: Math.round(clamp(toFinite(rect?.y, minTop), minTop, maxY)),
     width: Math.round(w),
     height: Math.round(h),
+  };
+}
+
+/**
+ * Default collapsed Settings/HUD placement: a slim left-edge tab.
+ * Prefers `bottom: 120`, and never sits above `50% + 90px`, so it cannot cover
+ * Vest's mid-left Feedback tab. Copy Monitor is not placed here.
+ */
+export function getDefaultCapsuleLayout(viewportWidth = 1440, viewportHeight = 900, size = {}) {
+  const vw = Math.max(320, toFinite(viewportWidth, 1440));
+  const vh = Math.max(320, toFinite(viewportHeight, 900));
+  const spec =
+    vw >= ZERO_OBSTRUCTION_LAYOUT.desktopMinWidth
+      ? ZERO_OBSTRUCTION_LAYOUT.capsule.desktop
+      : ZERO_OBSTRUCTION_LAYOUT.capsule.narrow;
+  const width = Math.min(48, Math.max(28, toFinite(size.width, spec.width)));
+  const height = Math.min(Math.max(72, vh - 16), Math.max(72, toFinite(size.height, spec.height)));
+  const bottomGap = toFinite(spec.bottom, 120);
+  const feedbackClearTop = Math.round(vh / 2 + 90);
+  const preferredTop = Math.round(vh - bottomGap - height);
+  const maxTop = Math.max(8, vh - height - 8);
+  const y = Math.round(clamp(Math.max(preferredTop, feedbackClearTop), 8, maxTop));
+  return {
+    x: toFinite(spec.left, 0),
+    y,
+    width,
+    height,
+    bottom: Math.round(vh - y - height),
+    edge: 'left',
+    maxWidth: width,
   };
 }
 
@@ -199,7 +231,7 @@ export function detectVestSafeZones(doc = globalThis.document, win = globalThis.
 /**
  * Pure responsive layout & collision solver for all Vest Pro Toolkit overlays.
  * Guarantees:
- * - Zero overlap between header pills (`hud` capsule + `copyMonitor` mini)
+ * - Collapsed HUD edge tab stays flush on the left viewport edge and does not overlap Copy Monitor mini
  * - Zero overlap between expanded panels (`hud` expanded + `copyMonitor` expanded)
  * - Zero overlap on bottom status pill rail (`redFolder` + `lockPill` + `redFolderWarn`)
  * - Zero obstruction of Vest's Header controls, Right Order Ticket, Left TV Toolbar, or Bottom Positions Panel
@@ -231,7 +263,8 @@ export function computeResponsiveLayout({
   const lockBanner = panels.lockBanner?.visible ? panels.lockBanner : null;
 
   // ------------------------------------------------------------------
-  // 1. Header Capsule Row (`hud` capsule + `copyMonitor` mini)
+  // 1. Collapsed HUD edge tab (left viewport edge, below Feedback) +
+  //    header Copy Monitor mini (unchanged header pill — never paired with the tab)
   // ------------------------------------------------------------------
   const hudIsCapsule = hud && hud.mode === 'capsule';
   const cmIsMini = cm && cm.mode === 'mini';
@@ -240,10 +273,10 @@ export function computeResponsiveLayout({
 
   if (hudIsCapsule && hud.manualPos) {
     const c = clampRectToViewport(
-      { x: hud.manualPos.x, y: hud.manualPos.y, width: hud.width || 168, height: hud.height || 32 },
-      { viewportWidth: vw, viewportHeight: vh, margin: 10, minTop: 4 },
+      { x: hud.manualPos.x, y: hud.manualPos.y, width: hud.width || 36, height: hud.height || 148 },
+      { viewportWidth: vw, viewportHeight: vh, margin: 0, minTop: 4 },
     );
-    placements.hud = { x: c.x, y: c.y, manual: true };
+    placements.hud = { x: c.x, y: c.y, manual: true, maxWidth: Math.min(48, c.width) };
   }
   if (cmIsMini && cm.manualPos) {
     const c = clampRectToViewport(
@@ -253,7 +286,12 @@ export function computeResponsiveLayout({
     placements.copyMonitor = { x: c.x, y: c.y, manual: true };
   }
 
-  if (hudCapsuleAuto || cmMiniAuto) {
+  if (hudCapsuleAuto) {
+    const edge = getDefaultCapsuleLayout(vw, vh, { width: hud.width, height: hud.height });
+    placements.hud = { x: edge.x, y: edge.y, maxWidth: edge.maxWidth, edge: edge.edge };
+  }
+
+  if (cmMiniAuto) {
     if (vw >= HEADER_DESKTOP_MIN_W) {
       const spanLeft = Math.max(DEFAULT_MARGIN, toFinite(zones.headerRect?.navRight, 440));
       const spanRight = Math.min(vw - DEFAULT_MARGIN, toFinite(zones.headerRect?.accountLeft, vw - 310));
@@ -261,55 +299,14 @@ export function computeResponsiveLayout({
       const hdrTop = toFinite(zones.headerRect?.top, 0);
       const hdrH = toFinite(zones.headerRect?.height, 50);
       const centerY = (h) => Math.round(Math.max(4, hdrTop + Math.max(0, (hdrH - h) / 2)));
-
-      if (hudCapsuleAuto && cmMiniAuto) {
-        const hudH = toFinite(hud.height, 32);
-        const cmH = toFinite(cm.height, 34);
-        const hudNaturalW = Math.max(100, toFinite(hud.width, 168));
-        const cmNaturalW = Math.max(140, toFinite(cm.width, 250));
-        const hudMaxW = Math.round(Math.min(Math.max(120, hudNaturalW), Math.max(120, spanW - 140 - PILL_GAP)));
-        const hudFinalW = Math.min(hudNaturalW, hudMaxW);
-        const cmMaxW = Math.round(Math.max(120, spanW - hudFinalW - PILL_GAP));
-        const cmFinalW = Math.min(cmNaturalW, cmMaxW);
-        const totalW = hudFinalW + PILL_GAP + cmFinalW;
-        const startX = Math.round(clamp(spanLeft + Math.max(0, (spanW - totalW) / 2), spanLeft, Math.max(spanLeft, spanRight - totalW)));
-
-        placements.hud = {
-          x: startX,
-          y: centerY(hudH),
-          maxWidth: hudMaxW,
-        };
-        placements.copyMonitor = {
-          x: Math.round(startX + hudFinalW + PILL_GAP),
-          y: centerY(cmH),
-          maxWidth: cmMaxW,
-        };
-        collisionsResolved += 1;
-      } else if (hudCapsuleAuto) {
-        const hudW = Math.min(Math.max(100, toFinite(hud.width, 168)), spanW);
-        const hudH = toFinite(hud.height, 32);
-        const x = Math.round(clamp(spanLeft + (spanW - hudW) / 2, spanLeft, Math.max(spanLeft, spanRight - hudW)));
-        placements.hud = { x, y: centerY(hudH), maxWidth: Math.round(spanW) };
-      } else if (cmMiniAuto) {
-        const cmW = Math.min(Math.max(140, toFinite(cm.width, 250)), spanW);
-        const cmH = toFinite(cm.height, 34);
-        const x = Math.round(clamp(spanLeft + (spanW - cmW) / 2, spanLeft, Math.max(spanLeft, spanRight - cmW)));
-        placements.copyMonitor = { x, y: centerY(cmH), maxWidth: Math.round(spanW) };
-      }
+      const cmW = Math.min(Math.max(140, toFinite(cm.width, 250)), spanW);
+      const cmH = toFinite(cm.height, 34);
+      const x = Math.round(clamp(spanLeft + (spanW - cmW) / 2, spanLeft, Math.max(spanLeft, spanRight - cmW)));
+      placements.copyMonitor = { x, y: centerY(cmH), maxWidth: Math.round(spanW) };
     } else {
-      // Narrow screen fallback: stack cleanly at bottom-right without overlapping
-      let cursorBottom = vh - 12;
-      if (hudCapsuleAuto) {
-        const hudW = Math.min(Math.max(100, toFinite(hud.width, 168)), vw - 24);
-        const hudH = toFinite(hud.height, 32);
-        placements.hud = { x: Math.round(vw - hudW - 12), y: Math.round(cursorBottom - hudH), maxWidth: Math.round(vw - 24) };
-        cursorBottom -= hudH + PILL_GAP;
-      }
-      if (cmMiniAuto) {
-        const cmW = Math.min(Math.max(140, toFinite(cm.width, 240)), vw - 24);
-        const cmH = toFinite(cm.height, 34);
-        placements.copyMonitor = { x: Math.round(vw - cmW - 12), y: Math.round(cursorBottom - cmH), maxWidth: Math.round(vw - 24) };
-      }
+      const cmW = Math.min(Math.max(140, toFinite(cm.width, 240)), vw - 24);
+      const cmH = toFinite(cm.height, 34);
+      placements.copyMonitor = { x: Math.round(vw - cmW - 12), y: Math.round(vh - 12 - cmH), maxWidth: Math.round(vw - 24) };
     }
   }
 
