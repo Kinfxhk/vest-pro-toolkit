@@ -5771,7 +5771,7 @@ describe('v1.2.6-beta.1: Zero-Obstruction Layout, Persistent Capsule, Real Devic
     assert.match(css, /@media\s*\(min-width:\s*1200px\)/);
     assert.match(css, /left:\s*0;\s*right:\s*auto;\s*top:\s*auto;\s*bottom:\s*120px;/);
     assert.match(css, /writing-mode:\s*vertical-rl/);
-    assert.match(css, /background(?:-color)?:\s*#12161c/);
+    assert.match(css, /\.vpt-hud\.vpt-collapsed[\s\S]*?background(?:-color)?:\s*var\(--vpt-bg-solid\)/);
     assert.match(css, /\.vpt-capsule:focus-visible|focus-visible[\s\S]{0,80}outline:\s*2px solid CanvasText/);
     assert.match(css, /outline-offset:\s*2px/);
     assert.match(css, /scale:\s*0\.97/);
