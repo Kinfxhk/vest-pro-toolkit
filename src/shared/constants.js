@@ -28,9 +28,11 @@ export const DEVICE_WINDOW_SIZES = Object.freeze({
 
 export const ZERO_OBSTRUCTION_LAYOUT = Object.freeze({
   desktopMinWidth: 1200,
+  // Collapsed Settings/HUD is a left-edge vertical tab, below Vest's mid-left Feedback tab.
+  // Copy Monitor mini stays in the header — do not park the capsule there.
   capsule: Object.freeze({
-    desktop: Object.freeze({ top: 10, left: 572, height: 32 }),
-    narrow: Object.freeze({ bottom: 14, right: 16, height: 32 }),
+    desktop: Object.freeze({ left: 0, bottom: 120, width: 36, height: 148 }),
+    narrow: Object.freeze({ left: 0, bottom: 120, width: 36, height: 132 }),
   }),
   copyMonitorMini: Object.freeze({
     desktop: Object.freeze({ top: 9, left: 730, height: 34 }),
@@ -87,6 +89,7 @@ export const CACHE_KEYS = Object.freeze({
   econCalendar: 'cache_econCalendar',
   notifiedEvents: 'cache_notifiedEvents',
   updateState: 'vpt_update_state',
+  masterLockState: 'vpt_master_lock_state',
 });
 
 export const ALARMS = Object.freeze({
@@ -102,6 +105,10 @@ export const MSG = Object.freeze({
   checkUpdate: 'vpt:check-update',
   openDeviceWindow: 'vpt:open-device-window',
   heartbeat: 'vpt:heartbeat',
+  masterLockGet: 'vpt:master-lock-get',
+  masterLockRegister: 'vpt:master-lock-register',
+  masterLockConfirm: 'vpt:master-lock-confirm',
+  masterLockDisarm: 'vpt:master-lock-disarm',
 });
 
 /** Validate that a target URL for native device windows belongs strictly to https://next.vestmarkets.com/. */

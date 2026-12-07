@@ -58,6 +58,106 @@ export function evaluateAccountGuards(account) {
 }
 
 /**
+ * Compute live Account Risk Glance metrics for prop-firm / funded account awareness:
+ * - Remaining Daily Loss Limit buffer (`remainingDailyLossUsd`, `dailyLossUsedPct`)
+ * - Remaining Max Loss / Drawdown buffer (`remainingMaxLossUsd`, `maxLossUsedPct`)
+ * - Distance to Profit Target (`distanceToTargetUsd`, `targetProgressPct`)
+ * - Overall severity (`safe` | `caution` | `danger` | `breached`)
+ */
+export function computeAccountRiskGlance(account) {
+  const a = account && typeof account === 'object' ? account : {};
+  const realized = num(a.dailyRealizedPnlUsd, 0);
+  const unrealized = num(a.unrealizedPnlUsd, 0);
+  const effectiveDailyPnl = typeof a.dailyPnlUsd === 'number' && Number.isFinite(a.dailyPnlUsd) ? a.dailyPnlUsd : realized + unrealized;
+  const initialCapital = Math.max(0, num(a.initialCapital, 0));
+  const balanceUsd = typeof a.balanceUsd === 'number' && Number.isFinite(a.balanceUsd) ? a.balanceUsd : initialCapital;
+  const equityUsd = typeof a.equityUsd === 'number' && Number.isFinite(a.equityUsd) ? a.equityUsd : balanceUsd + unrealized;
+
+  const maxDailyLossUsd = Math.max(0, num(a.maxDailyLossUsd, 0));
+  const maxLossLimitUsd = Math.max(0, num(a.maxLossLimitUsd, 0));
+  const profitTargetUsd = Math.max(0, num(a.profitTargetUsd, 0));
+
+  // Daily Loss Limit remaining buffer (positive = room left, <= 0 = breached)
+  let remainingDailyLossUsd = null;
+  let dailyLossUsedPct = null;
+  if (maxDailyLossUsd > 0) {
+    remainingDailyLossUsd = maxDailyLossUsd + effectiveDailyPnl;
+    const used = Math.max(0, -effectiveDailyPnl);
+    dailyLossUsedPct = Math.min(100, Math.max(0, (used / maxDailyLossUsd) * 100));
+  }
+
+  // Max Drawdown / Max Loss buffer relative to initialCapital (or highWaterMarkUsd if provided)
+  let remainingMaxLossUsd = null;
+  let maxLossUsedPct = null;
+  if (maxLossLimitUsd > 0 && initialCapital > 0) {
+    const refPeak = Math.max(initialCapital, num(a.highWaterMarkUsd, initialCapital));
+    const drawdownFloor = refPeak - maxLossLimitUsd;
+    remainingMaxLossUsd = equityUsd - drawdownFloor;
+    const usedDd = Math.max(0, refPeak - equityUsd);
+    maxLossUsedPct = Math.min(100, Math.max(0, (usedDd / maxLossLimitUsd) * 100));
+  }
+
+  // Profit target distance & progress
+  let distanceToTargetUsd = null;
+  let targetProgressPct = null;
+  if (profitTargetUsd > 0 && initialCapital > 0) {
+    const netGain = equityUsd - initialCapital;
+    distanceToTargetUsd = Math.max(0, profitTargetUsd - netGain);
+    targetProgressPct = Math.min(100, Math.max(0, (netGain / profitTargetUsd) * 100));
+  }
+
+  // Severity classification based on worst risk buffer used
+  let riskStatus = 'safe';
+  const breached =
+    (remainingDailyLossUsd !== null && remainingDailyLossUsd <= 0) ||
+    (remainingMaxLossUsd !== null && remainingMaxLossUsd <= 0);
+  const maxUsedPct = Math.max(dailyLossUsedPct ?? 0, maxLossUsedPct ?? 0);
+  if (breached) riskStatus = 'breached';
+  else if (maxUsedPct >= 80) riskStatus = 'danger';
+  else if (maxUsedPct >= 50) riskStatus = 'caution';
+
+  return {
+    effectiveDailyPnl,
+    equityUsd,
+    remainingDailyLossUsd,
+    dailyLossUsedPct,
+    remainingMaxLossUsd,
+    maxLossUsedPct,
+    distanceToTargetUsd,
+    targetProgressPct,
+    riskStatus,
+  };
+}
+
+/**
+ * Apply user-defined custom nicknames and pin flags (`{ [accountId]: { nickname, pinned } }`),
+ * sorting pinned accounts to the top while preserving relative order within pinned/unpinned groups.
+ */
+export function sortAccountsWithPins(accounts, accountMeta = {}) {
+  const list = Array.isArray(accounts) ? accounts : [];
+  const meta = accountMeta && typeof accountMeta === 'object' ? accountMeta : {};
+  const enriched = list.map((acc, idx) => {
+    const m = meta[acc?.accountId];
+    const nickname = typeof m?.nickname === 'string' && m.nickname.trim() ? m.nickname.trim().slice(0, 48) : '';
+    const pinned = m?.pinned === true || acc?.pinned === true;
+    return {
+      acc: {
+        ...acc,
+        ...(nickname ? { nickname, displayName: nickname } : { displayName: acc?.name || acc?.accountId || '' }),
+        pinned,
+      },
+      pinned,
+      idx,
+    };
+  });
+  enriched.sort((a, b) => {
+    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+    return a.idx - b.idx;
+  });
+  return enriched.map((e) => e.acc);
+}
+
+/**
  * Compute aggregate totals and per-account guard evaluations across all accounts.
  */
 export function summarizeAccounts(accounts) {
@@ -214,6 +314,22 @@ export function applyAccountAction(accounts, action) {
       return { accounts: next, affectedIds, type: 'toggle_pause' };
     }
 
+    case 'toggle_enable': {
+      const next = list.map((acc) => {
+        if (acc.accountId !== action.accountId) return { ...acc };
+        affectedIds.push(acc.accountId);
+        const nextEnabled = typeof action.enabled === 'boolean' ? action.enabled : acc.enabled !== true;
+        // Enabling is explicit and fail-closed the other way: never leave a freshly
+        // enabled row paused, and never imply enabled by clearing paused alone.
+        return {
+          ...acc,
+          enabled: nextEnabled,
+          paused: nextEnabled ? false : acc.paused === true,
+        };
+      });
+      return { accounts: next, affectedIds, type: 'toggle_enable' };
+    }
+
     case 'set_guards': {
       const next = list.map((acc) => {
         if (acc.accountId !== action.accountId) return { ...acc };
@@ -359,7 +475,8 @@ export function buildAccountsFromCopierSettings(copier) {
       unrealizedPnlUsd: 0,
       dailyRealizedPnlUsd: 0,
       beApplied: false,
-      paused: f.paused === true || f.enabled === false,
+      enabled: f.enabled === true,
+      paused: f.paused === true,
       maxDailyLossUsd: Math.max(0, num(f.maxDailyLossUsd, 0)),
       dailyProfitLockUsd: Math.max(0, num(f.dailyProfitLockUsd, 0)),
     });

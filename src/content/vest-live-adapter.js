@@ -758,7 +758,7 @@ const SHORT_ALIAS_TO_CANONICAL = Object.freeze(
   ),
 );
 
-function resolveCanonicalPriceSymbol(token) {
+export function resolveCanonicalPriceSymbol(token) {
   if (typeof token !== 'string') return '';
   const clean = token.trim().toUpperCase();
   if (!clean) return '';
@@ -807,7 +807,7 @@ export function extractTickerPrices(tickerResp) {
       if (!rawSym) continue;
       const px = toNum(item.markPrice ?? item.lastPrice ?? item.price ?? item.indexPrice ?? item.close);
       if (Number.isFinite(px) && px > 0) {
-        const canon = normalizeWatchlistSymbol(rawSym);
+        const canon = resolveCanonicalPriceSymbol(rawSym) || normalizeWatchlistSymbol(rawSym);
         prices[canon] = px;
         if (canon !== rawSym) prices[rawSym] = px;
       }
@@ -823,8 +823,9 @@ export function extractTickerPrices(tickerResp) {
           ? toNum(v.markPrice ?? v.lastPrice ?? v.price ?? v.indexPrice ?? v.close)
           : NaN;
     if (Number.isFinite(px) && px > 0) {
-      const canon = normalizeWatchlistSymbol(k);
+      const canon = resolveCanonicalPriceSymbol(k) || normalizeWatchlistSymbol(k);
       prices[canon] = px;
+      if (canon !== k.trim().toUpperCase()) prices[k.trim().toUpperCase()] = px;
     }
   }
   return prices;
@@ -839,16 +840,40 @@ function lookupLivePrice(livePrices, rawSymbol, canonSym) {
     return Number.isFinite(n) && n > 0 ? n : NaN;
   };
   const candidates = [];
-  if (canonSym) candidates.push(canonSym);
+  const pushUnique = (k) => {
+    if (!k || candidates.includes(k)) return;
+    candidates.push(k);
+  };
   const upperRaw = typeof rawSymbol === 'string' ? rawSymbol.trim().toUpperCase() : '';
-  if (upperRaw && upperRaw !== canonSym) candidates.push(upperRaw);
-  const alias = canonSym && SYMBOL_META[canonSym]?.shortAlias ? SYMBOL_META[canonSym].shortAlias.toUpperCase() : '';
-  if (alias) candidates.push(alias);
-  const base = (canonSym || upperRaw).split('-')[0];
-  if (base && !candidates.includes(base)) candidates.push(base);
+  const normalizedCanon = normalizeWatchlistSymbol(canonSym || upperRaw);
+  const resolvedCanon = normalizedCanon ? resolveCanonicalPriceSymbol(normalizedCanon) : '';
+  const resolvedRaw = upperRaw ? resolveCanonicalPriceSymbol(upperRaw) : '';
+  pushUnique(resolvedCanon);
+  pushUnique(normalizedCanon);
+  pushUnique(typeof canonSym === 'string' ? canonSym.trim().toUpperCase() : '');
+  pushUnique(upperRaw);
+  pushUnique(resolvedRaw);
+  const metaKey = resolvedCanon && SYMBOL_META[resolvedCanon] ? resolvedCanon : normalizedCanon;
+  const alias = metaKey && SYMBOL_META[metaKey]?.shortAlias ? SYMBOL_META[metaKey].shortAlias.toUpperCase() : '';
+  if (alias) pushUnique(alias);
+  const route = metaKey && SYMBOL_META[metaKey]?.tradeRoute ? SYMBOL_META[metaKey].tradeRoute.toUpperCase() : '';
+  if (route) pushUnique(route);
+  const base = (resolvedCanon || normalizedCanon || upperRaw).split('-')[0];
+  if (base) pushUnique(base);
   for (const key of candidates) {
     const px = readKey(key);
     if (Number.isFinite(px) && px > 0) return px;
+  }
+  // Map keys may still be Vest UI slugs (NAS100-PERP) while the position is canonical (NDX-USD-PERP).
+  const target = resolvedCanon || normalizedCanon;
+  if (!target) return NaN;
+  const entries = livePrices instanceof Map ? livePrices.entries() : Object.entries(livePrices);
+  for (const [k, v] of entries) {
+    if (typeof k !== 'string' || !k.trim()) continue;
+    const keyCanon = resolveCanonicalPriceSymbol(k);
+    if (keyCanon !== target && normalizeWatchlistSymbol(k) !== target) continue;
+    const n = toNum(v);
+    if (Number.isFinite(n) && n > 0) return n;
   }
   return NaN;
 }
@@ -947,7 +972,7 @@ export async function mapWithConcurrency(items, limit, fn) {
 export async function fetchAllAccountsPositions(
   liveAdapter,
   accountsResp,
-  { maxAccounts = MAX_FOLLOWERS + 1, concurrency = 6 } = {},
+  { maxAccounts = MAX_FOLLOWERS + 1, concurrency = 6, onProgress } = {},
 ) {
   const attachFailed = (arr, failed) => {
     Object.defineProperty(arr, 'failedAccountIds', {
@@ -979,8 +1004,14 @@ export async function fetchAllAccountsPositions(
   const settled = await mapWithConcurrency(accountIds, concurrency, async (id) => {
     try {
       const value = await liveAdapter.fetchOpenedPositions(id);
+      if (typeof onProgress === 'function') {
+        try { onProgress(id); } catch { /* progress must never fail the poll */ }
+      }
       return { status: 'fulfilled', value };
     } catch (reason) {
+      if (typeof onProgress === 'function') {
+        try { onProgress(id); } catch { /* ignore */ }
+      }
       return { status: 'rejected', reason };
     }
   });
@@ -1017,7 +1048,7 @@ export async function fetchAllAccountsPositions(
 export async function fetchAllAccountsOpenOrders(
   liveAdapter,
   accountsResp,
-  { maxAccounts = MAX_FOLLOWERS + 1, concurrency = 6 } = {},
+  { maxAccounts = MAX_FOLLOWERS + 1, concurrency = 6, onProgress } = {},
 ) {
   const fetchFn =
     typeof liveAdapter?.fetchOpenOrders === 'function'
@@ -1050,8 +1081,14 @@ export async function fetchAllAccountsOpenOrders(
   const settled = await mapWithConcurrency(accountIds, concurrency, async (id) => {
     try {
       const value = await fetchFn(id);
+      if (typeof onProgress === 'function') {
+        try { onProgress(id); } catch { /* ignore */ }
+      }
       return { status: 'fulfilled', value };
     } catch (reason) {
+      if (typeof onProgress === 'function') {
+        try { onProgress(id); } catch { /* ignore */ }
+      }
       return { status: 'rejected', reason };
     }
   });
@@ -1147,7 +1184,18 @@ export function buildSyncedCopierAccountsPatch(accountsResp, { activeAccountId =
   if (valid.length === 0) return null;
 
   const activeClean = typeof activeAccountId === 'string' ? activeAccountId.trim() : '';
-  const masterEntry = (activeClean && valid.find((a) => a.id === activeClean)) || valid[0];
+  const existingMasterRaw = typeof currentCopier?.masterAccountId === 'string' ? currentCopier.masterAccountId.trim() : '';
+  const hasConfiguredMaster = Boolean(existingMasterRaw) && existingMasterRaw.toLowerCase() !== 'master';
+  const preservedMasterEntry = hasConfiguredMaster ? valid.find((a) => a.id === existingMasterRaw) || null : null;
+  const masterMissing = hasConfiguredMaster && !preservedMasterEntry;
+
+  // NEVER silently overwrite an already-configured Master account with activeAccountId or valid[0].
+  // If the configured Master is missing from the returned list, keep masterAccountId intact and flag masterMissing.
+  const masterEntry = preservedMasterEntry
+    ? preservedMasterEntry
+    : masterMissing
+      ? { id: existingMasterRaw, raw: {}, label: existingMasterRaw }
+      : (activeClean && valid.find((a) => a.id === activeClean)) || valid[0];
   const existingFollowers = Array.isArray(currentCopier?.followers) ? currentCopier.followers : [];
   const existingMap = new Map(existingFollowers.map((f) => [String(f.accountId), f]));
 
@@ -1187,30 +1235,34 @@ export function buildSyncedCopierAccountsPatch(accountsResp, { activeAccountId =
     masterEquity,
     followers,
     totalAccounts: valid.length,
+    masterPreserved: hasConfiguredMaster,
+    masterMissing,
   };
 }
 
 function computePositionUnrealizedPnl(p, { entryPrice, markPrice, qty, side }) {
+  const canComputeFromMarks =
+    Number.isFinite(markPrice) &&
+    markPrice > 0 &&
+    Number.isFinite(entryPrice) &&
+    entryPrice > 0 &&
+    qty > 0 &&
+    (side === 'long' || side === 'short');
+
   const explicitRaw = p.unrealizedPnl ?? p.uPnl ?? p.unrealizedPnlUsd;
   const hasExplicit = explicitRaw !== undefined && explicitRaw !== null && String(explicitRaw).trim() !== '';
   if (hasExplicit) {
     const v = toNum(explicitRaw);
-    if (Number.isFinite(v)) return v;
+    // Vest `/v3/positions/opened` often returns unrealizedPnl: 0 / "0" while entry/mark are live.
+    // Trust a non-zero explicit value, or a literal 0 only when mark/entry cannot recompute it.
+    if (Number.isFinite(v) && (v !== 0 || !canComputeFromMarks)) return v;
   }
 
   const pnlRaw = p.pnl;
   const pnlNum = pnlRaw !== undefined && pnlRaw !== null && String(pnlRaw).trim() !== '' ? toNum(pnlRaw) : NaN;
   const isZeroOrMissingPnl = !Number.isFinite(pnlNum) || pnlNum === 0;
 
-  if (
-    isZeroOrMissingPnl &&
-    Number.isFinite(markPrice) &&
-    markPrice > 0 &&
-    Number.isFinite(entryPrice) &&
-    entryPrice > 0 &&
-    qty > 0 &&
-    (side === 'long' || side === 'short')
-  ) {
+  if (isZeroOrMissingPnl && canComputeFromMarks) {
     return (markPrice - entryPrice) * qty * (side === 'long' ? 1 : -1);
   }
 
@@ -1288,6 +1340,7 @@ export function normalizeVestAccountsAndPositions(
   );
   const configuredMasterId = typeof copierSettings?.masterAccountId === 'string' ? copierSettings.masterAccountId.trim() : '';
   const isDefaultMaster = !configuredMasterId || configuredMasterId === 'master';
+  const strictMasterLock = copierSettings?.strictMasterLock === true;
   const effectiveMasterId = !isDefaultMaster
     ? configuredMasterId
     : activeAccountId && accountIdSet.has(activeAccountId)
@@ -1311,7 +1364,7 @@ export function normalizeVestAccountsAndPositions(
     if (!acc || typeof acc !== 'object') return;
     const accountId = String(acc.accountId ?? acc.id ?? acc.account_id ?? `account-${idx + 1}`);
     const fCfg = followerMap.get(accountId);
-    const isMaster = effectiveMasterId ? accountId === effectiveMasterId : idx === 0;
+    const isMaster = effectiveMasterId ? accountId === effectiveMasterId : strictMasterLock ? false : idx === 0;
     const positions = posByAccount.get(accountId) || [];
 
     const normalizedPositions = positions.map((p) => {
@@ -1446,7 +1499,8 @@ export function normalizeVestAccountsAndPositions(
         Number.isFinite(entryPrice) &&
         qty > 0 &&
         ((side === 'long' && stopPrice >= entryPrice) || (side === 'short' && stopPrice <= entryPrice)),
-      paused: fCfg ? fCfg.paused === true || fCfg.enabled === false : false,
+      enabled: isMaster ? true : fCfg ? fCfg.enabled === true : false,
+      paused: fCfg ? fCfg.paused === true : false,
       maxDailyLossUsd: fCfg ? Math.max(0, toNum(fCfg.maxDailyLossUsd) || 0) : 0,
       dailyProfitLockUsd: fCfg ? Math.max(0, toNum(fCfg.dailyProfitLockUsd) || 0) : 0,
       openPositions: normalizedPositions,

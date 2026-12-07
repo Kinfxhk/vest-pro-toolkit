@@ -57,10 +57,12 @@ export function normalizeEvents(calendar) {
 /**
  * Danger/alert status of an event at `nowMs`.
  * phase: 'upcoming' | 'alert_before' | 'active' | 'alert_after' | 'past'
+ * isCritical: true when the event starts in <= criticalMin minutes (default 5 min) or is currently active.
  */
-export function getEventStatus(event, nowMs, { beforeMin = 15, afterMin = 15 } = {}) {
+export function getEventStatus(event, nowMs, { beforeMin = 15, afterMin = 15, criticalMin = 5 } = {}) {
   const before = Math.max(0, beforeMin) * 60_000;
   const after = Math.max(0, afterMin) * 60_000;
+  const critical = Math.max(0, criticalMin) * 60_000;
   const dangerStart = event.startMs - before;
   const dangerEnd = Math.max(event.endMs, event.startMs + after);
   let phase;
@@ -69,11 +71,14 @@ export function getEventStatus(event, nowMs, { beforeMin = 15, afterMin = 15 } =
   else if (nowMs < event.endMs) phase = 'active';
   else if (nowMs <= dangerEnd) phase = 'alert_after';
   else phase = 'past';
+  const msUntilStart = event.startMs - nowMs;
+  const isCritical = phase === 'active' || (msUntilStart > 0 && msUntilStart <= critical);
   return {
     phase,
-    msUntilStart: event.startMs - nowMs,
+    msUntilStart,
     msSinceStart: nowMs - event.startMs,
     inDanger: phase === 'alert_before' || phase === 'active' || phase === 'alert_after',
+    isCritical,
   };
 }
 

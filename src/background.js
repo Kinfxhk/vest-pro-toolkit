@@ -11,6 +11,7 @@ import {
 import { installGlobalErrorCapture, recordError } from './shared/error-log.js';
 import { refreshExchangeInfo, refreshEconCalendar, fetchOptInTranslationJson } from './shared/data-sources.js';
 import { loadSettings, isConsentValid } from './shared/settings.js';
+import { createMasterLockService } from './shared/master-lock.js';
 import {
   checkForUpdates,
   getCachedUpdateState,
@@ -236,6 +237,44 @@ async function handleOpenDeviceWindow(msg) {
   };
 }
 
+export const masterLockService = createMasterLockService();
+
+export async function handleMasterLockMessage(msg, senderTabId = null, service = masterLockService) {
+  if (!msg || typeof msg !== 'object') return null;
+  if (msg.type === MSG.masterLockGet) {
+    const state = await service.getState();
+    return { ok: true, state, tabId: senderTabId };
+  }
+  if (msg.type === MSG.masterLockRegister) {
+    const res = await service.registerTab({ tabId: senderTabId, accountId: msg.accountId });
+    return { ...res, tabId: senderTabId };
+  }
+  if (msg.type === MSG.masterLockConfirm) {
+    const res = await service.confirmMaster({
+      masterAccountId: msg.masterAccountId,
+      tabId: msg.bindTab === false ? null : senderTabId,
+    });
+    return { ...res, tabId: senderTabId };
+  }
+  if (msg.type === MSG.masterLockDisarm) {
+    const res = await service.disarm({
+      reason: msg.reason,
+      mismatchAccountId: msg.mismatchAccountId ?? null,
+      clearTabId: msg.clearTabId === true,
+    });
+    return { ...res, tabId: senderTabId };
+  }
+  return null;
+}
+
+if (typeof chrome !== 'undefined') {
+  chrome.tabs?.onRemoved?.addListener((tabId) => {
+    void masterLockService.onTabRemoved(tabId).catch((err) => {
+      void recordError('background', err);
+    });
+  });
+}
+
 if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     // Only our own extension pages / content scripts may message the service worker.
@@ -243,6 +282,17 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
     if (msg?.type === MSG.heartbeat) {
       sendResponse({ ok: true, ts: Date.now() });
       return false;
+    }
+    if (
+      msg?.type === MSG.masterLockGet ||
+      msg?.type === MSG.masterLockRegister ||
+      msg?.type === MSG.masterLockConfirm ||
+      msg?.type === MSG.masterLockDisarm
+    ) {
+      handleMasterLockMessage(msg, sender.tab?.id ?? null)
+        .then(sendResponse)
+        .catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
+      return true;
     }
     if (msg?.type === MSG.openDeviceWindow) {
       handleOpenDeviceWindow(msg)

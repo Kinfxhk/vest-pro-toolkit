@@ -5758,9 +5758,10 @@ describe('v1.2.6-beta.1: Zero-Obstruction Layout, Persistent Capsule, Real Devic
     assert.equal(S.DEFAULT_SETTINGS.copyMonitorMode, 'mini');
     assert.equal(S.mergeSettings({}).copyMonitorMode, 'mini');
 
-    // Desktop (>= 1200px) zero-obstruction header zone (x: 560..1129, y: 0..53) + bottom-left expanded dock
-    assert.deepEqual(riskPanel.getCapsuleDefaultDock(1606), { top: 10, left: 572, height: 32 });
-    assert.deepEqual(riskPanel.getCapsuleDefaultDock(1024), { bottom: 14, right: 16, height: 32 });
+    // Desktop (>= 1200px): collapsed HUD is a left-edge tab below Feedback; Copy Monitor mini stays in the header.
+    assert.deepEqual(riskPanel.getCapsuleDefaultDock(1606), { left: 0, bottom: 120, width: 36, height: 148 });
+    assert.deepEqual(riskPanel.getCapsuleDefaultDock(1024), { left: 0, bottom: 120, width: 36, height: 132 });
+    assert.equal(typeof riskPanel.getDefaultCapsuleLayout, 'function');
     assert.deepEqual(copyMonitorMod.getCopyMonitorDefaultDock('mini', 1606), { top: 9, left: 730, height: 34 });
     assert.deepEqual(copyMonitorMod.getCopyMonitorDefaultDock('expanded', 1606), { bottom: 44, left: 72 });
     assert.deepEqual(redFolderMod.getRedFolderDefaultDock(1606), { bottom: 10, left: 16, maxWidth: 300, height: 30 });
@@ -5768,7 +5769,12 @@ describe('v1.2.6-beta.1: Zero-Obstruction Layout, Persistent Capsule, Real Devic
     // Verify matching CSS rules in src/content/styles.css
     const css = readFileSync(join(ROOT, 'src/content/styles.css'), 'utf8');
     assert.match(css, /@media\s*\(min-width:\s*1200px\)/);
-    assert.match(css, /top:\s*10px;\s*left:\s*572px;/);
+    assert.match(css, /left:\s*0;\s*right:\s*auto;\s*top:\s*auto;\s*bottom:\s*120px;/);
+    assert.match(css, /writing-mode:\s*vertical-rl/);
+    assert.match(css, /\.vpt-hud\.vpt-collapsed[\s\S]*?background(?:-color)?:\s*var\(--vpt-bg-solid\)/);
+    assert.match(css, /\.vpt-capsule:focus-visible|focus-visible[\s\S]{0,80}outline:\s*2px solid CanvasText/);
+    assert.match(css, /outline-offset:\s*2px/);
+    assert.match(css, /scale:\s*0\.97/);
     assert.match(css, /top:\s*9px;\s*left:\s*730px;/);
     assert.match(css, /bottom:\s*44px;\s*left:\s*72px;/);
     assert.match(css, /bottom:\s*10px;\s*left:\s*16px;\s*top:\s*auto;\s*right:\s*auto;\s*max-width:\s*300px;\s*height:\s*30px;/);
@@ -6194,7 +6200,7 @@ describe('v1.2.7-beta.1: Copy Monitor Dynamic Island Hover/Pin UX, 260ms Leave G
     assert.match(cmSrc, /vpt-cm-dock-btn/);
     assert.match(cmSrc, /pointerenter/);
     assert.match(cmSrc, /pointerleave/);
-    assert.match(css, /top:\s*9px;\s*left:\s*730px;[\s\S]*height:\s*34px;/);
+    assert.match(css, /top:\s*9px;\s*left:\s*730px;[\s\S]*height:\s*30px;/);
     assert.match(css, /0\.22s cubic-bezier\(0\.22, 1, 0\.36, 1\)/);
     assert.match(css, /\.vpt-cm-preview-panel/);
     assert.match(css, /\.vpt-cm-dot-pulse/);
@@ -7177,17 +7183,17 @@ describe('v1.3.1-beta.1: Position Drift Warning, Cold-Start Syncing, Safe Auto-D
 
   it('1200px–1540px responsive CSS rule exists while preserving >= 1541px zero-collision coordinates', () => {
     const css = readFileSync(join(ROOT, 'src/content/styles.css'), 'utf8');
-    // Existing >= 1541px coordinates preserved
+    // Existing >= 1541px Copy Monitor header coordinates preserved; collapsed HUD is an edge tab, not a header pill.
     assert.match(css, /@media\s*\(min-width:\s*1200px\)/);
-    assert.match(css, /top:\s*10px;\s*left:\s*572px;/);
+    assert.match(css, /left:\s*0;\s*right:\s*auto;\s*top:\s*auto;\s*bottom:\s*120px;/);
     assert.match(css, /top:\s*9px;\s*left:\s*730px;/);
 
-    // New 1200px–1540px laptop rule
+    // 1200px–1540px laptop rule keeps Copy Monitor mini clear of Account and does not pull the edge tab into the header.
     const laptopMatch = css.match(/@media\s*\(min-width:\s*1200px\)\s*and\s*\(max-width:\s*1540px\)\s*\{([\s\S]*?)\n\}/);
     assert.ok(laptopMatch, 'Expected @media (min-width: 1200px) and (max-width: 1540px) block in styles.css');
     const block = laptopMatch[1];
-    assert.match(block, /\.vpt-hud\.vpt-collapsed[^{]*\{[^}]*top:\s*10px;[^}]*left:\s*536px;[^}]*height:\s*32px;/);
-    assert.match(block, /\.vpt-cm\.vpt-cm-mini[^{]*\{[^}]*top:\s*9px;[^}]*left:\s*668px;[^}]*max-width:\s*240px;[^}]*height:\s*34px;/);
+    assert.doesNotMatch(block, /\.vpt-hud\.vpt-collapsed/);
+    assert.match(block, /\.vpt-cm\.vpt-cm-mini[^{]*\{[^}]*top:\s*9px;[^}]*left:\s*668px;[^}]*max-width:\s*240px;[^}]*height:\s*30px;/);
   });
 
   it('v1.3.1-beta.1 version constants, 6-locale i18n keys, and Copy Monitor UI safety invariants', () => {
@@ -7332,11 +7338,18 @@ describe('multi-account prop-trader hardening (30 followers, compact pill, dense
     const css = readFileSync(join(ROOT, 'src/content/styles.css'), 'utf8');
     assert.match(css, /\.vpt-cm\s*\{[^}]*width:\s*min\(680px,\s*calc\(100vw - 24px\)\)/);
     assert.match(css, /\.vpt-cm-preview-panel\s*\{[^}]*width:\s*min\(680px,\s*calc\(100vw - 24px\)\)/);
+    assert.match(css, /--vpt-cm-cols:\s*minmax\(0,\s*1fr\)\s+128px\s+84px\s+156px/);
     assert.match(
       css,
-      /\.vpt-cm-row-main\s*\{[^}]*grid-template-columns:\s*minmax\(190px,\s*1\.55fr\)\s+minmax\(105px,\s*0\.9fr\)\s+minmax\(92px,\s*0\.72fr\)\s+auto/,
+      /\.vpt-cm-col-head \.vpt-cm-row-main,\s*\.vpt-cm-row \.vpt-cm-row-main\s*\{[^}]*grid-template-columns:\s*var\(--vpt-cm-cols\)/,
     );
+    assert.match(css, /@media \(max-width:\s*720px\)/);
+    assert.match(css, /\.vpt-cm-col-head\.vpt-cm-rows-dense,\s*\.vpt-cm-rows\.vpt-cm-rows-dense\s*\{[^}]*--vpt-cm-cols:/);
     assert.match(css, /\.vpt-cm-rows\s*\{[^}]*overflow-y:\s*auto;\s*overflow-x:\s*hidden;/);
+    assert.match(css, /\.vpt-cm-rows\s*\{[^}]*scrollbar-gutter:\s*stable/);
+    assert.match(css, /\.vpt-cm:not\(\.vpt-cm-mini\)\s*\{[^}]*height:\s*min\(440px,\s*calc\(100dvh - 128px\)\)/);
+    assert.match(css, /\.vpt-cm-pill-pnl\s*\{[^}]*min-width:\s*12ch/);
+    assert.match(css, /\.vpt-cm-slot-reserved\s*\{[^}]*visibility:\s*hidden/);
     assert.match(css, /\.vpt-cm-rows-dense\s+\.vpt-cm-row\s*\{[^}]*padding:\s*4px 8px 4px 6px;[^}]*gap:\s*3px;/);
     assert.match(css, /\.vpt-cm-col-acts\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*flex-shrink:\s*0;/);
 
@@ -7345,6 +7358,8 @@ describe('multi-account prop-trader hardening (30 followers, compact pill, dense
     assert.match(cmSrc, /formatCompactSignedUsd/);
     assert.match(cmSrc, /formatCompactUsd/);
     assert.match(cmSrc, /computeEffectivePollMs/);
+    assert.match(cmSrc, /requestLayoutIfStructural/);
+    assert.match(cmSrc, /vpt-cm-slot-reserved/);
   });
 });
 
@@ -8730,19 +8745,62 @@ describe('polish & reliability fixes: chart visuals diff guard, balance/PnL sett
     near(withOrdersArr[0].balanceUsd, 500);
     near(withOrdersArr[0].realizedPnlUsd, 0);
 
-    // 4. Verify copy-monitor.js fetches balances AFTER fetchAllAccountsPositions and schedules 1200ms + 3000ms settlement re-verify
+    // 4. Balances fan out in parallel with positions and paint before the 20s bridge timeout can stall orders/ticker
     const cmSrc = readFileSync(join(ROOT, 'src/content/copy-monitor.js'), 'utf8');
     const pollFnIdx = cmSrc.indexOf('async function pollLiveData()');
     assert.ok(pollFnIdx >= 0);
-    const pollSlice = cmSrc.slice(pollFnIdx, pollFnIdx + 3200);
+    const pollSlice = cmSrc.slice(pollFnIdx, pollFnIdx + 8000);
     const acctIdx = pollSlice.indexOf('fetchActiveAccounts');
     const posIdx = pollSlice.indexOf('fetchAllAccountsPositions');
+    const promiseAllIdx = pollSlice.indexOf('Promise.all([');
     const balIdx = pollSlice.indexOf('fetchAccountBalances');
-    assert.ok(acctIdx > 0 && posIdx > acctIdx && balIdx > posIdx, 'expected fetchActiveAccounts -> fetchAllAccountsPositions -> fetchAccountBalances order');
+    assert.ok(acctIdx > 0 && posIdx > acctIdx, 'expected fetchActiveAccounts before the positions fan-out');
+    assert.ok(
+      promiseAllIdx > balIdx && posIdx > promiseAllIdx,
+      'expected fetchAccountBalances to start before Promise.all and positions to be awaited inside it',
+    );
+    assert.equal(pollSlice.includes('await liveAdapter.fetchAccountBalances'), false);
+    assert.match(pollSlice, /publishProgressiveAccounts\(\s*acctRes\.data,\s*res\s*\)/);
+    assert.match(pollSlice, /root\.dataset\.vptSyncTimings\s*=\s*JSON\.stringify/);
+    assert.match(pollSlice, /acctMs/);
+    assert.match(pollSlice, /posMs/);
+    assert.match(pollSlice, /ordersMs/);
+    assert.match(pollSlice, /tickerMs/);
+    assert.match(pollSlice, /balMs/);
+    assert.match(pollSlice, /totalMs/);
     assert.match(cmSrc, /POST_CLOSE_POLL_DELAY_MS\s*=\s*1200/);
     assert.match(cmSrc, /POST_CLOSE_REVERIFY_DELAY_MS\s*=\s*3000/);
     assert.match(cmSrc, /function\s+schedulePostClosePoll\s*\(/);
     assert.match(cmSrc, /clearTimeout\(postCloseReverifyTimer\)/);
+  });
+
+  it('overlayFreshAccountBalances replaces provisional initial-capital balances without dropping preserved positions', () => {
+    const preserved = [{
+      accountId: 'acc-1',
+      balanceUsd: 500,
+      equityUsd: 502.5,
+      unrealizedPnlUsd: 2.5,
+      realizedPnlUsd: 0,
+      dailyRealizedPnlUsd: 0,
+      initialCapital: 500,
+      openPositions: [{ symbol: 'BTC-PERP' }],
+    }];
+    const fresh = [{
+      accountId: 'acc-1',
+      balanceUsd: 480.14,
+      equityUsd: 480.14,
+      unrealizedPnlUsd: 0,
+      realizedPnlUsd: -19.86,
+      dailyRealizedPnlUsd: -19.86,
+      initialCapital: 500,
+    }];
+    const out = copyMonitorMod.overlayFreshAccountBalances(preserved, fresh);
+    assert.equal(out[0].balanceUsd, 480.14);
+    near(out[0].equityUsd, 482.64);
+    assert.equal(out[0].realizedPnlUsd, -19.86);
+    assert.equal(out[0].unrealizedPnlUsd, 2.5);
+    assert.equal(out[0].openPositions[0].symbol, 'BTC-PERP');
+    assert.equal(copyMonitorMod.overlayFreshAccountBalances(preserved, [{ accountId: 'acc-1' }])[0].balanceUsd, 500);
   });
 
   it('Fix 3: 3h updateCheck interval (180m), background.js syncUpdateBadge sets NEW / clears "", and capsule update pill pulses without innerHTML', async () => {
@@ -9604,3 +9662,695 @@ describe('v1.3.3-beta.1: Real-Money Trading Safety Hardening (Grok 4.7 Audit P0/
     }
   });
 });
+
+describe('clean-room Phase 1: risk sizing/slippage, account risk glance, discipline lock & offline macro', () => {
+  it('Phase 1A: calcRiskBudgetUsd, estimateSpreadAndSlippage & calcWhatIfPreview compute fill impact accurately', async () => {
+    const rm = await import('../src/shared/risk-math.js');
+    // 1. Risk budget from $ or % of balance
+    assert.equal(rm.calcRiskBudgetUsd({ accountBalance: 10000, riskPct: 1 }), 100);
+    assert.equal(rm.calcRiskBudgetUsd({ accountBalance: 25000, riskPct: 0.5 }), 125);
+    assert.equal(rm.calcRiskBudgetUsd({ accountBalance: 10000, riskUsd: 75, riskPct: 2 }), 75);
+    assert.equal(rm.calcRiskBudgetUsd({ accountBalance: 0, riskPct: 1 }), 0);
+
+    // 2. Top-of-book & multi-level orderbook walk slippage
+    const topOnly = rm.estimateSpreadAndSlippage({ bid: 21000, ask: 21002, qty: 2, side: 'long' });
+    assert.equal(topOnly.valid, true);
+    assert.equal(topOnly.spreadPoints, 2);
+    assert.equal(topOnly.estFillPrice, 21002);
+    assert.equal(topOnly.spreadCostUsd, 2); // half-spread $1 * 2 qty
+    assert.equal(topOnly.slippagePoints, 0);
+
+    const bookWalk = rm.estimateSpreadAndSlippage({
+      bid: 21000,
+      ask: 21002,
+      qty: 5,
+      side: 'long',
+      orderBookLevels: [
+        [21002, 2],
+        [21004, 2],
+        [21006, 2],
+      ],
+    });
+    assert.equal(bookWalk.valid, true);
+    assert.equal(bookWalk.bookExhausted, false);
+    // (2*21002 + 2*21004 + 1*21006) / 5 = 21003.6
+    assert.ok(Math.abs(bookWalk.estFillPrice - 21003.6) < 1e-6);
+    assert.ok(Math.abs(bookWalk.slippagePoints - 1.6) < 1e-6);
+    assert.ok(Math.abs(bookWalk.slippageCostUsd - 8) < 1e-6);
+
+    const exhausted = rm.estimateSpreadAndSlippage({
+      bid: 21000,
+      ask: 21002,
+      qty: 10,
+      side: 'long',
+      orderBookLevels: [{ price: 21002, size: 3 }],
+    });
+    assert.equal(exhausted.bookExhausted, true);
+
+    // 3. What-If preview uses effective fill price & computes net R:R
+    const preview = rm.calcWhatIfPreview({
+      entryPrice: 21000,
+      stopPrice: 20950,
+      takeProfitPrice: 21150,
+      qty: 2,
+      side: 'long',
+      bid: 21000,
+      ask: 21002,
+      symbolSpec: { sizeDecimals: 4, priceDecimals: 2, initMarginRatio: 0.05, takerFee: 0.0004 },
+      accountBalance: 10000,
+    });
+    assert.equal(preview.valid, true);
+    assert.equal(preview.effectiveEntryPrice, 21002);
+    assert.ok(preview.grossRiskUsd > 100); // 2 * (21002 - 20950) = 104
+    assert.ok(preview.effectiveRr > 0 && preview.effectiveRr < preview.rrRatio);
+  });
+
+  it('Phase 1B: computeAccountRiskGlance & sortAccountsWithPins track buffers, targets, nicknames & pins', async () => {
+    const cm = await import('../src/shared/copy-monitor-state.js');
+
+    const safeGlance = cm.computeAccountRiskGlance({
+      initialCapital: 50000,
+      balanceUsd: 50600,
+      equityUsd: 50800,
+      dailyRealizedPnlUsd: 200,
+      unrealizedPnlUsd: 200,
+      maxDailyLossUsd: 1000,
+      maxLossLimitUsd: 2500,
+      profitTargetUsd: 3000,
+    });
+    assert.equal(safeGlance.riskStatus, 'safe');
+    assert.equal(safeGlance.remainingDailyLossUsd, 1400);
+    assert.equal(safeGlance.dailyLossUsedPct, 0);
+    assert.equal(safeGlance.remainingMaxLossUsd, 3300);
+    assert.equal(safeGlance.distanceToTargetUsd, 2200);
+    assert.ok(Math.abs(safeGlance.targetProgressPct - (800 / 3000) * 100) < 1e-6);
+
+    const dangerGlance = cm.computeAccountRiskGlance({
+      initialCapital: 50000,
+      balanceUsd: 49150,
+      equityUsd: 49150,
+      dailyRealizedPnlUsd: -850,
+      unrealizedPnlUsd: 0,
+      maxDailyLossUsd: 1000,
+      maxLossLimitUsd: 2500,
+    });
+    assert.equal(dangerGlance.riskStatus, 'danger');
+    assert.equal(dangerGlance.remainingDailyLossUsd, 150);
+    assert.equal(dangerGlance.dailyLossUsedPct, 85);
+
+    const breachedGlance = cm.computeAccountRiskGlance({
+      initialCapital: 50000,
+      balanceUsd: 48900,
+      equityUsd: 48900,
+      dailyRealizedPnlUsd: -1100,
+      maxDailyLossUsd: 1000,
+    });
+    assert.equal(breachedGlance.riskStatus, 'breached');
+    assert.equal(breachedGlance.remainingDailyLossUsd, -100);
+
+    // Pin sorting + custom nicknames
+    const sorted = cm.sortAccountsWithPins(
+      [
+        { accountId: 'a1', name: 'Eval 1' },
+        { accountId: 'a2', name: 'Eval 2' },
+        { accountId: 'a3', name: 'Funded 1' },
+      ],
+      {
+        a3: { nickname: 'Main Funded', pinned: true },
+        a2: { nickname: 'Backup', pinned: false },
+      },
+    );
+    assert.deepEqual(sorted.map((x) => x.accountId), ['a3', 'a1', 'a2']);
+    assert.equal(sorted[0].displayName, 'Main Funded');
+    assert.equal(sorted[0].pinned, true);
+    assert.equal(sorted[1].displayName, 'Eval 1');
+    assert.equal(sorted[2].displayName, 'Backup');
+  });
+
+  it('Phase 1C: discipline-lock enforces N-loss cooldown, NY 17:00 ET DST-safe rollover & NEVER blocks exits', async () => {
+    const dl = await import('../src/shared/discipline-lock.js');
+
+    // 1. DST-safe NY 17:00 ET calculation
+    // Winter (EST = UTC-5): 2026-12-06 15:00 UTC = 10:00 EST -> cutoff same day 17:00 EST = 22:00 UTC
+    const winterBefore = Date.parse('2026-12-06T15:00:00Z');
+    const winterCutoff = dl.computeNextNyDayEndMs(winterBefore, 17);
+    assert.equal(new Date(winterCutoff).toISOString(), '2026-12-06T22:00:00.000Z');
+
+    // After 17:00 EST (23:00 UTC = 18:00 EST) -> rolls to next day 22:00 UTC
+    const winterAfter = Date.parse('2026-12-06T23:00:00Z');
+    assert.equal(new Date(dl.computeNextNyDayEndMs(winterAfter, 17)).toISOString(), '2026-12-07T22:00:00.000Z');
+
+    // Summer (EDT = UTC-4): 2027-07-06 15:00 UTC = 11:00 EDT -> cutoff same day 17:00 EDT = 21:00 UTC
+    const summerBefore = Date.parse('2027-07-06T15:00:00Z');
+    assert.equal(new Date(dl.computeNextNyDayEndMs(summerBefore, 17)).toISOString(), '2027-07-06T21:00:00.000Z');
+
+    // 2. N-loss auto-cooldown + win reset
+    const cfg = { enabled: true, maxConsecutiveLosses: 2, cooldownMinutes: 30 };
+    const t0 = Date.parse('2026-12-06T16:00:00Z');
+    let st = dl.createDisciplineLockState();
+    st = dl.recordTradeOutcome(st, -50, cfg, t0);
+    assert.equal(dl.getDisciplineLockStatus(st, t0).active, false);
+    assert.equal(st.consecutiveLosses, 1);
+
+    st = dl.recordTradeOutcome(st, -40, cfg, t0 + 1000);
+    const activeStatus = dl.getDisciplineLockStatus(st, t0 + 2000);
+    assert.equal(activeStatus.active, true);
+    assert.equal(activeStatus.mode, 'cooldown');
+    assert.equal(activeStatus.reason, 'consecutive_losses');
+
+    // 3. HARD SAFETY INVARIANT: entry actions blocked, exit/protective actions NEVER blocked
+    for (const entryAct of dl.ENTRY_ACTIONS) {
+      assert.equal(dl.isActionBlockedByDisciplineLock(st, entryAct, t0 + 2000), true, `${entryAct} must be blocked`);
+    }
+    for (const safeAct of dl.ALWAYS_ALLOWED_ACTIONS) {
+      assert.equal(dl.isActionBlockedByDisciplineLock(st, safeAct, t0 + 2000), false, `${safeAct} must NEVER be blocked`);
+    }
+
+    // Expires automatically after cooldownMinutes
+    assert.equal(dl.isActionBlockedByDisciplineLock(st, 'open', t0 + 31 * 60_000), false);
+
+    // Profitable trade resets consecutiveLosses
+    const resetSt = dl.recordTradeOutcome(st, 120, cfg, t0 + 32 * 60_000);
+    assert.equal(resetSt.consecutiveLosses, 0);
+
+    // Manual NY day-end lock
+    const nyLock = dl.triggerManualLock(resetSt, { untilNyDayEnd: true, nowMs: winterBefore });
+    assert.equal(nyLock.mode, 'ny_day_end');
+    assert.equal(nyLock.lockedUntilMs, Date.parse('2026-12-06T22:00:00.000Z'));
+    assert.equal(dl.isActionBlockedByDisciplineLock(nyLock, 'open', winterBefore + 1000), true);
+    assert.equal(dl.isActionBlockedByDisciplineLock(nyLock, 'flatten_all', winterBefore + 1000), false);
+  });
+
+  it('Phase 1D: offline US macro fallback schedule & <5 min critical red alert status', async () => {
+    const oms = await import('../src/shared/offline-macro-schedule.js');
+    const ec = await import('../src/shared/econ-calendar.js');
+
+    const offline = oms.getOfflineMacroCalendar();
+    assert.equal(offline.source, 'offline_bundled');
+    assert.ok(offline.events.length >= 24);
+
+    const normalized = ec.normalizeEvents(offline);
+    assert.equal(normalized.length, offline.events.length);
+    const joinedNames = normalized.map((e) => e.nameEn).join(' ');
+    for (const kw of ['FOMC', 'CPI', 'PPI', 'NFP', 'GDP', 'PCE']) {
+      assert.ok(joinedNames.includes(kw), `offline schedule should include ${kw}`);
+    }
+
+    // Fallback logic prefers non-empty remote, falls back to offline when null/empty
+    assert.equal(oms.mergeWithOfflineFallback(null).source, 'offline_bundled');
+    assert.equal(oms.mergeWithOfflineFallback({ events: [] }).source, 'offline_bundled');
+    const remote = { source: 'remote', tz: 'HKT', events: [{ date: '2026-12-10', time: '21:30', name_en: 'Custom', impact: 'high' }] };
+    assert.equal(oms.mergeWithOfflineFallback(remote).source, 'remote');
+
+    // <5 min critical red status
+    const ev = normalized[0];
+    assert.equal(ec.getEventStatus(ev, ev.startMs - 6 * 60_000).isCritical, false);
+    assert.equal(ec.getEventStatus(ev, ev.startMs - 4 * 60_000).isCritical, true);
+    assert.equal(ec.getEventStatus(ev, ev.startMs + 60_000).isCritical, true); // active
+    assert.equal(ec.getEventStatus(ev, ev.endMs + 60_000).isCritical, false); // alert_after
+  });
+});
+
+// ============================================================================
+// Viewport-Aware Layout & Collision Manager (1280x720, 1440x900, 1920x1080, 2560x1440)
+// ============================================================================
+describe('layout-manager: responsive safe-zone docking & zero-collision solver', () => {
+  it('places expanded HUD + Copy Monitor + bottom rail with zero overlaps and zero Vest control obstruction across 1280x720, 1440x900, 1920x1080, 2560x1440', async () => {
+    const lm = await import('../src/shared/layout-manager.js');
+
+    for (const [vw, vh] of [
+      [1280, 720],
+      [1440, 900],
+      [1920, 1080],
+      [2560, 1440],
+    ]) {
+      const res = lm.computeResponsiveLayout({
+        viewportWidth: vw,
+        viewportHeight: vh,
+        panels: {
+          hud: { visible: true, mode: 'expanded', width: 356, height: 445, dock: 'bottom-right', manualPos: null },
+          copyMonitor: { visible: true, mode: 'expanded', width: 680, height: 321, manualPos: null },
+          redFolder: { visible: true, width: 275, height: 30 },
+          lockPill: { visible: true, width: 155, height: 28 },
+          redFolderWarn: { visible: true, width: 280, height: 30 },
+        },
+      });
+
+      const S = res.safeZones.chartSafeRect;
+      const hudP = res.placements.hud;
+      const cmP = res.placements.copyMonitor;
+      const rfP = res.placements.redFolder;
+      const lpP = res.placements.lockPill;
+      const rfwP = res.placements.redFolderWarn;
+
+      const hudRect = { x: hudP.x, y: hudP.y, width: Math.min(356, hudP.maxWidth), height: Math.min(445, hudP.maxHeight) };
+      const cmRect = { x: cmP.x, y: cmP.y, width: Math.min(680, cmP.maxWidth), height: Math.min(321, cmP.maxHeight) };
+      const rfRect = { x: rfP.x, y: rfP.y, width: Math.min(275, rfP.maxWidth), height: 30 };
+      const lpRect = { x: lpP.x, y: lpP.y, width: Math.min(155, lpP.maxWidth), height: 28 };
+      const rfwRect = { x: rfwP.x, y: rfwP.y, width: Math.min(280, rfwP.maxWidth), height: 30 };
+
+      // Zero overlap between expanded HUD & Copy Monitor
+      assert.equal(lm.rectsOverlap(hudRect, cmRect), false, `${vw}x${vh}: hud overlaps copyMonitor`);
+      // Both strictly inside chartSafeRect (clear of Header, Ticker, Left TV toolbar, Right Order Ticket, Bottom Positions panel)
+      assert.ok(hudRect.x >= S.left && hudRect.x + hudRect.width <= S.right + 1, `${vw}x${vh}: hud outside chartSafeRect X`);
+      assert.ok(hudRect.y >= S.top && hudRect.y + hudRect.height <= S.bottom + 1, `${vw}x${vh}: hud outside chartSafeRect Y`);
+      assert.ok(cmRect.x >= S.left && cmRect.x + cmRect.width <= S.right + 1, `${vw}x${vh}: cm outside chartSafeRect X`);
+      assert.ok(cmRect.y >= S.top && cmRect.y + cmRect.height <= S.bottom + 1, `${vw}x${vh}: cm outside chartSafeRect Y`);
+
+      // Zero overlap on bottom status rail (redFolder, lockPill, redFolderWarn)
+      assert.equal(lm.rectsOverlap(rfRect, lpRect), false, `${vw}x${vh}: redFolder overlaps lockPill`);
+      assert.equal(lm.rectsOverlap(lpRect, rfwRect), false, `${vw}x${vh}: lockPill overlaps redFolderWarn`);
+      assert.equal(lm.rectsOverlap(rfRect, rfwRect), false, `${vw}x${vh}: redFolder overlaps redFolderWarn`);
+      // Bottom rail never touches Right Order Ticket
+      assert.ok(rfwRect.x + rfwRect.width <= res.safeZones.rightTicketLeft, `${vw}x${vh}: bottom rail touches order ticket`);
+    }
+  });
+
+  it('docks the collapsed HUD as a left-edge tab below Feedback and keeps Copy Monitor mini in the header', async () => {
+    const lm = await import('../src/shared/layout-manager.js');
+
+    for (const vw of [1280, 1440, 1920, 2560]) {
+      const vh = 900;
+      const res = lm.computeResponsiveLayout({
+        viewportWidth: vw,
+        viewportHeight: vh,
+        panels: {
+          hud: { visible: true, mode: 'capsule', width: 36, height: 148, manualPos: null },
+          copyMonitor: { visible: true, mode: 'mini', width: 250, height: 34, manualPos: null },
+        },
+      });
+      const hP = res.placements.hud;
+      const cP = res.placements.copyMonitor;
+      const hRect = { x: hP.x, y: hP.y, width: hP.maxWidth || 36, height: 148 };
+      const cRect = { x: cP.x, y: cP.y, width: Math.min(250, cP.maxWidth), height: 34 };
+      const feedback = { x: 0, y: Math.round(vh / 2 - 48), width: 40, height: 96 };
+      assert.equal(hP.x, 0, `${vw}: edge tab not flush left`);
+      assert.equal(hP.edge, 'left', `${vw}: edge tab missing left dock`);
+      assert.ok(hRect.y >= Math.round(vh / 2 + 90) - 2, `${vw}: edge tab overlaps Feedback band`);
+      assert.equal(lm.rectsOverlap(hRect, feedback), false, `${vw}: edge tab overlaps Feedback`);
+      assert.equal(lm.rectsOverlap(hRect, cRect), false, `${vw}: edge tab overlaps mini pill`);
+      assert.ok(cRect.y < res.safeZones.headerRect.bottom, `${vw}: mini pill left the header`);
+      assert.ok(cRect.x >= res.safeZones.headerRect.navRight, `${vw}: mini pill overlaps nav`);
+      assert.ok(cRect.x + cRect.width <= res.safeZones.headerRect.accountLeft + 1, `${vw}: mini pill overlaps account button`);
+    }
+
+    const narrow = lm.computeResponsiveLayout({
+      viewportWidth: 1024,
+      viewportHeight: 800,
+      panels: {
+        hud: { visible: true, mode: 'capsule', width: 36, height: 132, manualPos: null },
+        copyMonitor: { visible: true, mode: 'mini', width: 200, height: 34, manualPos: null },
+      },
+    });
+    assert.equal(narrow.placements.hud.x, 0);
+    assert.ok(narrow.placements.copyMonitor.x > 400, 'narrow mini pill should stay on the right, not on the edge tab');
+    assert.equal(lm.rectsOverlap(
+      { x: narrow.placements.hud.x, y: narrow.placements.hud.y, width: 36, height: 132 },
+      { x: narrow.placements.copyMonitor.x, y: narrow.placements.copyMonitor.y, width: 200, height: 34 },
+    ), false);
+
+    const dragged = lm.computeResponsiveLayout({
+      viewportWidth: 1440,
+      viewportHeight: 900,
+      panels: {
+        hud: { visible: true, mode: 'capsule', width: 36, height: 148, manualPos: { x: 200, y: 300 } },
+      },
+    });
+    assert.equal(dragged.placements.hud.manual, true);
+    assert.equal(dragged.placements.hud.x, 200);
+    assert.equal(dragged.placements.hud.y, 300);
+  });
+
+  it('stacks panels vertically on ultra-narrow screens and clamps manually dragged positions when viewport shrinks', async () => {
+    const lm = await import('../src/shared/layout-manager.js');
+
+    // Ultra-narrow viewport (760x720 -> chartSafeRect.width < SIDE_BY_SIDE_MIN_W) stacks expanded panels vertically with zero overlap
+    const narrow = lm.computeResponsiveLayout({
+      viewportWidth: 760,
+      viewportHeight: 720,
+      panels: {
+        hud: { visible: true, mode: 'expanded', width: 356, height: 420, dock: 'bottom-right', manualPos: null },
+        copyMonitor: { visible: true, mode: 'expanded', width: 680, height: 320, manualPos: null },
+      },
+    });
+    assert.equal(narrow.placements.hud.stacked, true);
+    assert.equal(narrow.placements.copyMonitor.stacked, true);
+    const hR = { x: narrow.placements.hud.x, y: narrow.placements.hud.y, width: narrow.placements.hud.maxWidth, height: narrow.placements.hud.maxHeight };
+    const cR = { x: narrow.placements.copyMonitor.x, y: narrow.placements.copyMonitor.y, width: narrow.placements.copyMonitor.maxWidth, height: narrow.placements.copyMonitor.maxHeight };
+    assert.equal(lm.rectsOverlap(hR, cR), false);
+
+    // Manually dragged panel saved at 1920x1080 is strictly clamped when resized down to 1280x720
+    const shrunk = lm.computeResponsiveLayout({
+      viewportWidth: 1280,
+      viewportHeight: 720,
+      panels: {
+        hud: { visible: true, mode: 'expanded', width: 356, height: 420, manualPos: { x: 1500, y: 600 } },
+      },
+    });
+    assert.ok(shrunk.placements.hud.x + 356 <= 1280);
+    assert.ok(shrunk.placements.hud.y + 420 <= 720);
+  });
+
+  it('imports layout-coordinator cleanly in Node and maintains 6-locale i18n parity for new layout controls', async () => {
+    const coord = await import('../src/content/layout-coordinator.js');
+    assert.equal(typeof coord.createLayoutCoordinator, 'function');
+    assert.equal(typeof coord.requestLayoutReflow, 'function');
+    assert.equal(typeof coord.shouldKeepStablePanelAnchor, 'function');
+    assert.equal(typeof coord.triggerCollapseAll, 'function');
+    assert.equal(typeof coord.triggerResetLayout, 'function');
+
+    const keys = ['hud.collapseAll', 'hud.collapsedAllToast', 'hud.resetLayout', 'hud.layoutResetToast'];
+    for (const loc of i18n.SUPPORTED_LOCALES) {
+      for (const k of keys) {
+        const val = i18n.MESSAGES[loc]?.[k];
+        assert.ok(typeof val === 'string' && val.trim().length > 0, `Missing ${k} for ${loc}`);
+      }
+    }
+  });
+
+  it('does not chase Copy Monitor top/maxHeight when only content height changes', async () => {
+    const coord = await import('../src/content/layout-coordinator.js');
+    const anchored = { x: 72, y: 420, maxWidth: 680, maxHeight: 640 };
+    const tallerContent = { x: 72, y: 280, maxWidth: 680, maxHeight: 640 };
+    const shorterContent = { x: 73, y: 510, maxWidth: 688, maxHeight: 648 };
+    assert.equal(coord.shouldKeepStablePanelAnchor(anchored, tallerContent), true);
+    assert.equal(coord.shouldKeepStablePanelAnchor(anchored, shorterContent), true);
+    assert.equal(coord.shouldKeepStablePanelAnchor(anchored, tallerContent, { viewportChanged: true }), false);
+    assert.equal(coord.shouldKeepStablePanelAnchor(anchored, tallerContent, { modeChanged: true }), false);
+    assert.equal(coord.shouldKeepStablePanelAnchor(null, tallerContent), false);
+    assert.equal(coord.shouldKeepStablePanelAnchor(anchored, { ...tallerContent, manual: true }), false);
+    assert.equal(coord.shouldKeepStablePanelAnchor(anchored, { x: 420, y: 420, maxWidth: 680, maxHeight: 640 }), false);
+
+    const manual = { x: 100, y: 200, maxWidth: 680, maxHeight: 500, manual: true };
+    assert.equal(coord.shouldKeepStablePanelAnchor(manual, { ...manual }), true);
+    assert.equal(coord.shouldKeepStablePanelAnchor(manual, { ...manual, y: 160 }), false);
+
+    assert.equal(copyMonitorMod.copyMonitorLayoutSignature({ mode: 'mini', visualMode: 'island' }), 'mini|auto');
+    assert.equal(copyMonitorMod.copyMonitorLayoutSignature({ mode: 'mini', visualMode: 'preview' }), 'mini|auto');
+    assert.equal(copyMonitorMod.copyMonitorLayoutSignature({ mode: 'expanded', visualMode: 'pinned' }), 'expanded|auto');
+    assert.equal(
+      copyMonitorMod.copyMonitorLayoutSignature({ mode: 'expanded', visualMode: 'pinned', hasManualPosition: true }),
+      'expanded|manual',
+    );
+  });
+});
+
+// ====================================================================== Fail-Closed Master-Account Lock Regression Suite
+describe('fail-closed master-lock: SW restart, reload race, tab close, mismatch, disconnect & stale-storage protection', () => {
+  function makeMemoryStorage(initial = {}) {
+    const store = { ...initial };
+    return {
+      store,
+      async get(keys) {
+        const list = Array.isArray(keys) ? keys : typeof keys === 'string' ? [keys] : Object.keys(store);
+        const out = {};
+        for (const k of list) {
+          if (k in store) out[k] = JSON.parse(JSON.stringify(store[k]));
+        }
+        return out;
+      },
+      async set(obj) {
+        for (const [k, v] of Object.entries(obj)) {
+          store[k] = JSON.parse(JSON.stringify(v));
+        }
+      },
+    };
+  }
+
+  it('SW restart (sleep/wake): restores persisted Master from chrome.storage.local and NEVER lets follower heartbeats hijack Master', async () => {
+    const ml = await import('../src/shared/master-lock.js');
+    const bg = await import('../src/background.js');
+    const area = makeMemoryStorage();
+    let nowMs = 1_700_000_000_000;
+
+    // 1. Before SW sleep: user explicitly confirms Master acct-master-A on tab 101
+    const swBeforeSleep = ml.createMasterLockService({ area, now: () => nowMs });
+    const confirmed = await bg.handleMasterLockMessage(
+      { type: constants.MSG.masterLockConfirm, masterAccountId: 'acct-master-A' },
+      101,
+      swBeforeSleep,
+    );
+    assert.equal(confirmed.ok, true);
+    assert.equal(confirmed.state.masterAccountId, 'acct-master-A');
+    assert.equal(confirmed.state.masterTabId, 101);
+    assert.equal(confirmed.state.armed, true);
+
+    // 2. Simulate MV3 SW sleep + cold wake (brand-new service instance, zero in-memory state!)
+    nowMs += 60_000;
+    const swAfterWake = ml.createMasterLockService({ area, now: () => nowMs });
+
+    // Follower tab 202 sends the very first heartbeat/registration after SW wakes up
+    const followerReg = await bg.handleMasterLockMessage(
+      { type: constants.MSG.masterLockRegister, accountId: 'acct-follower-1' },
+      202,
+      swAfterWake,
+    );
+    assert.equal(followerReg.ok, true);
+    assert.equal(followerReg.disarmed, false);
+    assert.equal(followerReg.state.masterAccountId, 'acct-master-A', 'Follower heartbeat MUST NEVER hijack masterAccountId');
+    assert.equal(followerReg.state.masterTabId, 101, 'Follower heartbeat MUST NEVER hijack masterTabId');
+    assert.equal(followerReg.state.armed, true);
+    assert.equal(followerReg.state.tabRegistry['202'].accountId, 'acct-follower-1');
+
+    // Permission check: follower tab 202 is rejected, master tab 101 with acct-master-A is allowed
+    const followerPerm = ml.evaluateMasterCopyPermission(followerReg.state, {
+      configuredMasterId: 'acct-master-A',
+      eventAccountId: 'acct-follower-1',
+      tabId: 202,
+    });
+    assert.equal(followerPerm.allowed, false);
+    assert.equal(followerPerm.reason, 'non_master_account');
+
+    const masterPerm = ml.evaluateMasterCopyPermission(followerReg.state, {
+      configuredMasterId: 'acct-master-A',
+      eventAccountId: 'acct-master-A',
+      tabId: 101,
+    });
+    assert.equal(masterPerm.allowed, true);
+  });
+
+  it('Master tab reload & DOM-hydration race: ignores partial/loading scrapes and preserves Master on valid resolution', async () => {
+    const ml = await import('../src/shared/master-lock.js');
+    const accountLockMod = await import('../src/content/account-lock.js');
+    const area = makeMemoryStorage();
+    const svc = ml.createMasterLockService({ area });
+
+    await svc.confirmMaster({ masterAccountId: 'acct-master-A', tabId: 101 });
+
+    // During page reload, partial/loading/placeholder values MUST be ignored (no disarm, no mutation)
+    for (const bad of ['', '   ', 'master', 'loading', 'Loading...', 'null', 'undefined', '—', '-', 'pending', 'syncing', 'acct with spaces']) {
+      assert.equal(ml.isValidCanonicalAccountId(bad), false, `Should reject invalid sentinel: ${JSON.stringify(bad)}`);
+      const reg = await svc.registerTab({ tabId: 101, accountId: bad });
+      assert.equal(reg.ignored, true);
+      assert.equal(reg.disarmed, false);
+      assert.equal(reg.state.masterAccountId, 'acct-master-A');
+      assert.equal(reg.state.masterTabId, 101);
+      assert.equal(reg.state.armed, true);
+    }
+
+    // readVestActiveAccountFromStorage also rejects loading sentinels and supports sessionOnly isolation
+    const fakeSession = {
+      length: 1,
+      key: () => 'vest-active-account:main',
+      getItem: () => '"loading"',
+    };
+    const fakeLocal = {
+      length: 1,
+      key: () => 'vest-active-account:main',
+      getItem: () => '"acct-other-tab"',
+    };
+    assert.equal(
+      accountLockMod.readVestActiveAccountFromStorage(fakeSession, fakeLocal, { sessionOnly: true }),
+      null,
+      'sessionOnly MUST ignore loading sentinel and NOT bleed another tab localStorage',
+    );
+
+    // account-lock.js source MUST NOT contain the unsafe raw[0] fallback on reload
+    const alSrc = readFileSync(join(ROOT, 'src/content/account-lock.js'), 'utf8');
+    assert.doesNotMatch(alSrc, /const\s+first\s*=\s*raw\[0\]/, 'account-lock.js must never guess raw[0] on reload');
+
+    // Once valid canonical master account resolves after reload -> remains locked & armed
+    const afterReload = await svc.registerTab({ tabId: 101, accountId: 'acct-master-A' });
+    assert.equal(afterReload.ignored, false);
+    assert.equal(afterReload.disarmed, false);
+    assert.equal(afterReload.state.masterAccountId, 'acct-master-A');
+    assert.equal(afterReload.state.masterTabId, 101);
+    assert.equal(afterReload.state.armed, true);
+  });
+
+  it('Master tab closed with active followers: immediately disarms fail-closed, preserves Master, NEVER promotes a follower', async () => {
+    const ml = await import('../src/shared/master-lock.js');
+    const copierMod = await import('../src/content/trade-copier.js');
+    const area = makeMemoryStorage();
+    const svc = ml.createMasterLockService({ area });
+
+    await svc.confirmMaster({ masterAccountId: 'acct-master-A', tabId: 101 });
+    await svc.registerTab({ tabId: 202, accountId: 'acct-follower-1' });
+    await svc.registerTab({ tabId: 303, accountId: 'acct-follower-2' });
+
+    // Closing a follower tab does NOT disarm Master
+    const fClose = await svc.onTabRemoved(303);
+    assert.equal(fClose.disarmed, false);
+    assert.equal(fClose.state.armed, true);
+    assert.equal(fClose.state.masterAccountId, 'acct-master-A');
+
+    // Closing the Master tab (101) while follower 202 is still open -> FAIL-CLOSED DISARM!
+    const mClose = await svc.onTabRemoved(101);
+    assert.equal(mClose.disarmed, true);
+    assert.equal(mClose.state.armed, false);
+    assert.equal(mClose.state.masterTabId, null);
+    assert.equal(mClose.state.disarmedReason, ml.MASTER_DISARM_REASONS.TAB_CLOSED);
+    assert.equal(mClose.state.masterAccountId, 'acct-master-A', 'Master ID preserved — NEVER promotes follower 202');
+
+    // TradeCopierEngine refuses copying while disarmed
+    const simAdapter = copierMod.createSimulatedOrderAdapter();
+    const engine = new copierMod.TradeCopierEngine({
+      adapter: simAdapter,
+      config: {
+        masterAccountId: 'acct-master-A',
+        followers: [{ accountId: 'acct-follower-1', enabled: true, sizingMode: 'multiplier', multiplier: 1 }],
+        liveExecution: true,
+        masterLockDisarmed: !mClose.state.armed,
+        masterLockReason: mClose.state.disarmedReason,
+      },
+    });
+    const res = await engine.onMasterEvent({
+      id: 'ord-after-close',
+      accountId: 'acct-master-A',
+      symbol: 'BTC-PERP',
+      side: 'long',
+      qty: 1,
+    });
+    assert.equal(res[0].status, 'master_lock_disarmed');
+    assert.equal(res[0].reason, 'master_tab_closed');
+    assert.equal(simAdapter.calls.length, 0, 'ZERO follower orders placed while disarmed');
+
+    // Explicit re-confirm by user re-arms Master on new tab 404
+    const reconfirmed = await svc.confirmMaster({ masterAccountId: 'acct-master-A', tabId: 404 });
+    assert.equal(reconfirmed.ok, true);
+    assert.equal(reconfirmed.state.armed, true);
+    assert.equal(reconfirmed.state.masterTabId, 404);
+    assert.equal(reconfirmed.state.disarmedReason, null);
+  });
+
+  it('Account mismatch on Master tab (reload/switch to different account): immediately disarms fail-closed and NEVER silently switches Master', async () => {
+    const ml = await import('../src/shared/master-lock.js');
+    const area = makeMemoryStorage();
+    const svc = ml.createMasterLockService({ area });
+
+    await svc.confirmMaster({ masterAccountId: 'acct-master-A', tabId: 101 });
+
+    // Master tab 101 reloads onto a different account (acct-follower-2)
+    const mismatch = await svc.registerTab({ tabId: 101, accountId: 'acct-follower-2' });
+    assert.equal(mismatch.disarmed, true);
+    assert.equal(mismatch.reason, ml.MASTER_DISARM_REASONS.ACCOUNT_MISMATCH);
+    assert.equal(mismatch.state.armed, false);
+    assert.equal(mismatch.state.masterAccountId, 'acct-master-A', 'MUST NEVER silently switch Master to acct-follower-2');
+    assert.equal(mismatch.state.mismatchAccountId, 'acct-follower-2');
+    assert.equal(mismatch.state.masterTabId, null);
+
+    // evaluateMasterCopyPermission blocks BOTH acct-follower-2 AND acct-master-A until re-confirmed
+    assert.equal(
+      ml.evaluateMasterCopyPermission(mismatch.state, {
+        configuredMasterId: 'acct-master-A',
+        eventAccountId: 'acct-follower-2',
+        tabId: 101,
+      }).allowed,
+      false,
+    );
+    assert.equal(
+      ml.evaluateMasterCopyPermission(mismatch.state, {
+        configuredMasterId: 'acct-master-A',
+        eventAccountId: 'acct-master-A',
+        tabId: 101,
+      }).allowed,
+      false,
+    );
+  });
+
+  it('Disconnect / Master missing from active accounts / stale-snapshot saveSettings & Load Accounts NEVER overwrite Master', async () => {
+    const ml = await import('../src/shared/master-lock.js');
+    const area = makeMemoryStorage({
+      copier: {
+        masterAccountId: 'acct-master-A',
+        masterEquity: 50000,
+        followers: [{ accountId: 'acct-follower-1', enabled: true, sizingMode: 'multiplier', multiplier: 1 }],
+        liveExecution: true,
+      },
+    });
+
+    // 1. Stale tab/popup calling buildExecutionModePatch with outdated/default masterAccountId='master' or 'acct-old'
+    const stalePopupSettings = {
+      ...settingsMod.DEFAULT_SETTINGS,
+      copier: { ...settingsMod.DEFAULT_COPIER, masterAccountId: 'acct-old-stale' },
+    };
+    await settingsMod.saveSettings(settingsMod.buildExecutionModePatch(stalePopupSettings, false), area);
+    assert.equal(area.store.copier.masterAccountId, 'acct-master-A', 'Stale execution-mode toggle MUST preserve persisted Master');
+    assert.equal(area.store.copier.liveExecution, false);
+    assert.equal('_preserveExistingMaster' in area.store.copier, false, 'Internal marker stripped before persisting');
+
+    // 2. Default placeholder 'master' or empty '' can NEVER downgrade a persisted canonical Master
+    await settingsMod.saveSettings({ copier: { masterAccountId: 'master', killSwitch: true } }, area);
+    assert.equal(area.store.copier.masterAccountId, 'acct-master-A');
+    assert.equal(area.store.copier.killSwitch, true);
+
+    // 3. buildSyncedCopierAccountsPatch preserves already-configured Master even when activeAccountId differs or Master is missing
+    const accountsFixture = {
+      accounts: [
+        { id: 'acct-follower-1', attempt_index: 0, initial_capital: '10000' },
+        { id: 'acct-master-A', attempt_index: 1, initial_capital: '50000' },
+      ],
+    };
+    const syncedKeep = vestLiveAdapter.buildSyncedCopierAccountsPatch(accountsFixture, {
+      activeAccountId: 'acct-follower-1',
+      currentCopier: { masterAccountId: 'acct-master-A', followers: [] },
+    });
+    assert.equal(syncedKeep.masterAccountId, 'acct-master-A', 'Load Accounts MUST NOT overwrite existing Master with activeAccountId');
+    assert.equal(syncedKeep.masterPreserved, true);
+    assert.equal(syncedKeep.masterMissing, false);
+
+    const syncedMissing = vestLiveAdapter.buildSyncedCopierAccountsPatch(
+      { accounts: [{ id: 'acct-follower-1', attempt_index: 0, initial_capital: '10000' }] },
+      { activeAccountId: 'acct-follower-1', currentCopier: { masterAccountId: 'acct-master-A', followers: [] } },
+    );
+    assert.equal(syncedMissing.masterAccountId, 'acct-master-A', 'Missing Master MUST NOT fallback to valid[0]');
+    assert.equal(syncedMissing.masterMissing, true);
+
+    // 4. verifyMasterPresenceInAccounts disarms fail-closed when locked Master disappears from active Vest accounts
+    const lockArmed = ml.confirmMasterLock(null, { masterAccountId: 'acct-master-A', tabId: 101 }).state;
+    const presence = ml.verifyMasterPresenceInAccounts(lockArmed, [{ accountId: 'acct-follower-1' }]);
+    assert.equal(presence.missing, true);
+    assert.equal(presence.state.armed, false);
+    assert.equal(presence.state.disarmedReason, ml.MASTER_DISARM_REASONS.MISSING_FROM_ACCOUNTS);
+    assert.equal(presence.state.masterAccountId, 'acct-master-A');
+
+    // 5. normalizeVestAccountsAndPositions with strictMasterLock:true NEVER promotes accounts[0] when Master is missing
+    const rows = vestLiveAdapter.normalizeVestAccountsAndPositions(
+      { accounts: [{ id: 'acct-follower-1' }, { id: 'acct-follower-2' }] },
+      { positions: [] },
+      { masterAccountId: 'master', strictMasterLock: true, followers: [] },
+      { activeAccountId: '' },
+    );
+    assert.ok(rows.every((r) => r.role === 'follower'), 'strictMasterLock MUST NEVER promote accounts[0] to Master');
+
+    // 6. 6-locale i18n parity for all Master-Lock warning keys & zero extra manifest permissions
+    const mlKeys = [
+      'cm.masterLock.disarmedTitle',
+      'cm.masterLock.reason.master_tab_closed',
+      'cm.masterLock.reason.master_account_mismatch',
+      'cm.masterLock.reason.master_disconnected',
+      'cm.masterLock.reason.master_missing_from_accounts',
+      'cm.masterLock.reconfirmBtn',
+      'cm.masterLock.confirmedToast',
+      'cm.masterLock.blockedToast',
+    ];
+    for (const loc of i18n.SUPPORTED_LOCALES) {
+      for (const k of mlKeys) {
+        const val = i18n.MESSAGES[loc]?.[k];
+        assert.ok(typeof val === 'string' && val.trim().length > 0, `Missing ${k} for ${loc}`);
+      }
+    }
+  });
+});
+
+await import('./sync-speed-resume-cases.mjs');

@@ -11,7 +11,7 @@ import {
   ZERO_OBSTRUCTION_LAYOUT,
 } from '../shared/constants.js';
 import { t, SUPPORTED_LOCALES, LOCALE_LABELS, normalizeLocale } from '../shared/i18n.js';
-import { calcRiskMetrics, calcQtyFromRisk, getSizeDecimals, getPriceDecimals } from '../shared/risk-math.js';
+import { calcRiskMetrics, calcQtyFromRisk, calcRiskBudgetUsd, getSizeDecimals, getPriceDecimals } from '../shared/risk-math.js';
 import { fmtUsd, fmtNum, fmtPct, fmtQty, parseNumber } from '../shared/format.js';
 import {
   DISPLAY_CURRENCIES,
@@ -53,6 +53,7 @@ import {
   buildOfficialFavoritesPatch,
 } from '../shared/watchlist-presets.js';
 import { h, setNativeValue, debounce, showToast, showSnapGhost, hideSnapGhost } from './dom-utils.js';
+import { requestLayoutReflow, triggerCollapseAll, triggerResetLayout } from './layout-coordinator.js';
 import { findOrderInputs, detectSymbolFromPage } from './page-readers.js';
 import {
   buildAutoBeTab,
@@ -83,6 +84,7 @@ const FIELDS = [
   ['qty', 'qty', 'risk.qty'],
 ];
 const PRESETS = [50, 100, 200];
+const PCT_PRESETS = [0.5, 1, 2];
 const DRAG_THRESHOLD_PX = 4;
 
 const THEME_SWATCHES = Object.freeze({
@@ -95,14 +97,16 @@ const THEME_SWATCHES = Object.freeze({
 });
 
 /**
- * Pure zero-obstruction default dock coordinates for the compact Floating Capsule (unit-testable in Node).
- * Docks in Vest's empty top header dead-space (top: 10px, left: 572px, height: 32px) on desktop >= 1200px,
- * and gracefully falls back to bottom: 14px, right: 16px on narrow screens.
+ * Pure zero-obstruction default dock for the collapsed Settings/HUD edge tab (unit-testable in Node).
+ * Flush to the left viewport edge (`left: 0`, `bottom: 120`) on every width so it never covers
+ * Vest's mid-left Feedback tab or the header Copy Monitor pill.
  */
 export function getCapsuleDefaultDock(viewportWidth = 1440) {
   const isDesktop = typeof viewportWidth === 'number' && viewportWidth >= ZERO_OBSTRUCTION_LAYOUT.desktopMinWidth;
   return isDesktop ? ZERO_OBSTRUCTION_LAYOUT.capsule.desktop : ZERO_OBSTRUCTION_LAYOUT.capsule.narrow;
 }
+
+export { getDefaultCapsuleLayout } from '../shared/layout-manager.js';
 
 /**
  * Determine whether the HUD shell renders as 'expanded', compact persistent 'capsule', or 'hidden'.
@@ -199,28 +203,46 @@ export function createHud({
   const loc = () => ctx.settings.locale;
   const tr = (k, v) => t(loc(), k, v);
 
+  let lastCapsuleUpdateSig = '';
+
   function updateCapsuleBadge() {
     if (capsuleRiskEl) {
-      capsuleRiskEl.textContent = state.lastRiskBadge;
+      if (capsuleRiskEl.textContent !== state.lastRiskBadge) {
+        capsuleRiskEl.textContent = state.lastRiskBadge;
+      }
       capsuleRiskEl.classList.toggle('vpt-neg', state.lastRiskNeg);
     }
     if (capsuleUpdateEl) {
       const showUpdate = shouldShowUpdateBanner(ctx.settings, ctx.updateState);
-      capsuleUpdateEl.textContent = '';
-      capsuleUpdateEl.classList.toggle('vpt-capsule-update-active', showUpdate);
-      if (showUpdate) {
-        const badgeText = tr('update.badge', { version: ctx.updateState.latestTag });
-        capsuleUpdateEl.title = tr('update.available', { version: ctx.updateState.latestTag });
-        capsuleUpdateEl.append(
-          h('span', { class: 'vpt-capsule-update-dot', 'aria-hidden': 'true' }),
-          h('span', { class: 'vpt-capsule-update-text' }, badgeText),
-        );
-      } else {
-        capsuleUpdateEl.removeAttribute?.('title');
+      const badgeText = showUpdate ? tr('update.badge', { version: ctx.updateState.latestTag }) : '';
+      const badgeTitle = showUpdate ? tr('update.available', { version: ctx.updateState.latestTag }) : '';
+      const nextSig = `${showUpdate ? 1 : 0}|${badgeText}|${badgeTitle}`;
+      if (nextSig !== lastCapsuleUpdateSig || (showUpdate && !capsuleUpdateEl.childNodes.length)) {
+        lastCapsuleUpdateSig = nextSig;
+        capsuleUpdateEl.classList.toggle('vpt-capsule-update-active', showUpdate);
+        if (showUpdate) {
+          let dot = capsuleUpdateEl.querySelector?.('.vpt-capsule-update-dot');
+          let txt = capsuleUpdateEl.querySelector?.('.vpt-capsule-update-text');
+          if (!dot || !txt) {
+            capsuleUpdateEl.textContent = '';
+            dot = h('span', { class: 'vpt-capsule-update-dot', 'aria-hidden': 'true' });
+            txt = h('span', { class: 'vpt-capsule-update-text' }, badgeText);
+            capsuleUpdateEl.append(dot, txt);
+          } else if (txt.textContent !== badgeText) {
+            txt.textContent = badgeText;
+          }
+          if (capsuleUpdateEl.title !== badgeTitle) capsuleUpdateEl.title = badgeTitle;
+        } else {
+          if (capsuleUpdateEl.childNodes.length) capsuleUpdateEl.textContent = '';
+          capsuleUpdateEl.removeAttribute?.('title');
+        }
       }
     }
     if (capsuleDetachBtn) {
-      capsuleDetachBtn.style.display = dockState.linked ? 'inline-flex' : 'none';
+      const nextDisplay = dockState.linked ? 'inline-flex' : 'none';
+      if (capsuleDetachBtn.style.display !== nextDisplay) {
+        capsuleDetachBtn.style.display = nextDisplay;
+      }
     }
   }
 
@@ -457,6 +479,7 @@ export function createHud({
     handleEl.addEventListener('pointermove', onPointerMove);
     handleEl.addEventListener('pointerup', finish);
     handleEl.addEventListener('pointercancel', finish);
+    handleEl.addEventListener('lostpointercapture', finish);
   }
 
   // ------------------------------------------------------------------ risk tab
@@ -513,9 +536,26 @@ export function createHud({
 
     // reverse calculator
     const riskInput = h('input', { class: 'vpt-input', type: 'text', inputmode: 'decimal', value: state.riskUsd });
-    const presetBtns = PRESETS.map((p) =>
-      h('button', { type: 'button', class: 'vpt-chip', onClick: () => { state.riskUsd = String(p); riskInput.value = String(p); compute(); } }, `$${p}`),
-    );
+    const presetBtns = [
+      ...PRESETS.map((p) =>
+        h('button', { type: 'button', class: 'vpt-chip', onClick: () => { state.riskUsd = String(p); riskInput.value = String(p); compute(); } }, `$${p}`),
+      ),
+      ...PCT_PRESETS.map((pct) =>
+        h('button', {
+          type: 'button',
+          class: 'vpt-chip',
+          onClick: () => {
+            const usd = calcRiskBudgetUsd({ accountBalance: ctx.settings?.accountBalance, riskPct: pct });
+            if (usd > 0) {
+              const formatted = String(Number(usd.toFixed(2)));
+              state.riskUsd = formatted;
+              riskInput.value = formatted;
+              compute();
+            }
+          },
+        }, `${pct}%`),
+      ),
+    ];
     riskInput.addEventListener('input', () => { state.riskUsd = riskInput.value; compute(); });
     const feesBox = h('input', { type: 'checkbox' });
     feesBox.checked = state.includeFees;
@@ -559,6 +599,14 @@ export function createHud({
       setStatus(tr('risk.filled', { qty: text }));
     }
 
+    let lastSlRiskSig = '';
+    let lastWarnSig = '';
+    let lastQtyRiskSig = '';
+
+    function setOutText(el, val) {
+      if (el.textContent !== val) el.textContent = val;
+    }
+
     function compute() {
       const spec = getSymbolSpec(state.symbol);
       const entry = parseNumber(state.vals.entry);
@@ -571,19 +619,24 @@ export function createHud({
 
       const m = calcRiskMetrics({ entryPrice: entry, stopPrice: stop, takeProfitPrice: tp, qty, side: sideArg, symbolSpec: spec, isFunded: settings.isFunded, accountBalance: settings.accountBalance });
       const dash = '—';
-      out.perPoint.textContent = m.dollarPerPoint ? `${fmtUsd(m.dollarPerPoint, { decimals: m.dollarPerPoint < 0.01 ? 4 : 2 })} / pt` : dash;
-      out.slRisk.textContent = m.totalRiskUsd !== null ? `${fmtUsd(-m.totalRiskUsd)}${m.riskPct !== null ? ` (${fmtPct(m.riskPct)} ${tr('risk.ofBalance')})` : ''}` : dash;
-      if (m.totalRiskUsd !== null) {
-        const refRisk = formatRefCurrency(m.totalRiskUsd, settings.displayCurrency, settings.customFxRates);
+      setOutText(out.perPoint, m.dollarPerPoint ? `${fmtUsd(m.dollarPerPoint, { decimals: m.dollarPerPoint < 0.01 ? 4 : 2 })} / pt` : dash);
+
+      const slRiskBase = m.totalRiskUsd !== null ? `${fmtUsd(-m.totalRiskUsd)}${m.riskPct !== null ? ` (${fmtPct(m.riskPct)} ${tr('risk.ofBalance')})` : ''}` : dash;
+      const refRisk = m.totalRiskUsd !== null ? formatRefCurrency(m.totalRiskUsd, settings.displayCurrency, settings.customFxRates) : '';
+      const slRiskSig = `${slRiskBase}|${refRisk || ''}`;
+      if (slRiskSig !== lastSlRiskSig) {
+        lastSlRiskSig = slRiskSig;
+        out.slRisk.textContent = slRiskBase;
         if (refRisk) {
           out.slRisk.append(' ', h('span', { class: 'vpt-ref-ccy' }, `(${refRisk})`));
         }
       }
-      out.margin.textContent = m.requiredMarginUsd !== null ? `${fmtUsd(m.requiredMarginUsd)} · ${fmtNum(m.leverageUsed, 1)}x` : dash;
-      out.fees.textContent = m.estFeesUsd !== null ? fmtUsd(m.estFeesUsd) : dash;
-      out.rr.textContent = m.rrRatio !== null ? `1 : ${fmtNum(m.rrRatio, 2)}` : dash;
-      out.reward.textContent = m.rewardUsd !== null ? fmtUsd(m.rewardUsd, { sign: true }) : dash;
-      out.liq.textContent = m.approxLiqPrice !== null ? fmtNum(m.approxLiqPrice, pd) : dash;
+
+      setOutText(out.margin, m.requiredMarginUsd !== null ? `${fmtUsd(m.requiredMarginUsd)} · ${fmtNum(m.leverageUsed, 1)}x` : dash);
+      setOutText(out.fees, m.estFeesUsd !== null ? fmtUsd(m.estFeesUsd) : dash);
+      setOutText(out.rr, m.rrRatio !== null ? `1 : ${fmtNum(m.rrRatio, 2)}` : dash);
+      setOutText(out.reward, m.rewardUsd !== null ? fmtUsd(m.rewardUsd, { sign: true }) : dash);
+      setOutText(out.liq, m.approxLiqPrice !== null ? fmtNum(m.approxLiqPrice, pd) : dash);
       out.slRisk.classList.toggle('vpt-neg', m.totalRiskUsd !== null);
       out.reward.classList.toggle('vpt-pos', m.rewardUsd !== null);
 
@@ -597,33 +650,56 @@ export function createHud({
       }
       updateCapsuleBadge();
 
-      warnEl.textContent = '';
       const sideLabel = m.side ? tr(`risk.side.${m.side}`) : '';
-      if (!(qty > 0) || !(entry > 0) || !(stop > 0)) warnEl.append(h('li', { class: 'vpt-warn-info' }, tr('risk.noData')));
+      const warnItems = [];
+      if (!(qty > 0) || !(entry > 0) || !(stop > 0)) warnItems.push({ cls: 'vpt-warn-info', text: tr('risk.noData') });
       for (const w of m.warnings) {
-        if (w === 'stop_wrong_side') warnEl.append(h('li', {}, tr('risk.warn.stopSide', { side: sideLabel })));
-        else if (w === 'tp_wrong_side') warnEl.append(h('li', {}, tr('risk.warn.tpSide', { side: sideLabel })));
-        else if (w === 'no_margin_spec') warnEl.append(h('li', {}, tr('risk.warn.noSpec')));
-        else if (w === 'no_fee_spec' && spec) warnEl.append(h('li', {}, tr('risk.warn.feesUnknown')));
+        if (w === 'stop_wrong_side') warnItems.push({ cls: '', text: tr('risk.warn.stopSide', { side: sideLabel }) });
+        else if (w === 'tp_wrong_side') warnItems.push({ cls: '', text: tr('risk.warn.tpSide', { side: sideLabel }) });
+        else if (w === 'no_margin_spec') warnItems.push({ cls: '', text: tr('risk.warn.noSpec') });
+        else if (w === 'no_fee_spec' && spec) warnItems.push({ cls: '', text: tr('risk.warn.feesUnknown') });
+      }
+      const warnSig = warnItems.map((item) => `${item.cls}:${item.text}`).join('|');
+      if (warnSig !== lastWarnSig) {
+        lastWarnSig = warnSig;
+        warnEl.textContent = '';
+        for (const item of warnItems) {
+          warnEl.append(h('li', item.cls ? { class: item.cls } : {}, item.text));
+        }
       }
 
       // reverse calculator
       calculatedQty = calcQtyFromRisk({ entryPrice: entry, stopPrice: stop, maxRiskUsd: parseNumber(state.riskUsd), symbolSpec: spec, includeFees: state.includeFees });
-      qtyOut.textContent = calculatedQty > 0 ? qtyText(calculatedQty, spec) : dash;
+      setOutText(qtyOut, calculatedQty > 0 ? qtyText(calculatedQty, spec) : dash);
       if (calculatedQty > 0) {
         const back = calcRiskMetrics({ entryPrice: entry, stopPrice: stop, qty: calculatedQty, symbolSpec: spec, isFunded: settings.isFunded, accountBalance: settings.accountBalance });
         const risk = state.includeFees ? back.totalRiskUsd : back.grossRiskUsd;
-        qtyRisk.textContent = `≈ ${fmtUsd(-risk)} · ${fmtUsd(calculatedQty, { decimals: calculatedQty < 0.01 ? 4 : 2 })} / pt`;
+        const qtyRiskBase = `≈ ${fmtUsd(-risk)} · ${fmtUsd(calculatedQty, { decimals: calculatedQty < 0.01 ? 4 : 2 })} / pt`;
         const refBackRisk = formatRefCurrency(risk, settings.displayCurrency, settings.customFxRates);
-        if (refBackRisk) {
-          qtyRisk.append(' ', h('span', { class: 'vpt-ref-ccy' }, `(${refBackRisk})`));
+        const qtyRiskSig = `${qtyRiskBase}|${refBackRisk || ''}`;
+        if (qtyRiskSig !== lastQtyRiskSig) {
+          lastQtyRiskSig = qtyRiskSig;
+          qtyRisk.textContent = qtyRiskBase;
+          if (refBackRisk) {
+            qtyRisk.append(' ', h('span', { class: 'vpt-ref-ccy' }, `(${refBackRisk})`));
+          }
         }
-      } else {
+      } else if (lastQtyRiskSig !== '') {
+        lastQtyRiskSig = '';
         qtyRisk.textContent = '';
       }
       useBtn.disabled = !(calculatedQty > 0);
       fillBtn.disabled = !(calculatedQty > 0);
-      presetBtns.forEach((b, i) => b.classList.toggle('vpt-chip-on', parseNumber(state.riskUsd) === PRESETS[i]));
+      const currentRiskNum = parseNumber(state.riskUsd);
+      presetBtns.forEach((b, i) => {
+        if (i < PRESETS.length) {
+          b.classList.toggle('vpt-chip-on', currentRiskNum === PRESETS[i]);
+        } else {
+          const pct = PCT_PRESETS[i - PRESETS.length];
+          const expected = calcRiskBudgetUsd({ accountBalance: settings?.accountBalance, riskPct: pct });
+          b.classList.toggle('vpt-chip-on', expected > 0 && Math.abs(currentRiskNum - expected) < 0.01);
+        }
+      });
     }
 
     function refreshSymbolOptions() {
@@ -1529,6 +1605,7 @@ export function createHud({
       root.style.display = '';
       if (localPosition) applyPosition(localPosition);
       saveSettings({ hudVisible: true, hudCollapsed: false });
+      requestLayoutReflow('hud-expand');
       if (activeTab === 'risk') riskApi?.sync();
       if (activeTab === 'watchlist') watchlistApi?.sync();
       if (activeTab === 'workspaces') workspacesApi?.sync();
@@ -1541,6 +1618,7 @@ export function createHud({
     root.style.display = nextState.visible ? '' : 'none';
     if (localPosition) applyPosition(localPosition);
     saveSettings({ hudCollapsed: true });
+    requestLayoutReflow('hud-collapse');
   }
 
   function build() {
@@ -1686,12 +1764,42 @@ export function createHud({
     );
 
     // Expanded panel header (also draggable)
+    const collapseAllBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'vpt-icon-btn',
+        title: tr('hud.collapseAll'),
+        'aria-label': tr('hud.collapseAll'),
+        onClick: () => triggerCollapseAll(),
+      },
+      '⊟',
+    );
+    const resetLayoutBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'vpt-icon-btn',
+        title: tr('hud.resetLayout'),
+        'aria-label': tr('hud.resetLayout'),
+        onClick: () => {
+          localPosition = null;
+          dockState = writeMagneticDockState({ zone: null, linked: false, order: 'hud-left' });
+          updateCapsuleBadge();
+          emitDockSync({ type: 'unlink', linked: false });
+          applyPosition(null);
+          triggerResetLayout();
+        },
+      },
+      '↺',
+    );
     const collapseBtn = h(
       'button',
       {
         type: 'button',
         class: 'vpt-icon-btn',
         title: tr('hud.collapse'),
+        'aria-label': tr('hud.collapse'),
         onClick: () => setCollapsed(true),
       },
       '–',
@@ -1702,12 +1810,14 @@ export function createHud({
         type: 'button',
         class: 'vpt-icon-btn',
         title: tr('hud.dock'),
+        'aria-label': tr('hud.dock'),
         onClick: () => {
           localPosition = null;
           applyPosition(null);
           const next = DOCK_POSITIONS[(DOCK_POSITIONS.indexOf(root.dataset.dock) + 1) % DOCK_POSITIONS.length];
           root.dataset.dock = next;
           saveSettings({ hudDock: next, hudPosition: null });
+          requestLayoutReflow('hud-dock');
         },
       },
       '⤢',
@@ -1719,6 +1829,7 @@ export function createHud({
         type: 'button',
         class: 'vpt-icon-btn',
         title: tr('hud.hide'),
+        'aria-label': tr('hud.hide'),
         onClick: () => saveSettings({ hudVisible: false }),
       },
       '×',
@@ -1730,6 +1841,8 @@ export function createHud({
       h('span', { class: 'vpt-hud-logo' }, 'V'),
       h('span', { class: 'vpt-hud-title' }, t(loc(), 'app.name')),
       h('span', { class: 'vpt-spacer' }),
+      resetLayoutBtn,
+      collapseAllBtn,
       dockBtn,
       collapseBtn,
       hideBtn,
@@ -1763,6 +1876,7 @@ export function createHud({
     root.append(capsuleWrap, header, updateBannerApi.el, tabBar, body);
     show(activeTab);
     applyPosition(localPosition);
+    requestLayoutReflow('hud-build');
   }
 
   return {

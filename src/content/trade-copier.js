@@ -177,7 +177,16 @@ export class TradeCopierEngine {
     this.ttl = idempotencyTtlMs;
     this.seen = new Map(); // idempotency key -> reserved-at ms
     this.history = [];
-    this.config = { masterAccountId: '', followers: [], masterEquity: 0, maxSlippageBps: null, killSwitch: false, liveExecution: false };
+    this.config = {
+      masterAccountId: '',
+      followers: [],
+      masterEquity: 0,
+      maxSlippageBps: null,
+      killSwitch: false,
+      liveExecution: false,
+      masterLockDisarmed: false,
+      masterLockReason: null,
+    };
     this.setConfig(config);
   }
 
@@ -190,6 +199,8 @@ export class TradeCopierEngine {
       maxSlippageBps: c.maxSlippageBps === null || c.maxSlippageBps === undefined ? null : toNum(c.maxSlippageBps),
       killSwitch: c.killSwitch === true,
       liveExecution: c.liveExecution === true,
+      masterLockDisarmed: c.masterLockDisarmed === true,
+      masterLockReason: typeof c.masterLockReason === 'string' && c.masterLockReason.trim() ? c.masterLockReason.trim() : null,
     };
   }
 
@@ -239,6 +250,18 @@ export class TradeCopierEngine {
     }
     if (!isClose && !isReduce && !side) {
       return [{ status: 'invalid_event' }];
+    }
+
+    // Fail-closed Master-Lock gate: when Master is disarmed (disconnect, tab close, mismatch, missing),
+    // IMMEDIATELY refuse copying until the user explicitly re-confirms or re-selects Master.
+    if (this.config.masterLockDisarmed === true) {
+      return [
+        this.#record({
+          masterEventId: event.id,
+          status: 'master_lock_disarmed',
+          reason: this.config.masterLockReason || 'master_lock_disarmed',
+        }),
+      ];
     }
 
     // Master-only filtering: prevent double-sizing from follower-originated, non-master, or unknown-account events

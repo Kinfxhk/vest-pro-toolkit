@@ -179,4 +179,153 @@ export function roundPrice(price, decimals, dir = 'nearest') {
   return Number((r / f).toFixed(decimals));
 }
 
+/**
+ * Resolve a max dollar risk budget from either an explicit dollar amount (`riskUsd`)
+ * or a percentage of account balance (`riskPct`, e.g. 1 => 1% of balance).
+ */
+export function calcRiskBudgetUsd({ accountBalance, riskUsd, riskPct } = {}) {
+  const direct = toNum(riskUsd);
+  if (Number.isFinite(direct) && direct > 0) return direct;
+  const bal = toNum(accountBalance);
+  const pct = toNum(riskPct);
+  if (Number.isFinite(bal) && bal > 0 && Number.isFinite(pct) && pct > 0) {
+    return (bal * pct) / 100;
+  }
+  return 0;
+}
+
+/**
+ * Estimate pre-click spread cost and orderbook-walk slippage for a market/taker order.
+ * Pure read-only estimator: uses best bid/ask and optional `orderBookLevels` (`[{ price, size }]`
+ * or `[[price, size]]` ordered best-first on the book side being crossed).
+ */
+export function estimateSpreadAndSlippage({ bid, ask, qty, side, orderBookLevels } = {}) {
+  const b = toNum(bid);
+  const a = toNum(ask);
+  const q = toNum(qty);
+  const normSide = normalizeSide(side);
+
+  const out = {
+    valid: false,
+    midPrice: null,
+    spreadPoints: null,
+    spreadBps: null,
+    spreadCostUsd: null,
+    estFillPrice: null,
+    slippagePoints: null,
+    slippageBps: null,
+    slippageCostUsd: null,
+    totalImpactUsd: null,
+    bookExhausted: false,
+  };
+
+  if (!(b > 0) || !(a > 0) || a < b) return out;
+  const mid = (b + a) / 2;
+  const spreadPts = a - b;
+  out.midPrice = mid;
+  out.spreadPoints = spreadPts;
+  out.spreadBps = (spreadPts / mid) * 10_000;
+
+  if (!(q > 0) || !normSide) {
+    out.valid = true;
+    return out;
+  }
+
+  const topOfBook = normSide === 'long' ? a : b;
+  let estFill = topOfBook;
+  let exhausted = false;
+
+  if (Array.isArray(orderBookLevels) && orderBookLevels.length > 0) {
+    let remaining = q;
+    let notional = 0;
+    let filled = 0;
+    let lastPrice = topOfBook;
+
+    for (const lvl of orderBookLevels) {
+      const p = toNum(Array.isArray(lvl) ? lvl[0] : lvl?.price);
+      const sz = toNum(Array.isArray(lvl) ? lvl[1] : lvl?.size);
+      if (!(p > 0) || !(sz > 0)) continue;
+      lastPrice = p;
+      const take = Math.min(remaining, sz);
+      notional += take * p;
+      filled += take;
+      remaining -= take;
+      if (remaining <= 1e-12) break;
+    }
+
+    if (filled > 0) {
+      if (remaining > 1e-12) {
+        exhausted = true;
+        notional += remaining * lastPrice;
+        filled += remaining;
+      }
+      estFill = notional / filled;
+    }
+  }
+
+  const rawSlip = normSide === 'long' ? estFill - topOfBook : topOfBook - estFill;
+  const slipPts = Math.max(0, rawSlip);
+  const halfSpreadCost = (spreadPts / 2) * q;
+  const slipCost = slipPts * q;
+
+  out.valid = true;
+  out.estFillPrice = estFill;
+  out.spreadCostUsd = halfSpreadCost;
+  out.slippagePoints = slipPts;
+  out.slippageBps = topOfBook > 0 ? (slipPts / topOfBook) * 10_000 : 0;
+  out.slippageCostUsd = slipCost;
+  out.totalImpactUsd = halfSpreadCost + slipCost;
+  out.bookExhausted = exhausted;
+  return out;
+}
+
+/**
+ * Pre-click "What-If" trade preview combining standard risk metrics with estimated fill impact.
+ * Uses `estFillPrice` (when bid/ask is available) to compute effective worst-case stop risk and net R:R.
+ */
+export function calcWhatIfPreview({
+  entryPrice,
+  stopPrice,
+  takeProfitPrice,
+  qty,
+  side,
+  bid,
+  ask,
+  orderBookLevels,
+  symbolSpec,
+  isFunded = false,
+  accountBalance,
+} = {}) {
+  const normSide = normalizeSide(side) || inferSide(entryPrice, stopPrice);
+  const impact = estimateSpreadAndSlippage({ bid, ask, qty, side: normSide, orderBookLevels });
+  const effectiveEntry = impact.valid && impact.estFillPrice > 0 ? impact.estFillPrice : entryPrice;
+  const metrics = calcRiskMetrics({
+    entryPrice: effectiveEntry,
+    stopPrice,
+    takeProfitPrice,
+    qty,
+    side: normSide,
+    symbolSpec,
+    isFunded,
+    accountBalance,
+  });
+
+  const netRewardUsd =
+    typeof metrics.rewardUsd === 'number' && typeof metrics.estFeesUsd === 'number'
+      ? Math.max(0, metrics.rewardUsd - metrics.estFeesUsd)
+      : metrics.rewardUsd;
+  const effectiveRr =
+    typeof netRewardUsd === 'number' && typeof metrics.totalRiskUsd === 'number' && metrics.totalRiskUsd > 0
+      ? netRewardUsd / metrics.totalRiskUsd
+      : null;
+
+  return {
+    ...metrics,
+    effectiveEntryPrice: toNum(effectiveEntry) || null,
+    impact,
+    netRewardUsd,
+    effectiveRr,
+  };
+}
+
 export { toNum };

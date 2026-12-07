@@ -294,7 +294,7 @@ export function buildCopierTab({ getSettings, saveSettings, getSymbol, getSymbol
   const loc = getSettings().locale;
   const tr = (k, v) => t(loc, k, v);
   const cfg = () => getSettings().copier;
-  const patch = (p) => saveSettings({ copier: { ...cfg(), ...p } });
+  const patch = (p) => saveSettings({ copier: p });
 
   const sandbox = new TradeCopierEngine({ config: { ...cfg(), liveExecution: false }, getSymbolSpec });
   const log = logBox();
@@ -407,6 +407,7 @@ export function buildCopierTab({ getSettings, saveSettings, getSymbol, getSymbol
             masterAccountId: synced.masterAccountId,
             masterEquity: synced.masterEquity,
             followers: localFollowers,
+            ...(!synced.masterPreserved ? { _explicitMasterChange: true } : {}),
           });
           showToast({
             message: tr('cp.loadedAccountsToast', { master: synced.masterLabel, n: localFollowers.length }),
@@ -435,7 +436,7 @@ export function buildCopierTab({ getSettings, saveSettings, getSymbol, getSymbol
     saveSettings({
       liveExecution: anyLive,
       executionMode: anyLive ? 'live' : 'dry_run',
-      copier: { ...cfg(), liveExecution: on },
+      copier: { liveExecution: on },
     }).then(() => {
       badgeHolder.textContent = '';
       badgeHolder.append(dryBadge(loc, on));
