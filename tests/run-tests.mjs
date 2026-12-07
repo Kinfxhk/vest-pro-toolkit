@@ -7343,6 +7343,10 @@ describe('multi-account prop-trader hardening (30 followers, compact pill, dense
       /\.vpt-cm-row-main\s*\{[^}]*grid-template-columns:\s*minmax\(190px,\s*1\.55fr\)\s+minmax\(105px,\s*0\.9fr\)\s+minmax\(92px,\s*0\.72fr\)\s+auto/,
     );
     assert.match(css, /\.vpt-cm-rows\s*\{[^}]*overflow-y:\s*auto;\s*overflow-x:\s*hidden;/);
+    assert.match(css, /\.vpt-cm-rows\s*\{[^}]*scrollbar-gutter:\s*stable/);
+    assert.match(css, /\.vpt-cm:not\(\.vpt-cm-mini\)\s*\{[^}]*height:\s*min\(440px,\s*calc\(100dvh - 128px\)\)/);
+    assert.match(css, /\.vpt-cm-pill-pnl\s*\{[^}]*min-width:\s*12\.5ch/);
+    assert.match(css, /\.vpt-cm-slot-reserved\s*\{[^}]*visibility:\s*hidden/);
     assert.match(css, /\.vpt-cm-rows-dense\s+\.vpt-cm-row\s*\{[^}]*padding:\s*4px 8px 4px 6px;[^}]*gap:\s*3px;/);
     assert.match(css, /\.vpt-cm-col-acts\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*flex-shrink:\s*0;/);
 
@@ -7351,6 +7355,8 @@ describe('multi-account prop-trader hardening (30 followers, compact pill, dense
     assert.match(cmSrc, /formatCompactSignedUsd/);
     assert.match(cmSrc, /formatCompactUsd/);
     assert.match(cmSrc, /computeEffectivePollMs/);
+    assert.match(cmSrc, /requestLayoutIfStructural/);
+    assert.match(cmSrc, /vpt-cm-slot-reserved/);
   });
 });
 
@@ -9963,6 +9969,7 @@ describe('layout-manager: responsive safe-zone docking & zero-collision solver',
     const coord = await import('../src/content/layout-coordinator.js');
     assert.equal(typeof coord.createLayoutCoordinator, 'function');
     assert.equal(typeof coord.requestLayoutReflow, 'function');
+    assert.equal(typeof coord.shouldKeepStablePanelAnchor, 'function');
     assert.equal(typeof coord.triggerCollapseAll, 'function');
     assert.equal(typeof coord.triggerResetLayout, 'function');
 
@@ -9973,6 +9980,32 @@ describe('layout-manager: responsive safe-zone docking & zero-collision solver',
         assert.ok(typeof val === 'string' && val.trim().length > 0, `Missing ${k} for ${loc}`);
       }
     }
+  });
+
+  it('does not chase Copy Monitor top/maxHeight when only content height changes', async () => {
+    const coord = await import('../src/content/layout-coordinator.js');
+    const anchored = { x: 72, y: 420, maxWidth: 680, maxHeight: 640 };
+    const tallerContent = { x: 72, y: 280, maxWidth: 680, maxHeight: 640 };
+    const shorterContent = { x: 73, y: 510, maxWidth: 688, maxHeight: 648 };
+    assert.equal(coord.shouldKeepStablePanelAnchor(anchored, tallerContent), true);
+    assert.equal(coord.shouldKeepStablePanelAnchor(anchored, shorterContent), true);
+    assert.equal(coord.shouldKeepStablePanelAnchor(anchored, tallerContent, { viewportChanged: true }), false);
+    assert.equal(coord.shouldKeepStablePanelAnchor(anchored, tallerContent, { modeChanged: true }), false);
+    assert.equal(coord.shouldKeepStablePanelAnchor(null, tallerContent), false);
+    assert.equal(coord.shouldKeepStablePanelAnchor(anchored, { ...tallerContent, manual: true }), false);
+    assert.equal(coord.shouldKeepStablePanelAnchor(anchored, { x: 420, y: 420, maxWidth: 680, maxHeight: 640 }), false);
+
+    const manual = { x: 100, y: 200, maxWidth: 680, maxHeight: 500, manual: true };
+    assert.equal(coord.shouldKeepStablePanelAnchor(manual, { ...manual }), true);
+    assert.equal(coord.shouldKeepStablePanelAnchor(manual, { ...manual, y: 160 }), false);
+
+    assert.equal(copyMonitorMod.copyMonitorLayoutSignature({ mode: 'mini', visualMode: 'island' }), 'mini|auto');
+    assert.equal(copyMonitorMod.copyMonitorLayoutSignature({ mode: 'mini', visualMode: 'preview' }), 'mini|auto');
+    assert.equal(copyMonitorMod.copyMonitorLayoutSignature({ mode: 'expanded', visualMode: 'pinned' }), 'expanded|auto');
+    assert.equal(
+      copyMonitorMod.copyMonitorLayoutSignature({ mode: 'expanded', visualMode: 'pinned', hasManualPosition: true }),
+      'expanded|manual',
+    );
   });
 });
 

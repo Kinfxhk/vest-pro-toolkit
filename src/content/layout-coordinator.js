@@ -27,6 +27,27 @@ export function requestLayoutReflow(reason = 'panel-update') {
   }
 }
 
+/**
+ * Keep an already-applied panel anchor when the only difference is content-height noise.
+ * Auto-docked Copy Monitor y is `safeBottom - measuredHeight`, so an open/close/drift
+ * tick would otherwise move `top` and, via ResizeObserver, flip the panel tall/short.
+ * Manual drags and real viewport/mode changes still apply.
+ */
+export function shouldKeepStablePanelAnchor(prev, next, { modeChanged = false, viewportChanged = false } = {}) {
+  if (!prev || !next || modeChanged || viewportChanged) return false;
+  if (Boolean(prev.manual) !== Boolean(next.manual)) return false;
+  const xDelta = Math.abs((Number(prev.x) || 0) - (Number(next.x) || 0));
+  const yDelta = Math.abs((Number(prev.y) || 0) - (Number(next.y) || 0));
+  const maxWDelta = Math.abs((Number(prev.maxWidth) || 0) - (Number(next.maxWidth) || 0));
+  const maxHDelta = Math.abs((Number(prev.maxHeight) || 0) - (Number(next.maxHeight) || 0));
+  if (prev.manual || next.manual) {
+    return xDelta <= 1 && yDelta <= 1 && maxWDelta <= 1 && maxHDelta <= 1;
+  }
+  // Ignore bottom-align y that tracks content height. Follow a real side swap.
+  if (xDelta > 32 || maxWDelta > 16 || maxHDelta > 16) return false;
+  return true;
+}
+
 /** Trigger 1-click Collapse All across all open toolkit panels. */
 export function triggerCollapseAll() {
   try {
@@ -60,6 +81,9 @@ export function createLayoutCoordinator({
   let observedEls = new Set();
   let isApplying = false;
   let settleTimer = null;
+  let lastViewportKey = '';
+  const appliedAnchors = { copyMonitor: null };
+  const appliedModes = { copyMonitor: null };
 
   function queryElements() {
     const doc = globalThis.document;
@@ -192,10 +216,28 @@ export function createLayoutCoordinator({
       panels,
     });
 
+    const viewportKey = `${win.innerWidth || 0}x${win.innerHeight || 0}`;
+    const viewportChanged = viewportKey !== lastViewportKey;
+    lastViewportKey = viewportKey;
+    const cmPlacement = layout.placements.copyMonitor || null;
+    const cmHasAnchor = Boolean(
+      els.copyMonitor?.style?.top || els.copyMonitor?.style?.bottom || els.copyMonitor?.style?.left,
+    );
+    const keepCmAnchor =
+      cmHasAnchor &&
+      shouldKeepStablePanelAnchor(appliedAnchors.copyMonitor, cmPlacement, {
+        modeChanged: appliedModes.copyMonitor !== cmMode,
+        viewportChanged,
+      });
+
     isApplying = true;
     try {
       applyPlacement(els.hud, layout.placements.hud, { isExpanded: hudMode === 'expanded' });
-      applyPlacement(els.copyMonitor, layout.placements.copyMonitor, { isExpanded: cmMode === 'expanded' });
+      if (!keepCmAnchor) {
+        applyPlacement(els.copyMonitor, cmPlacement, { isExpanded: cmMode === 'expanded' });
+        appliedAnchors.copyMonitor = cmPlacement ? { ...cmPlacement } : null;
+        appliedModes.copyMonitor = cmSize ? cmMode : null;
+      }
       applyPlacement(els.redFolder, layout.placements.redFolder);
       applyPlacement(els.redFolderWarn, layout.placements.redFolderWarn);
       applyPlacement(els.lockPill, layout.placements.lockPill);
@@ -203,19 +245,21 @@ export function createLayoutCoordinator({
 
       // Re-measure heights after maxWidth/maxHeight constraints settle so bottom-aligned
       // expanded panels stay flush inside chartSafeRect without ever dipping below safeBottom.
+      // Skip Copy Monitor once its anchor is locked — chasing measured height is the tall/short shake.
       const S = layout.safeZones.chartSafeRect;
       for (const [key, el, isExp] of [
         ['hud', els.hud, hudMode === 'expanded'],
         ['copyMonitor', els.copyMonitor, cmMode === 'expanded'],
       ]) {
+        if (key === 'copyMonitor' && keepCmAnchor) continue;
         const pl = layout.placements[key];
         if (!el || !pl || !isExp || pl.manual || el.classList?.contains?.('vpt-dragging')) continue;
         const r = el.getBoundingClientRect?.();
-        if (r && r.bottom > S.bottom + 1) {
+        if (r && r.bottom > S.bottom + 4) {
           const adjustedY = Math.round(Math.max(S.top, S.bottom - r.height));
           el.style.top = `${adjustedY}px`;
         }
-        if (r && r.right > S.right + 1) {
+        if (r && r.right > S.right + 4) {
           const adjustedX = Math.round(Math.max(S.left, S.right - r.width));
           el.style.left = `${adjustedX}px`;
         }

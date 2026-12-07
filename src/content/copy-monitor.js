@@ -143,6 +143,15 @@ export function shouldWatchdogRecover({
 }
 
 /**
+ * Structural layout key for Copy Monitor. Content ticks (open/close, drift, PnL)
+ * must not change it — those used to schedule a reflow that rewrote top/maxHeight.
+ */
+export function copyMonitorLayoutSignature({ mode = 'mini', visualMode = 'island', hasManualPosition = false } = {}) {
+  const shell = mode === 'expanded' || visualMode === 'pinned' ? 'expanded' : mode === 'hidden' ? 'hidden' : 'mini';
+  return `${shell}|${hasManualPosition ? 'manual' : 'auto'}`;
+}
+
+/**
  * Pure zero-obstruction default dock coordinates for Copy Monitor (unit-testable in Node).
  * - 'mini' docks in Vest's empty top header dead-space (top: 9px, left: 730px, height: 34px) on desktop >= 1200px.
  * - 'expanded' docks at bottom-left above footer (bottom: 44px, left: 72px) so TradingView candles stay unobstructed.
@@ -1065,6 +1074,7 @@ export function createCopyMonitor({
   let lastTickerFetchAt = 0;
   let justOpenedPreview = false;
   let deferredPollRender = false;
+  let lastLayoutSignature = '';
 
   // 2-click safety confirm state (4s auto-reset)
   let flattenArmed = false;
@@ -1590,11 +1600,22 @@ export function createCopyMonitor({
       margin: 8,
     });
     if (!clamped) return;
+    const nextLeft = `${clamped.x}px`;
+    const nextTop = `${clamped.y}px`;
     localPosition = clamped;
     island.setPosition(clamped);
+    if (
+      root.dataset.positioned === '1' &&
+      root.style.left === nextLeft &&
+      root.style.top === nextTop &&
+      root.style.right === 'auto' &&
+      root.style.bottom === 'auto'
+    ) {
+      return;
+    }
     root.dataset.positioned = '1';
-    root.style.left = `${clamped.x}px`;
-    root.style.top = `${clamped.y}px`;
+    root.style.left = nextLeft;
+    root.style.top = nextTop;
     root.style.right = 'auto';
     root.style.bottom = 'auto';
   }
@@ -2261,24 +2282,23 @@ export function createCopyMonitor({
       h('span', { class: `vpt-cm-realized ${realizedCls}` }, `${tr('cm.realized')} ${realizedText}`),
     );
 
-    const openDetailLine = acc.isOpen
-      ? h(
-          'div',
-          { class: 'vpt-cm-meta' },
-          `${tr('cm.entry')} ${fmtNum(acc.entryPrice, entryDecimals)}${acc.stopPrice ? ` · ${tr('cm.stop')} ${fmtNum(acc.stopPrice, entryDecimals)}` : ''}`,
-        )
-      : null;
+    const openDetailLine = h(
+      'div',
+      { class: acc.isOpen ? 'vpt-cm-meta' : 'vpt-cm-meta vpt-cm-slot-reserved' },
+      acc.isOpen
+        ? `${tr('cm.entry')} ${fmtNum(acc.entryPrice, entryDecimals)}${acc.stopPrice ? ` · ${tr('cm.stop')} ${fmtNum(acc.stopPrice, entryDecimals)}` : ''}`
+        : '\u00a0',
+    );
 
-    const driftBadge = isDrifted
-      ? h(
-          'span',
-          {
-            class: 'vpt-cm-drift-badge',
-            title: driftTitle || tr('cm.driftTitle'),
-          },
-          tr('cm.driftBadge'),
-        )
-      : null;
+    const driftBadge = h(
+      'span',
+      {
+        class: isDrifted ? 'vpt-cm-drift-badge' : 'vpt-cm-drift-badge vpt-cm-slot-reserved',
+        title: isDrifted ? driftTitle || tr('cm.driftTitle') : '',
+        'aria-hidden': isDrifted ? 'false' : 'true',
+      },
+      tr('cm.driftBadge'),
+    );
 
     const rowMain = h(
       'div',
@@ -2308,11 +2328,16 @@ export function createCopyMonitor({
         { class: `vpt-cm-col-pnl ${pnlClass}` },
         h('span', { class: 'vpt-cm-pnl-usd' }, acc.isOpen ? fmtUsd(acc.unrealizedPnlUsd, { sign: true }) : '$0.00'),
         (() => {
-          if (!acc.isOpen) return null;
-          const refPnl = formatRefCurrency(acc.unrealizedPnlUsd, settings?.displayCurrency, settings?.customFxRates, {
-            signed: true,
-          });
-          return refPnl ? h('span', { class: 'vpt-ref-ccy vpt-cm-row-pnl-ref' }, refPnl) : null;
+          const refPnl = acc.isOpen
+            ? formatRefCurrency(acc.unrealizedPnlUsd, settings?.displayCurrency, settings?.customFxRates, {
+                signed: true,
+              })
+            : '';
+          return h(
+            'span',
+            { class: refPnl ? 'vpt-ref-ccy vpt-cm-row-pnl-ref' : 'vpt-ref-ccy vpt-cm-row-pnl-ref vpt-cm-slot-reserved' },
+            refPnl || '\u00a0',
+          );
         })(),
       ),
       h('div', { class: 'vpt-cm-col-acts' }, beBtn, closeBtn, pauseBtn, guardBtn),
@@ -2469,7 +2494,7 @@ export function createCopyMonitor({
             'button',
             {
               type: 'button',
-              class: `vpt-btn vpt-btn-xs vpt-btn-danger ${flattenArmed ? 'vpt-cm-armed' : ''}`,
+              class: `vpt-btn vpt-btn-xs vpt-btn-danger vpt-cm-flatten-btn ${flattenArmed ? 'vpt-cm-armed' : ''}`,
               disabled: summary.openCount === 0,
               onClick: onFlattenAllClick,
             },
@@ -2652,11 +2677,33 @@ export function createCopyMonitor({
       );
     }
 
-    return [header, masterLockBanner, note, rowsEl, discoveryBanner, footer].filter(Boolean);
+    if (masterLockBanner) rowsEl.prepend(masterLockBanner);
+    if (discoveryBanner) rowsEl.append(discoveryBanner);
+
+    return [header, note, rowsEl, footer].filter(Boolean);
+  }
+
+  function requestLayoutIfStructural(reason) {
+    const state = island.getState();
+    const sig = copyMonitorLayoutSignature({
+      mode: state.mode,
+      visualMode: state.visualMode,
+      hasManualPosition: Boolean(localPosition),
+    });
+    if (sig === lastLayoutSignature) return;
+    lastLayoutSignature = sig;
+    requestLayoutReflow(reason);
+  }
+
+  function restoreRowsScroll(scrollTop) {
+    if (!scrollTop || !root) return;
+    const rows = root.querySelector?.('.vpt-cm-rows');
+    if (rows) rows.scrollTop = scrollTop;
   }
 
   function render() {
     if (!root || !settings) return;
+    const preservedScrollTop = root.querySelector?.('.vpt-cm-rows')?.scrollTop || 0;
     const state = island.getState();
     const isMini = state.mode === 'mini';
     const isPreview = state.visualMode === 'preview';
@@ -2772,12 +2819,28 @@ export function createCopyMonitor({
               },
               tr('cm.driftBadge'),
             )
-          : null,
+          : h(
+              'span',
+              {
+                class: 'vpt-cm-drift-badge vpt-cm-pill-drift vpt-cm-slot-reserved',
+                'aria-hidden': 'true',
+              },
+              tr('cm.driftBadge'),
+            ),
         h('span', { class: 'vpt-cm-pill-sep' }, '·'),
         h('span', { class: 'vpt-cm-pill-cnt' }, tr('cm.miniCount', { n: summary.accountCount })),
         h('span', { class: 'vpt-cm-pill-sep' }, '·'),
         h('span', { class: `vpt-cm-pill-pnl ${totalPnlCls}` }, `uPnL ${pillPnlText}`),
-        pillPnlRefText ? h('span', { class: 'vpt-ref-ccy vpt-cm-pill-ref' }, pillPnlRefText) : null,
+        settings?.displayCurrency && settings.displayCurrency !== 'USD'
+          ? h(
+              'span',
+              {
+                class: pillPnlRefText ? 'vpt-ref-ccy vpt-cm-pill-ref' : 'vpt-ref-ccy vpt-cm-pill-ref vpt-cm-slot-reserved',
+                'aria-hidden': pillPnlRefText ? 'false' : 'true',
+              },
+              pillPnlRefText || '\u00a0',
+            )
+          : null,
         h('span', { class: 'vpt-cm-pill-sep' }, '·'),
         h('span', { class: `vpt-cm-pill-equity ${isSyncingLive ? 'vpt-cm-pill-syncing' : ''}` }, pillEquityText),
         detachBtn,
@@ -2819,13 +2882,14 @@ export function createCopyMonitor({
           previewCard,
         );
         root.append(previewPanel);
-        applyPosition(localPosition);
+        if (localPosition) applyPosition(localPosition);
         positionPreviewPanel(previewPanel);
+        restoreRowsScroll(preservedScrollTop);
         return;
       }
 
-      applyPosition(localPosition);
-      requestLayoutReflow('cm-render-mini');
+      if (localPosition) applyPosition(localPosition);
+      requestLayoutIfStructural('cm-render-mini');
       return;
     }
 
@@ -2846,8 +2910,9 @@ export function createCopyMonitor({
       driftedIdSet,
     });
     root.append(...panelNodes);
-    applyPosition(localPosition);
-    requestLayoutReflow('cm-render-expanded');
+    if (localPosition) applyPosition(localPosition);
+    restoreRowsScroll(preservedScrollTop);
+    requestLayoutIfStructural('cm-render-expanded');
   }
 
   function onRootEnter() {
