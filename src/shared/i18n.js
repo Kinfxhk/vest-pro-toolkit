@@ -174,6 +174,8 @@ const ROWS = [
   ['theme.institutional', 'Institutional', '機構金藍', '機構金藍', '机构金蓝', 'インスティテューショナル', '인스티튜셔널'],
   ['theme.emerald', 'Emerald', '翡翠夜幕', '翡翠夜幕', '翡翠夜幕', 'エメラルド', '에메랄드'],
   ['theme.light', 'Warm Daylight', '柔光護眼', '柔光護眼', '柔光护眼', 'Warm Daylight', 'Warm Daylight'],
+  ['theme.soft_paper', 'Soft Paper', '柔光紙本', '柔光紙本', '柔光纸本', 'Soft Paper', 'Soft Paper'],
+  ['theme.soft_graphite', 'Soft Graphite', '低眩石墨', '低眩石墨', '低眩石墨', 'Soft Graphite', 'Soft Graphite'],
 
   // ---- viewport ----
   ['viewport.label', 'Viewport Mode', '介面視窗模式', '介面視窗模式', '界面视口模式', 'ビューポート切替', '화면 모드'],

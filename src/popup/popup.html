@@ -40,7 +40,10 @@
     <section class="card">
       <h2 data-i18n="hud.settings.appearance">Appearance &amp; Viewport</h2>
       <div class="sub-label" data-i18n="theme.label">Theme</div>
-      <div id="theme-grid" class="theme-grid" role="group"></div>
+      <div class="theme-select-row">
+        <span id="theme-swatch" class="theme-current-swatch" data-theme="vest_native" aria-hidden="true"></span>
+        <select id="theme-select" class="select" aria-label="Theme"></select>
+      </div>
       <div class="sub-label" data-i18n="viewport.realWindowLabel">Real Responsive Window</div>
       <div class="row device-win-row">
         <button id="open-mobile-window" class="btn device-win-btn" type="button" data-i18n="viewport.openMobileWindow">Real Mobile Window (390×844)</button>

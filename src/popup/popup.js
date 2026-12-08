@@ -68,31 +68,19 @@ function setIfNotFocused(el, value) {
 }
 
 function renderThemes() {
-  const themeGrid = $('#theme-grid');
-  themeGrid.textContent = '';
-  const activeTheme = settings.theme || DEFAULT_THEME;
-  for (const id of THEMES) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.dataset.theme = id;
-    const selected = activeTheme === id;
-    btn.className = `theme-swatch${selected ? ' theme-swatch-on' : ''}`;
-    btn.setAttribute('aria-pressed', selected ? 'true' : 'false');
-    const strip = document.createElement('span');
-    strip.className = 'theme-strip';
-    strip.setAttribute('aria-hidden', 'true');
-    for (const part of ['window', 'card', 'accent']) {
-      const span = document.createElement('span');
-      span.className = `theme-strip-${part}`;
-      strip.append(span);
-    }
-    const label = document.createElement('span');
-    label.className = 'theme-swatch-name';
-    label.textContent = t(loc(), `theme.${id}`);
-    btn.append(strip, label);
-    btn.addEventListener('click', () => saveSettings({ theme: id }));
-    themeGrid.append(btn);
+  const sel = $('#theme-select');
+  const swatch = $('#theme-swatch');
+  if (!sel) return;
+  const activeTheme = THEMES.includes(settings.theme) ? settings.theme : DEFAULT_THEME;
+  const signature = THEMES.map((id) => `${id}:${t(loc(), `theme.${id}`)}`).join('|');
+  if (sel.dataset.signature !== signature) {
+    sel.textContent = '';
+    for (const id of THEMES) sel.append(new Option(t(loc(), `theme.${id}`), id));
+    sel.dataset.signature = signature;
   }
+  sel.setAttribute('aria-label', t(loc(), 'theme.label'));
+  setIfNotFocused(sel, activeTheme);
+  if (swatch) swatch.dataset.theme = activeTheme;
 }
 
 function renderUpdateBanner() {
@@ -435,6 +423,10 @@ async function reload() {
 
 function wire() {
   $('#locale').addEventListener('change', (e) => saveSettings({ locale: normalizeLocale(e.target.value) }));
+  $('#theme-select')?.addEventListener('change', (e) => {
+    const id = THEMES.includes(e.target.value) ? e.target.value : DEFAULT_THEME;
+    saveSettings({ theme: id });
+  });
   for (const box of document.querySelectorAll('input[data-flag]')) {
     box.addEventListener('change', () => {
       saveSettings(buildFeatureTogglePatch(settings, box.dataset.flag, box.checked));

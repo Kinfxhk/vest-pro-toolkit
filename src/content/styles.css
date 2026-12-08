@@ -201,6 +201,72 @@
   --vpt-z: 2147483000;
 }
 
+/* Soft Paper — warm, low-blue reading surface. Text is warm gray, not pure black. */
+[data-vpt-theme="soft_paper"] {
+  --vpt-scheme: light;
+  --vpt-bg: #f3ede4;
+  --vpt-bg-solid: #f3ede4;
+  --vpt-surface: #fbf7f1;
+  --vpt-surface-alt: #e7dfd2;
+  --vpt-input-bg: #fbf7f1;
+  --vpt-btn-bg: #fbf7f1;
+  --vpt-btn-hover: #e7dfd2;
+  --vpt-bar-bg: #f3ede4;
+  --vpt-border: #d4cbbc;
+  --vpt-text: #3f3a34;
+  --vpt-muted: #5c564e;
+  --vpt-accent: #8c6239;
+  --vpt-accent-2: #6b4524;
+  --vpt-accent-fill: #6b4524;
+  --vpt-accent-hover: #54351a;
+  --vpt-accent-ink: #fffbf6;
+  --vpt-accent-soft: rgba(140, 98, 57, 0.14);
+  --vpt-accent-border: rgba(140, 98, 57, 0.28);
+  --vpt-danger: #a33b32;
+  --vpt-pos: #1f6b45;
+  --vpt-neg: #a33b32;
+  --vpt-warn: #8a5a12;
+  --vpt-dry: #3d5a73;
+  --vpt-live: #1f6b45;
+  --vpt-radius: 8px;
+  --vpt-shadow: 0 12px 28px rgba(63, 58, 52, 0.12);
+  --vpt-page-accent: #8c6239;
+  --vpt-z: 2147483000;
+}
+
+/* Soft Graphite — lifted dark, low surface step, warm off-white text. */
+[data-vpt-theme="soft_graphite"] {
+  --vpt-scheme: dark;
+  --vpt-bg: #2a2c31;
+  --vpt-bg-solid: #2a2c31;
+  --vpt-surface: #32343a;
+  --vpt-surface-alt: #3a3d44;
+  --vpt-input-bg: #3a3d44;
+  --vpt-btn-bg: #32343a;
+  --vpt-btn-hover: #454850;
+  --vpt-bar-bg: #2a2c31;
+  --vpt-border: #454850;
+  --vpt-text: #d5d3cc;
+  --vpt-muted: #a39e94;
+  --vpt-accent: #8aa4be;
+  --vpt-accent-2: #d5dee8;
+  --vpt-accent-fill: #3e5670;
+  --vpt-accent-hover: #31465c;
+  --vpt-accent-ink: #f4f1ea;
+  --vpt-accent-soft: rgba(138, 164, 190, 0.16);
+  --vpt-accent-border: rgba(138, 164, 190, 0.32);
+  --vpt-danger: #e09890;
+  --vpt-pos: #b7d7c6;
+  --vpt-neg: #e09890;
+  --vpt-warn: #d4b483;
+  --vpt-dry: #c5d4e4;
+  --vpt-live: #b7d7c6;
+  --vpt-radius: 8px;
+  --vpt-shadow: 0 14px 32px rgba(20, 21, 24, 0.35);
+  --vpt-page-accent: #8aa4be;
+  --vpt-z: 2147483000;
+}
+
 
 /* color-scheme stays on toolkit roots. The theme attribute is also written on
    documentElement, and a page-level color-scheme would restyle Vest's native controls. */
@@ -2958,12 +3024,37 @@ html.vpt-tweak-compact .vpt-tab {
   background: var(--sw-accent);
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.75);
 }
-.vpt-theme-pill[data-theme="vest_native"] { --sw-window: #18191c; --sw-card: #222428; --sw-accent: #3b82f6; }
-.vpt-theme-pill[data-theme="midnight"] { --sw-window: #0f1117; --sw-card: #171a23; --sw-accent: #60a5fa; }
-.vpt-theme-pill[data-theme="oled"] { --sw-window: #0d0d0f; --sw-card: #161619; --sw-accent: #38bdf8; }
-.vpt-theme-pill[data-theme="institutional"] { --sw-window: #0c1220; --sw-card: #141b2d; --sw-accent: #d4af37; }
-.vpt-theme-pill[data-theme="emerald"] { --sw-window: #071412; --sw-card: #10211c; --sw-accent: #34d399; }
-.vpt-theme-pill[data-theme="light"] { --sw-window: #f5f5f4; --sw-card: #ffffff; --sw-accent: #2563eb; }
+:is(.vpt-theme-pill, .vpt-theme-current)[data-theme="vest_native"] { --sw-window: #18191c; --sw-card: #222428; --sw-accent: #3b82f6; }
+:is(.vpt-theme-pill, .vpt-theme-current)[data-theme="midnight"] { --sw-window: #0f1117; --sw-card: #171a23; --sw-accent: #60a5fa; }
+:is(.vpt-theme-pill, .vpt-theme-current)[data-theme="oled"] { --sw-window: #0d0d0f; --sw-card: #161619; --sw-accent: #38bdf8; }
+:is(.vpt-theme-pill, .vpt-theme-current)[data-theme="institutional"] { --sw-window: #0c1220; --sw-card: #141b2d; --sw-accent: #d4af37; }
+:is(.vpt-theme-pill, .vpt-theme-current)[data-theme="emerald"] { --sw-window: #071412; --sw-card: #10211c; --sw-accent: #34d399; }
+:is(.vpt-theme-pill, .vpt-theme-current)[data-theme="light"] { --sw-window: #f5f5f4; --sw-card: #ffffff; --sw-accent: #2563eb; }
+:is(.vpt-theme-pill, .vpt-theme-current)[data-theme="soft_paper"] { --sw-window: #f3ede4; --sw-card: #fbf7f1; --sw-accent: #8c6239; }
+:is(.vpt-theme-pill, .vpt-theme-current)[data-theme="soft_graphite"] { --sw-window: #2a2c31; --sw-card: #32343a; --sw-accent: #8aa4be; }
+.vpt-theme-select-row { display: flex; align-items: center; gap: 8px; width: 100%; }
+.vpt-theme-select-row .vpt-select { flex: 1; min-width: 0; }
+.vpt-theme-current {
+  position: relative;
+  width: 34px;
+  height: 20px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  border: 1px solid var(--vpt-border);
+  background: linear-gradient(90deg, var(--sw-window) 0 58%, var(--sw-card) 58%);
+}
+.vpt-theme-current::after {
+  content: '';
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin-top: -3px;
+  border-radius: 50%;
+  background: var(--sw-accent);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.75);
+}
 .vpt-theme-name { font-size: 10.5px; font-weight: 650; }
 .vpt-cm-star {
   width: 14px;

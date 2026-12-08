@@ -119,7 +119,7 @@ An open-source Chrome & Firefox WebExtension (Manifest V3) for [Vest Markets](ht
 | 分頁鎖定交易帳號防呆警告（多開防落錯帳）<br>*Per-Tab Account Lock Mismatch Guard* | **✓** | ✗ | ✗ |
 | 圖表視覺自訂（箭嘴＋細字成交價・浮盈標籤透明化）<br>*Chart Visuals (Arrows+Price & Translucent Tags)* | **✓** | ✗ | ✗ |
 | Red Folder 財經日曆倒數 ＋ 一鍵 Watchlist 預設包<br>*Red Folder Calendar + Watchlist Presets* | **✓** | ✗ | ✗ |
-| 6 款主題（預設 Studio Neutral）＋ 平板／手機切換 (`Alt+V`)<br>*6 Themes (Studio Neutral default) + Viewport Switcher* | **✓** | ✗ | ✗ |
+| 8 款主題（預設 Studio Neutral，含柔光紙本／低眩石墨）＋ 下拉選單<br>*8 Themes (Studio Neutral default, Soft Paper / Soft Graphite) + theme menu* | **✓** | ✗ | ✗ |
 | Chrome ＋ Firefox 雙瀏覽器支援（MV3）<br>*Chrome & Firefox MV3 Dual Support* | **✓** | ✗ | ✗ |
 | 透明支持碼還原掣（可隨時關閉、絕不偷換）<br>*Transparent Support Code w/ Undo & Toggle* | **✓** | ✗ | ✗ |
 
@@ -131,7 +131,7 @@ An open-source Chrome & Firefox WebExtension (Manifest V3) for [Vest Markets](ht
 |---|---|---|
 | **非破壞性圖表視覺優化**<br>Chart Visuals (Arrows & Translucent Tags) | `src/shared/chart-visuals.js`, `src/content/vest-page-bridge.js`, `src/content/phase2-panels.js` | 於 MAIN world 非破壞性掛接 Vest TradingView 圖表實例：將預設 `B`/`S` 圓點換成乾淨成交箭嘴＋細字成交價（`▲/▼ 96,420`，5 種樣式可選，字級 9–13px 與透明度可調），並將持倉／掛單／TP／SL 標籤設為通透（20%–100%，附 35% / 55% / 100% 預設）及靠左停靠讓出右側 K 線；100% 即時可逆免重載。 |
 | **可拖曳浮動膠囊 + 快捷設定分頁**<br>Draggable Floating Capsule & Settings Tab | `src/content/risk-panel.js`, `src/content/styles.css` | 收合時顯示精緻可拖曳膠囊（`KINFX · Vest`、即時狀態燈、風險徽章），一鍵展開／收合並於 `chrome.storage.local` 記住拖曳座標（自動視窗邊界限制）。展開面板內建 **設定 / Settings** 分頁，免離開交易畫面即時切換語言、主題、視窗模式、功能開關、賬戶結餘及問題回報。 |
-| **Studio Neutral 預設 + 6 款主題**<br>Studio Neutral default & 6 themes | `src/shared/constants.js`, `src/content/styles.css`, `src/popup/popup.css` | 預設主題 id 仍是 `vest_native`，配色為 Studio Neutral（窗 `#18191C`、卡 `#222428`、細填 `#2B2E34`、邊 `#32353B`、強調 `#3B82F6`）。`midnight` / `oled` / `light` 對應 Midnight Slate、OLED Focus、Warm Daylight。`institutional` 與 `emerald` 保留原有強調色，表面改為同一套實色階層。數字用 `tabular-nums`。 |
+| **Studio Neutral 預設 + 8 款主題**<br>Studio Neutral default & 8 themes | `src/shared/constants.js`, `src/content/styles.css`, `src/popup/popup.css` | 預設主題 id 仍是 `vest_native`（Studio Neutral）。Appearance 用下拉選單切換。另有 `soft_paper`（柔光紙本）同 `soft_graphite`（低眩石墨）兩個護眼主題；未知 id 會退回 `vest_native`。 |
 | **命名工作區與圖表快照**<br>Named Workspaces & Chart Snapshots | `src/shared/workspaces.js`, `src/content/workspace-panel.js`, `src/content/vest-live-adapter.js` | 最多儲存 16 個工作區（本機 `vpt_workspaces`），記錄賬戶鎖定、合約、風險預設、主題、視窗模式、緊湊模式與可選 Vest 圖表佈局及畫線快照（`GET/PUT /v3/user-state/charts/{symbol}`，單筆上限 120KB）。提供 HUD 工作區分頁、浮動膠囊一鍵切換器與嚴格驗證的 JSON 匯入／匯出。 |
 | **單分頁賬戶鎖定保護**<br>Per-Tab Account Lock Guard | `src/content/account-lock.js` | 以分頁獨立的 `sessionStorage`（`vpt_tab_locked_account`）鎖定目前賬戶，監聽跨分頁 `vest-active-account:*` 切換並即時於下單區右上方顯示非破壞性不一致警示橫幅，提供「切回鎖定賬戶」與「解除鎖定」按鈕，避免多視窗誤下錯賬戶。 |
 | **非破壞性官方介面微調**<br>Non-Destructive UI Tweaks | `src/shared/settings.js`, `src/content/dom-utils.js`, `src/content/styles.css` | 可隨時開關的純 CSS `vpt-tweak-compact`（緊湊模式，縮減非關鍵間距釋放圖表高度）與 `vpt-tweak-accent-bar`（頂部 2px 賬戶／工作區識別色條），100% 即時可逆，嚴格遵守 Vest Prop 條款，絕不隱藏或改動任何原生風控、保證金或強平提示。 |

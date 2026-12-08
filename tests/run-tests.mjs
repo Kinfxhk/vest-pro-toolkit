@@ -1268,9 +1268,14 @@ describe('data sources (background fetch/cache)', () => {
 
 // ====================================================================== viewport, themes & HUD positioning
 describe('viewport mode, themes & HUD position clamping', () => {
-  it('defines the 6 curated themes (default vest_native) and 3 viewport modes', () => {
-    assert.deepEqual([...constants.THEMES], ['vest_native', 'midnight', 'oled', 'institutional', 'emerald', 'light']);
+  it('defines the curated themes (default vest_native) and 3 viewport modes', () => {
+    assert.deepEqual([...constants.THEMES], [
+      'vest_native', 'midnight', 'oled', 'institutional', 'emerald', 'light', 'soft_paper', 'soft_graphite',
+    ]);
     assert.equal(constants.DEFAULT_THEME, 'vest_native');
+    assert.equal(settingsMod.mergeSettings({ theme: 'not-a-theme' }).theme, 'vest_native');
+    assert.equal(settingsMod.mergeSettings({ theme: 'soft_paper' }).theme, 'soft_paper');
+    assert.equal(settingsMod.mergeSettings({ theme: 'soft_graphite' }).theme, 'soft_graphite');
     assert.deepEqual([...constants.VIEWPORT_MODES], ['desktop', 'tablet', 'mobile']);
     assert.equal(constants.DEFAULT_VIEWPORT_MODE, 'desktop');
     assert.equal(viewportMode.getViewportWidth('desktop'), null);
@@ -2914,7 +2919,7 @@ describe('v1.1.0-beta.1: Studio Neutral default theme (id vest_native)', () => {
   it('places vest_native first in THEMES and sets it as DEFAULT_THEME', () => {
     assert.equal(constants.THEMES[0], 'vest_native');
     assert.equal(constants.DEFAULT_THEME, 'vest_native');
-    assert.equal(constants.THEMES.length, 6);
+    assert.equal(constants.THEMES.length, 8);
     for (const loc of i18n.SUPPORTED_LOCALES) {
       const label = i18n.t(loc, 'theme.vest_native');
       assert.ok(label && label !== 'theme.vest_native', `missing ${loc}.theme.vest_native`);
@@ -2924,6 +2929,16 @@ describe('v1.1.0-beta.1: Studio Neutral default theme (id vest_native)', () => {
     assert.match(i18n.t('en', 'theme.midnight'), /Midnight Slate/);
     assert.match(i18n.t('en', 'theme.oled'), /OLED Focus/);
     assert.match(i18n.t('en', 'theme.light'), /Warm Daylight/);
+    assert.match(i18n.t('en', 'theme.soft_paper'), /Soft Paper/);
+    assert.match(i18n.t('zh-HK', 'theme.soft_paper'), /柔光紙本/);
+    assert.match(i18n.t('en', 'theme.soft_graphite'), /Soft Graphite/);
+    assert.match(i18n.t('zh-HK', 'theme.soft_graphite'), /低眩石墨/);
+    for (const loc of i18n.SUPPORTED_LOCALES) {
+      for (const id of ['soft_paper', 'soft_graphite']) {
+        const label = i18n.t(loc, `theme.${id}`);
+        assert.ok(label && label !== `theme.${id}`, `missing ${loc}.theme.${id}`);
+      }
+    }
   });
 
   it('styles.css & popup.css implement Studio Neutral tokens on vest_native, with sibling families', () => {
@@ -2946,7 +2961,29 @@ describe('v1.1.0-beta.1: Studio Neutral default theme (id vest_native)', () => {
       assert.match(css, /#2563eb/, `${name}: missing Warm Daylight accent`);
       assert.match(css, /#0d0d0f/, `${name}: missing OLED Focus window`);
       assert.match(css, /#38bdf8/, `${name}: missing OLED Focus accent`);
+      assert.match(css, /\[data-vpt-theme="soft_paper"\]/, `${name}: missing soft_paper selector`);
+      assert.match(css, /#f3ede4/, `${name}: missing Soft Paper window`);
+      assert.match(css, /#3f3a34/, `${name}: missing Soft Paper text`);
+      assert.match(css, /\[data-vpt-theme="soft_graphite"\]/, `${name}: missing soft_graphite selector`);
+      assert.match(css, /#2a2c31/, `${name}: missing Soft Graphite window`);
+      assert.match(css, /#d5d3cc/, `${name}: missing Soft Graphite text`);
     }
+    assert.match(popupCss, /#theme-select|theme-select/);
+  });
+
+  it('popup Appearance uses a theme select, not a swatch grid', () => {
+    const popupHtml = readFileSync(join(ROOT, 'src/popup/popup.html'), 'utf8');
+    const popupJs = readFileSync(join(ROOT, 'src/popup/popup.js'), 'utf8');
+    const hudJs = readFileSync(join(ROOT, 'src/content/risk-panel.js'), 'utf8');
+    assert.match(popupHtml, /<select id="theme-select" class="select"/);
+    assert.match(popupHtml, /aria-label="Theme"/);
+    assert.doesNotMatch(popupHtml, /id="theme-grid"/);
+    assert.match(popupJs, /#theme-select/);
+    assert.match(popupJs, /new Option\(t\(loc\(\), `theme\.\$\{id\}`\), id\)/);
+    assert.match(popupJs, /saveSettings\(\{ theme: id \}\)/);
+    assert.match(hudJs, /vpt-theme-select-row/);
+    assert.match(hudJs, /class: 'vpt-select'/);
+    assert.doesNotMatch(hudJs, /vpt-theme-grid/);
   });
 });
 

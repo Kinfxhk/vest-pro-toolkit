@@ -1012,32 +1012,20 @@ export function createHud({
       ...SUPPORTED_LOCALES.map((l) => h('option', { value: l }, LOCALE_LABELS[l])),
     );
 
-    const themeBtns = {};
-    const themeGrid = h(
-      'div',
-      { class: 'vpt-theme-grid' },
-      ...THEMES.map((id) => {
-        const btn = h(
-          'button',
-          {
-            type: 'button',
-            class: 'vpt-theme-pill',
-            'data-theme': id,
-            onClick: () => saveSettings({ theme: id }),
-          },
-          h(
-            'span',
-            { class: 'vpt-theme-strip', 'aria-hidden': 'true' },
-            h('span', { class: 'vpt-theme-strip-window' }),
-            h('span', { class: 'vpt-theme-strip-card' }),
-            h('span', { class: 'vpt-theme-strip-accent' }),
-          ),
-          h('span', { class: 'vpt-theme-name' }, tr(`theme.${id}`)),
-        );
-        themeBtns[id] = btn;
-        return btn;
-      }),
+    const themeSwatch = h('span', { class: 'vpt-theme-current', 'aria-hidden': 'true' });
+    const themeSel = h(
+      'select',
+      {
+        class: 'vpt-select',
+        'aria-label': tr('theme.label'),
+        onChange: (e) => {
+          const id = THEMES.includes(e.target.value) ? e.target.value : DEFAULT_THEME;
+          saveSettings({ theme: id });
+        },
+      },
+      ...THEMES.map((id) => h('option', { value: id }, tr(`theme.${id}`))),
     );
+    const themePicker = h('div', { class: 'vpt-theme-select-row' }, themeSwatch, themeSel);
 
     const resetPosBtn = h(
       'button',
@@ -1385,7 +1373,7 @@ export function createHud({
         { class: 'vpt-section-card' },
         h('div', { class: 'vpt-field-row' }, h('h4', { class: 'vpt-section-title' }, tr('hud.settings.appearance')), resetPosBtn),
         h('label', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('popup.language')), langSel),
-        h('div', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('theme.label')), themeGrid),
+        h('label', { class: 'vpt-field' }, h('span', { class: 'vpt-field-label' }, tr('theme.label')), themePicker),
       ),
       currencyCard,
       layoutAndDeviceSection.el,
@@ -1503,9 +1491,10 @@ export function createHud({
         }
         resetFxBtn.disabled = !(typeof customVal === 'number' && customVal > 0);
       }
-      for (const [id, btn] of Object.entries(themeBtns)) {
-        btn.classList.toggle('vpt-theme-pill-on', (s.theme || DEFAULT_THEME) === id);
-      }
+      const activeTheme = THEMES.includes(s.theme) ? s.theme : DEFAULT_THEME;
+      themeSel.setAttribute('aria-label', tr('theme.label'));
+      if (document.activeElement !== themeSel) themeSel.value = activeTheme;
+      themeSwatch.dataset.theme = activeTheme;
       for (const [flag, box] of Object.entries(toggleBoxes)) {
         box.checked = s[flag] === true;
       }

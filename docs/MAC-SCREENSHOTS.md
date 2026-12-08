@@ -23,6 +23,6 @@ Use the default theme (Studio Neutral). zh-HK is the default locale.
 3. **Vest trade page, collapsed capsule** on the left edge (`KINFX · Vest`).
 4. **Expanded HUD.** Header with the PRO badge, then Settings → appearance, including the theme strips.
 5. **Copy monitor.** Header mini pill (DRY-RUN or LIVE), then the expanded monitor. Master is a filled dot; followers are an open dot. DRY-RUN stays blue; LIVE stays green.
-6. **Optional theme set,** same popup: Midnight Slate, Warm Daylight, OLED Focus.
+6. **Theme menu.** Appearance uses a dropdown, not a swatch grid. Capture it open or after a change, then one panel each for Soft Paper (`soft_paper`, 柔光紙本) and Soft Graphite (`soft_graphite`, 低眩石墨). Midnight Slate, Warm Daylight, and OLED Focus remain optional.
 
 Do not publish these captures from this change. They are for a local review.
