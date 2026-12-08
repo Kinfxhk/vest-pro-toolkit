@@ -46,39 +46,52 @@
 
 ## 介面實覽 / Interface Preview
 
-Images in this section are earlier captures. Current chrome uses Studio Neutral. Reload the unpacked extension before new Mac screenshots — see [docs/MAC-SCREENSHOTS.md](docs/MAC-SCREENSHOTS.md).
+### 1. 8 款 Studio 與閱讀主題實機對比（打直窗簾全景：跟單監控台 ＋ 止蝕風險計算器）
+*Live 8-Theme Vertical Curtain Comparison on Vest Markets (`NAS100-PERP`): **Studio Neutral（專業炭灰）· Midnight Slate（深空暗藍）· OLED Focus（極致暗房）· Institutional（機構金藍）· Emerald（翡翠夜幕）· Soft Graphite（低眩石墨）· Soft Paper（柔光紙本）· Warm Daylight（柔光護眼）** — zero-emoji, `tabular-nums`, 100% non-destructive to Vest's native page.*
 
-### 1. v1.3.0 實機畫面：頂部黃金空位「靈動島」＋ 4 帳號實盤 Dashboard（`★` 切主帳・實時餘額）
-*Live v1.3.0 Capture: Top-Header Dynamic Island (Hover preview / Click pin, 0px chart obstruction) & 4-Account Live Dashboard with exact balances, realized PnL, and 1-click `★` Master switcher.*
+<img src="docs/screenshots/10-themes-vertical-curtain-live.png" alt="8 Curated Studio and Reading Themes Vertical Curtain Live Comparison on Vest Markets" width="100%" />
+
+### 2. 8 款主題工具列彈窗全景對比（Toolbar Popup 打直窗簾 ＋ 主題下拉選單）
+*Live 8-Theme Toolbar Popup Comparison with the new Appearance theme dropdown across all 8 palettes.*
+
+<img src="docs/screenshots/11-themes-vertical-curtain-popup.png" alt="8 Curated Studio and Reading Themes Toolbar Popup Vertical Curtain Comparison" width="100%" />
+
+### 3. Studio Neutral 實機工作區：展開跟單實時監控台 ＋ 止蝕風險計算器
+*Live Studio Neutral Workspace (`1680×940` Retina): Expanded Multi-Account Copy Monitor alongside the Pre-Trade Stop-Loss Risk Calculator HUD with live R:R, required margin, and reverse position sizing.*
+
+<img src="docs/screenshots/12-studio-neutral-workspace-live.png" alt="Studio Neutral Live Workspace with Copy Monitor and Risk Calculator HUD" width="100%" />
+
+### 4. Studio Neutral 零遮擋收合狀態：頂部靈動島 Mini Pill ＋ 左側邊緣垂直標籤（`KINFX · Vest`）
+*Zero-Obstruction Collapsed Mode: Top-header Dynamic Island pill (`SIM · 3帳 · uPnL · Total Equity`) and left-edge vertical tab below Vest's Feedback button — 0px chart obstruction.*
+
+<img src="docs/screenshots/14-studio-neutral-collapsed-live.png" alt="Studio Neutral Zero-Obstruction Collapsed Left-Edge Tab and Dynamic Island Pill" width="100%" />
+
+### 5. Studio Neutral 4 分頁精簡設定 ＋ 主題配色下拉選單（`一般 / 功能開關 / 圖表視覺 / 支援與診斷`）
+*Categorized 4-Tab Settings HUD with the Appearance theme selector and top-header Dynamic Island pill.*
+
+<img src="docs/screenshots/13-studio-neutral-settings-live.png" alt="Studio Neutral 4-Tab Categorized Settings HUD and Theme Dropdown" width="100%" />
+
+### 6. v1.3.0 實盤畫面參考：頂部靈動島 ＋ 4 帳號實盤 Dashboard（`★` 切主帳・實時餘額）
+*Earlier Live v1.3.0 Capture: 4-Account Live Dashboard with exact balances, realized PnL, and 1-click `★` Master switcher.*
 
 <img src="docs/screenshots/08-dynamic-island-dashboard-v130.png" alt="v1.3.0 Live Dynamic Island and 4-Account Dashboard" width="100%" />
 
-### 2. v1.3.0 實機畫面：4 分頁精簡設定 ＋ 本機 MCP AI 接入與 3 步教學
-*Live v1.3.0 Capture: Categorized 4-Tab Settings (`General / Modules / Chart / Support`) & Local 127.0.0.1 MCP Server 3-step setup guide with read-only default and 1-click JSON copy.*
-
-<img src="docs/screenshots/09-settings-4tabs-mcp-v130.png" alt="v1.3.0 Live 4-Tab Settings and Local MCP Guide" width="100%" />
-
-### 3. 交易工作區總覽：Red Folder 倒數 ＋ 止蝕風險計算器 ＋ 獨立跟單監控台
-*Trading layout overview: Red Folder countdown bar, Pre-Trade Stop-Loss Risk Calculator HUD, and Multi-Account Copy Monitor.*
-
-<img src="docs/screenshots/01-overview-hud-copy-redfolder.png" alt="Red Folder Bar, Risk Calculator HUD, and Floating Copy Monitor" width="100%" />
-
-### 4. 首次強制條款三選一彈窗（實機畫面）：實盤啟用 / 先看一下（Dry-Run）/ 暫時退出
+### 7. 首次強制條款三選一彈窗：實盤啟用 / 先看一下（Dry-Run）/ 暫時退出
 *First-Run 3-Option Consent Modal (Live Vest Capture): Enable Live, Preview First (Dry-Run), or Decline & Exit.*
 
 <img src="docs/screenshots/04-startup-3-options-modal.png" alt="First-Run 3-Option Consent Modal on Live Vest Markets" width="100%" />
 
-### 5. 真實手機（390×844）/ 平板（768×1024）視窗切換對比（`Alt+V`）
-*Real Native Tablet & Mobile Responsive Window Switcher (`Alt+V`).*
+### 8. 真實手機（390×844）/ 平板（768×1024）視窗切換對比
+*Real Native Tablet & Mobile Responsive Window Switcher.*
 
 <img src="docs/screenshots/05-tablet-mobile-viewport-switcher.png" alt="Tablet 768px and Mobile 390px Live Viewport Switcher Comparison" width="100%" />
 
-### 6. Vest 原生風格：6 色 BTC Workspaces 一鍵切換 ＋ 分頁鎖定帳號防呆
-*Vest Native Theme: 6-Color BTC Workspaces 1-Click Switcher & Per-Tab Account Lock Mismatch Guard.*
+### 9. 6 色 BTC Workspaces 一鍵切換 ＋ 分頁鎖定帳號防呆
+*6-Color BTC Workspaces 1-Click Switcher & Per-Tab Account Lock Mismatch Guard.*
 
-<img src="docs/screenshots/06-workspace-account-lock-demo.png" alt="Vest Native Theme 6-Color BTC Workspaces and Account Lock Guard Demo" width="100%" />
+<img src="docs/screenshots/06-workspace-account-lock-demo.png" alt="6-Color BTC Workspaces and Account Lock Guard Demo" width="100%" />
 
-### 7. 一鍵 Watchlist 預設包 ＋ 透明 `LQKINFX` 還原提示 ＋ 三層免費公告翻譯
+### 10. 一鍵 Watchlist 預設包 ＋ 透明 `LQKINFX` 還原提示 ＋ 三層免費公告翻譯
 *One-Click Watchlist Presets, Transparent `LQKINFX` Undo Toast, and 3-Tier Free Announcement Translator.*
 
 <img src="docs/screenshots/03-consent-coupon-news-translate.png" alt="Consent Modal, Transparent Coupon Undo Toast, and 3-Tier News Translator" width="100%" />
