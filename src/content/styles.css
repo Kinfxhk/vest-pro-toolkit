@@ -5,7 +5,7 @@
 /* ---------- Theme tokens ---------- */
 :root,
 [data-vpt-theme="vest_native"] {
-  color-scheme: dark;
+  --vpt-scheme: dark;
   --vpt-bg: #18191c;
   --vpt-bg-solid: #18191c;
   --vpt-surface: #222428;
@@ -38,7 +38,7 @@
 
 /* Midnight Slate */
 [data-vpt-theme="midnight"] {
-  color-scheme: dark;
+  --vpt-scheme: dark;
   --vpt-bg: #0f1117;
   --vpt-bg-solid: #0f1117;
   --vpt-surface: #171a23;
@@ -71,7 +71,7 @@
 
 /* OLED Focus */
 [data-vpt-theme="oled"] {
-  color-scheme: dark;
+  --vpt-scheme: dark;
   --vpt-bg: #0d0d0f;
   --vpt-bg-solid: #0d0d0f;
   --vpt-surface: #161619;
@@ -104,7 +104,7 @@
 
 /* Institutional — navy window, champagne accent, same surface roles */
 [data-vpt-theme="institutional"] {
-  color-scheme: dark;
+  --vpt-scheme: dark;
   --vpt-bg: #0c1220;
   --vpt-bg-solid: #0c1220;
   --vpt-surface: #141b2d;
@@ -137,7 +137,7 @@
 
 /* Emerald — jade window, mint accent, same surface roles */
 [data-vpt-theme="emerald"] {
-  color-scheme: dark;
+  --vpt-scheme: dark;
   --vpt-bg: #071412;
   --vpt-bg-solid: #071412;
   --vpt-surface: #10211c;
@@ -170,7 +170,7 @@
 
 /* Warm Daylight */
 [data-vpt-theme="light"] {
-  color-scheme: light;
+  --vpt-scheme: light;
   --vpt-bg: #f5f5f4;
   --vpt-bg-solid: #f5f5f4;
   --vpt-surface: #ffffff;
@@ -201,6 +201,23 @@
   --vpt-z: 2147483000;
 }
 
+
+/* color-scheme stays on toolkit roots. The theme attribute is also written on
+   documentElement, and a page-level color-scheme would restyle Vest's native controls. */
+.vpt-hud,
+.vpt-cm,
+.vpt-mt-controls,
+.vpt-toast-root,
+.vpt-consent-overlay,
+.vpt-consent-pill,
+.vpt-rf-bar,
+.vpt-rf-warn,
+.vpt-vp-pill,
+.vpt-lock-pill,
+.vpt-lock-banner,
+.vpt-ws-popover {
+  color-scheme: var(--vpt-scheme, dark);
+}
 
 .vpt-hud, .vpt-hud *,
 .vpt-cm, .vpt-cm *,
@@ -235,7 +252,7 @@
 }
 .vpt-btn:hover:not(:disabled) { background: var(--vpt-btn-hover); }
 .vpt-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-.vpt-btn-primary { background: var(--vpt-accent); color: var(--vpt-accent-ink); border-color: transparent; }
+.vpt-btn-primary { background: var(--vpt-accent-fill); color: var(--vpt-accent-ink); border-color: transparent; }
 .vpt-btn-primary:hover:not(:disabled) { background: var(--vpt-accent-hover); }
 .vpt-btn-secondary { background: rgba(56, 189, 248, 0.16); color: #38bdf8; border-color: rgba(56, 189, 248, 0.5); }
 .vpt-btn-secondary:hover:not(:disabled) { background: rgba(56, 189, 248, 0.26); }
@@ -418,13 +435,13 @@ html.vpt-viewport-mobile body.vpt-viewport-mobile {
   white-space: nowrap;
 }
 .vpt-vp-pill-win:hover {
-  background: var(--vpt-accent);
+  background: var(--vpt-accent-fill);
   color: var(--vpt-accent-ink);
 }
 .vpt-vp-pill-exit {
   appearance: none;
   border: none;
-  background: var(--vpt-accent);
+  background: var(--vpt-accent-fill);
   color: var(--vpt-accent-ink);
   font-size: 11px;
   font-weight: 700;
@@ -455,7 +472,7 @@ html.vpt-viewport-mobile body.vpt-viewport-mobile {
   text-overflow: ellipsis;
 }
 .vpt-device-win-btn:hover:not(:disabled) {
-  background: var(--vpt-accent);
+  background: var(--vpt-accent-fill);
   color: var(--vpt-accent-ink);
 }
 
@@ -518,7 +535,7 @@ html.vpt-viewport-mobile body.vpt-viewport-mobile {
   background: var(--vpt-bg-solid);
   background-color: var(--vpt-bg-solid);
   color: var(--vpt-text);
-  color-scheme: light dark;
+  color-scheme: var(--vpt-scheme, dark);
   box-shadow: var(--vpt-shadow);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -555,7 +572,7 @@ html.vpt-viewport-mobile body.vpt-viewport-mobile {
   border: none;
   background: transparent;
   color: var(--vpt-text);
-  color-scheme: light dark;
+  color-scheme: var(--vpt-scheme, dark);
   display: inline-flex;
   flex-direction: column;
   align-items: center;
@@ -743,7 +760,7 @@ html.vpt-viewport-mobile .vpt-hud:not(.vpt-collapsed) {
   color: var(--vpt-text);
 }
 .vpt-settings-subtab-on {
-  background: var(--vpt-accent);
+  background: var(--vpt-accent-fill);
   color: var(--vpt-accent-ink);
 }
 .vpt-settings-pane {
@@ -832,8 +849,8 @@ html.vpt-viewport-mobile .vpt-hud:not(.vpt-collapsed) {
   transition: transform 0.14s ease, background 0.14s ease;
 }
 .vpt-toggle-switch:checked {
-  background: var(--vpt-accent);
-  border-color: var(--vpt-accent);
+  background: var(--vpt-accent-fill);
+  border-color: var(--vpt-accent-fill);
 }
 .vpt-toggle-switch:checked::after {
   transform: translateX(14px);
@@ -941,7 +958,7 @@ html.vpt-viewport-mobile .vpt-hud:not(.vpt-collapsed) {
 }
 .vpt-seg-btn:hover { color: var(--vpt-text); }
 .vpt-seg-btn-on {
-  background: var(--vpt-accent);
+  background: var(--vpt-accent-fill);
   color: var(--vpt-accent-ink);
 }
 .vpt-theme-grid {
@@ -1007,7 +1024,7 @@ html.vpt-viewport-mobile .vpt-hud:not(.vpt-collapsed) {
 .vpt-warns li { color: var(--vpt-warn); font-size: 11px; }
 .vpt-warns li.vpt-warn-info { color: var(--vpt-muted); }
 .vpt-chip { background: var(--vpt-btn-bg); border: 1px solid var(--vpt-border); color: var(--vpt-text); border-radius: 999px; padding: 4px 10px; font-size: 12px; font-weight: 700; cursor: pointer; }
-.vpt-chip-on { background: var(--vpt-accent); color: var(--vpt-accent-ink); border-color: transparent; }
+.vpt-chip-on { background: var(--vpt-accent-fill); color: var(--vpt-accent-ink); border-color: transparent; }
 .vpt-inline { display: flex; align-items: center; gap: 6px; color: var(--vpt-muted); font-size: 11px; flex: 1; min-width: 110px; }
 .vpt-check { display: flex; align-items: center; gap: 6px; font-size: 11.5px; cursor: pointer; }
 .vpt-check input { accent-color: var(--vpt-accent); }
@@ -1425,7 +1442,7 @@ html.vpt-viewport-mobile .vpt-hud:not(.vpt-collapsed) {
   font-weight: 700;
 }
 .vpt-cm-pin-btn:hover:not(:disabled) {
-  background: var(--vpt-accent);
+  background: var(--vpt-accent-fill);
   color: var(--vpt-accent-ink);
 }
 .vpt-cm-pinned-badge {
@@ -1784,7 +1801,7 @@ html.vpt-viewport-mobile .vpt-hud:not(.vpt-collapsed) {
   transition: background 0.14s ease, color 0.14s ease;
 }
 .vpt-cm-discovery-banner:hover {
-  background: var(--vpt-accent);
+  background: var(--vpt-accent-fill);
   color: var(--vpt-accent-ink);
 }
 .vpt-cm-footer {
@@ -1828,7 +1845,7 @@ html.vpt-viewport-mobile .vpt-hud:not(.vpt-collapsed) {
   cursor: pointer;
   line-height: 1.4;
 }
-.vpt-mt-pill:hover { background: var(--vpt-accent); color: var(--vpt-accent-ink); }
+.vpt-mt-pill:hover { background: var(--vpt-accent-fill); color: var(--vpt-accent-ink); }
 .vpt-mt-pill-on { border-color: var(--vpt-accent); }
 .vpt-mt-note {
   font-size: 9.5px;
@@ -2478,11 +2495,11 @@ html.vpt-tweak-compact .vpt-tab {
   border: 1px solid var(--vpt-accent-border);
 }
 .vpt-partner-copy:hover {
-  background: var(--vpt-accent);
+  background: var(--vpt-accent-fill);
   color: var(--vpt-accent-ink);
 }
 .vpt-partner-copied {
-  background: var(--vpt-accent) !important;
+  background: var(--vpt-accent-fill) !important;
   color: var(--vpt-accent-ink) !important;
 }
 .vpt-partner-linkonly {
@@ -2653,7 +2670,7 @@ html.vpt-tweak-compact .vpt-tab {
   transition: background 120ms ease, transform 120ms ease;
 }
 .vpt-link-detach-btn:hover {
-  background: var(--vpt-accent);
+  background: var(--vpt-accent-fill);
   color: var(--vpt-accent-ink);
   transform: scale(1.06);
 }
