@@ -422,9 +422,8 @@ export function computeResponsiveLayout({
       const cmX = Math.round(S.left);
       const cmY = Math.round(Math.max(S.top, S.bottom - cmH));
       const hudX = Math.round(Math.max(cmX + cmW + PANEL_GAP, S.right - hudW));
-      const hudY = hud.dock?.startsWith('top')
-        ? Math.round(S.top)
-        : Math.round(Math.max(S.top, S.bottom - hudH));
+      // Top-anchor expanded HUD at S.top so opening/switching tabs never jumps vertically.
+      const hudY = Math.round(S.top);
 
       placements.copyMonitor = {
         x: cmX,
@@ -468,7 +467,8 @@ export function computeResponsiveLayout({
     const hudH = Math.min(toFinite(hud.height, 420), safeMaxH);
     const dock = hud.dock || 'bottom-right';
     let x = dock.endsWith('left') ? Math.round(S.left) : Math.round(S.right - hudW);
-    let y = dock.startsWith('top') ? Math.round(S.top) : Math.round(Math.max(S.top, S.bottom - hudH));
+    // Top-anchor expanded HUD at S.top so its titlebar stays rock-solid across all tabs.
+    let y = Math.round(S.top);
 
     // Avoid overlapping a manually dragged Copy Monitor if possible
     if (manualRect && rectsOverlap({ x, y, width: hudW, height: hudH }, manualRect, PANEL_GAP)) {

@@ -705,7 +705,6 @@ html.vpt-viewport-mobile body.vpt-viewport-mobile {
 }
 .vpt-capsule-label {
   writing-mode: vertical-rl;
-  transform: rotate(180deg);
   letter-spacing: 0.08em;
   color: var(--vpt-text);
   line-height: 1;
@@ -727,6 +726,7 @@ html.vpt-viewport-mobile body.vpt-viewport-mobile {
   overflow: hidden;
 }
 .vpt-capsule-badge:empty { display: none; }
+.vpt-hud.vpt-collapsed .vpt-capsule-badge { display: none !important; }
 .vpt-capsule-badge.vpt-neg {
   background: color-mix(in oklab, var(--vpt-neg) 14%, transparent);
   border-color: color-mix(in oklab, var(--vpt-neg) 45%, transparent);
@@ -2082,17 +2082,7 @@ html.vpt-viewport-mobile .vpt-hud:not(.vpt-collapsed) {
   width: 100%;
 }
 .vpt-hud.vpt-collapsed .vpt-capsule-ws-btn {
-  writing-mode: horizontal-tb;
-  border-left: none;
-  border-top: 1px solid var(--vpt-border);
-  border-radius: 0 0 8px 0;
-  justify-content: center;
-  width: 100%;
-  max-width: none;
-  padding: 6px 0;
-  color: var(--vpt-text);
-  background: transparent;
-  transition: background-color 150ms ease-out, border-color 150ms ease-out;
+  display: none !important;
 }
 .vpt-hud.vpt-collapsed .vpt-capsule-ws-btn:hover {
   background-color: var(--vpt-accent-soft);
@@ -2780,11 +2770,9 @@ html.vpt-tweak-compact .vpt-tab {
 @keyframes vpt-panel-reveal {
   from {
     opacity: 0;
-    transform: translateY(4px) scale(0.985);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
   }
 }
 

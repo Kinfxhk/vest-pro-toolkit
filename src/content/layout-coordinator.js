@@ -205,6 +205,9 @@ export function createLayoutCoordinator({
 
     const measure = (el) => {
       if (!isElementVisible(el)) return null;
+      const ow = el.offsetWidth;
+      const oh = el.offsetHeight;
+      if (ow > 0 && oh > 0) return { width: ow, height: oh };
       const r = el.getBoundingClientRect();
       return { width: r.width, height: r.height };
     };
@@ -359,7 +362,14 @@ export function createLayoutCoordinator({
   }
 
   const onWindowResize = () => scheduleReflow();
-  const onReflowEvent = () => scheduleReflow();
+  const onReflowEvent = (e) => {
+    const reason = e?.detail?.reason;
+    if (reason === 'hud-expand' || reason === 'hud-collapse') {
+      reflowNow();
+      return;
+    }
+    scheduleReflow();
+  };
   const onCollapseEvent = () => {
     try {
       onCollapseAll();
