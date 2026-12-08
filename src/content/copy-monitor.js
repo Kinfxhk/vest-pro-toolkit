@@ -2512,7 +2512,7 @@ export function createCopyMonitor({
     if (entry.starBtn.title !== starTitle) entry.starBtn.title = starTitle;
     setAttrIfDiff(entry.starBtn, 'aria-label', starTitle);
     setAttrIfDiff(entry.starBtn, 'aria-pressed', isMaster ? 'true' : 'false');
-    setTextIfDiff(entry.starBtn, isMaster ? '★' : '☆');
+    setTextIfDiff(entry.starBtn, '');
 
     setClassIfDiff(entry.acctNameBtn, `vpt-cm-acct-name vpt-cm-acct-name-btn ${isMaster ? 'vpt-cm-acct-name-master' : ''}`);
     if (entry.acctNameBtn.title !== starTitle) entry.acctNameBtn.title = starTitle;
@@ -2885,10 +2885,10 @@ export function createCopyMonitor({
     if (shell.isPreview) {
       const hoverHint = tr('cm.hoverPreviewHint');
       if (shell.statusBadge.title !== hoverHint) shell.statusBadge.title = hoverHint;
-      setTextIfDiff(shell.statusBadge, `📌 ${tr('cm.mode.expanded')}`);
+      setTextIfDiff(shell.statusBadge, tr('cm.mode.expanded'));
       setTextIfDiff(shell.previewHintEl, hoverHint);
     } else {
-      setTextIfDiff(shell.statusBadge, `📌 ${tr('cm.pinned')}`);
+      setTextIfDiff(shell.statusBadge, tr('cm.pinned'));
     }
 
     shell.allBeBtn.disabled = summary.openCount === 0;
@@ -2903,7 +2903,7 @@ export function createCopyMonitor({
 
     const dockLabel = tr('cm.dockHeader');
     if (shell.dockHeaderBtn.title !== dockLabel) shell.dockHeaderBtn.title = dockLabel;
-    setTextIfDiff(shell.dockHeaderBtn, `⌖ ${dockLabel}`);
+    setTextIfDiff(shell.dockHeaderBtn, dockLabel);
     if (shell.miniBtn) {
       const miniTitle = tr('cm.mode.mini');
       if (shell.miniBtn.title !== miniTitle) shell.miniBtn.title = miniTitle;
@@ -3154,9 +3154,9 @@ export function createCopyMonitor({
           detachLinkedPair({ notify: true });
         },
       },
-      '🔗',
+      '',
     );
-    const chevron = h('span', { class: 'vpt-cm-pill-chevron', 'aria-hidden': 'true' }, '▾');
+    const chevron = h('span', { class: 'vpt-cm-pill-chevron', 'aria-hidden': 'true' });
     const pill = h(
       'div',
       {

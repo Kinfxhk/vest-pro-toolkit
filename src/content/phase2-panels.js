@@ -917,7 +917,7 @@ export function buildPartnerCodesSection({ getSettings }) {
   let expanded = false;
   const copyTimers = new Set();
 
-  const chevronEl = h('span', { class: 'vpt-partner-chevron', 'aria-hidden': 'true' }, '▸');
+  const chevronEl = h('span', { class: 'vpt-partner-chevron', 'aria-hidden': 'true' });
   const countEl = h('span', { class: 'vpt-partner-count' }, tr('partners.count', { n: PARTNER_CODES.length }));
   const toggleBtn = h(
     'button',
@@ -962,7 +962,7 @@ export function buildPartnerCodesSection({ getSettings }) {
               if (globalThis.navigator?.clipboard?.writeText) {
                 await globalThis.navigator.clipboard.writeText(partner.code);
               }
-              copyBtn.textContent = `✓ ${tr('partners.copied')}`;
+              copyBtn.textContent = tr('partners.copied');
               copyBtn.classList.add('vpt-partner-copied');
               showToast({
                 message: tr('partners.copiedToast', { firm: partner.name, code: partner.code }),
@@ -1014,7 +1014,7 @@ export function buildPartnerCodesSection({ getSettings }) {
 
   function syncExpanded() {
     toggleBtn.setAttribute('aria-expanded', String(expanded));
-    chevronEl.textContent = expanded ? '▾' : '▸';
+    chevronEl.classList.toggle('is-open', expanded);
     bodyEl.style.display = expanded ? 'flex' : 'none';
   }
 

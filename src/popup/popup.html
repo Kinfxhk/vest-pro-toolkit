@@ -7,21 +7,35 @@
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
-    <header class="top">
-      <div class="logo">V</div>
+    <header class="studio-head">
+      <div class="mark" aria-hidden="true">V</div>
       <div class="brand">
-        <div class="brand-name" data-i18n="app.name">Vest Pro Toolkit</div>
+        <div class="brand-row">
+          <div class="brand-name" data-i18n="app.name">Vest Pro Toolkit</div>
+          <span class="pro-badge" aria-hidden="true">PRO</span>
+        </div>
         <div class="brand-by" data-i18n="app.byline">by KINFX / Propfirms Drama</div>
       </div>
-      <select id="locale" class="select" aria-label="Language"></select>
+      <select id="locale" class="select locale-select" aria-label="Language"></select>
     </header>
 
-    <section id="consent-banner" class="banner" hidden>
-      <span id="consent-banner-text"></span>
+    <section id="consent-banner" class="next-step" hidden>
+      <div class="next-step-copy">
+        <div class="kicker" data-i18n="popup.next">Next</div>
+        <p id="consent-banner-text"></p>
+      </div>
       <button id="open-vest" class="btn primary" type="button" data-i18n="popup.openVest">Open Vest</button>
     </section>
 
     <section id="update-banner" class="update-banner" role="status" hidden></section>
+
+    <section class="status-rail">
+      <div class="exec-mode-row">
+        <span class="kicker" data-i18n="mode.label">Execution Mode</span>
+        <span id="exec-mode-badge" class="badge dry">DRY-RUN</span>
+        <button id="toggle-exec-mode" class="btn exec-switch-btn" type="button">Switch to LIVE</button>
+      </div>
+    </section>
 
     <section class="card">
       <h2 data-i18n="hud.settings.appearance">Appearance &amp; Viewport</h2>
@@ -66,11 +80,6 @@
       <label class="toggle"><input type="checkbox" data-feature="chartVisuals" /><span data-i18n="popup.feat.chartVisuals">Chart Visuals (Clean Arrows &amp; Translucent Tags)</span></label>
       <label class="toggle"><input type="checkbox" data-feature="workspaces" /><span data-i18n="popup.feat.workspaces">Named Workspaces &amp; Chart Snapshots</span></label>
       <label class="toggle"><input type="checkbox" data-feature="accountLock" /><span data-i18n="popup.feat.accountLock">Per-Tab Account Lock Guard</span></label>
-      <div class="exec-mode-row">
-        <span data-i18n="mode.label">Execution Mode</span>
-        <span id="exec-mode-badge" class="badge dry">DRY-RUN</span>
-        <button id="toggle-exec-mode" class="btn exec-switch-btn" type="button">Switch to LIVE</button>
-      </div>
       <label class="toggle">
         <input type="checkbox" data-flag="copyMonitorEnabled" />
         <span data-i18n="popup.feat.copyMonitor">Trade Copy Monitor Window</span>
@@ -106,7 +115,7 @@
       <button id="partner-toggle" class="partner-toggle" type="button" aria-expanded="false">
         <span class="partner-toggle-title" data-i18n="partners.title">Support Open Source · Partner Codes</span>
         <span id="partner-count" class="partner-count"></span>
-        <span id="partner-chevron" class="partner-chevron" aria-hidden="true">▸</span>
+        <span id="partner-chevron" class="partner-chevron" aria-hidden="true"></span>
       </button>
       <div id="partner-body" class="partner-body" hidden>
         <div id="partner-list" class="partner-list"></div>
@@ -130,7 +139,7 @@
     <section class="card">
       <h2 data-i18n="report.title">Privacy-First Issue Reporting</h2>
       <div class="row">
-        <button id="report-github" class="btn primary" type="button" data-i18n="report.github">Report on GitHub</button>
+        <button id="report-github" class="btn" type="button" data-i18n="report.github">Report on GitHub</button>
         <button id="copy-diagnostics" class="btn" type="button" data-i18n="report.copy">Copy Anonymous Diagnostics</button>
       </div>
       <p class="hint" data-i18n="report.privacyHint"></p>
@@ -150,6 +159,7 @@
         <button id="refresh" class="btn" type="button" data-i18n="popup.refresh">Refresh data</button>
       </div>
       <p class="hint" id="data-status"></p>
+      <p class="hint empty-next" id="data-next" hidden></p>
       <p class="hint" id="message" role="status"></p>
       <div id="terms-panel" class="terms" hidden>
         <div id="terms-body"></div>

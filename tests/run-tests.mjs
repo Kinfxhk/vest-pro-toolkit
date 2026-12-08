@@ -2909,8 +2909,8 @@ describe('update-checker: semver comparison, opt-outs, 12h cache & read-only inv
   });
 });
 
-// ====================================================================== v1.1.0-beta.1: Vest Native Theme, Workspaces, Account Lock & UI Tweaks
-describe('v1.1.0-beta.1: Vest Official Native Theme (vest_native)', () => {
+// ====================================================================== v1.1.0-beta.1: Studio Neutral theme, Workspaces, Account Lock & UI Tweaks
+describe('v1.1.0-beta.1: Studio Neutral default theme (id vest_native)', () => {
   it('places vest_native first in THEMES and sets it as DEFAULT_THEME', () => {
     assert.equal(constants.THEMES[0], 'vest_native');
     assert.equal(constants.DEFAULT_THEME, 'vest_native');
@@ -2918,11 +2918,15 @@ describe('v1.1.0-beta.1: Vest Official Native Theme (vest_native)', () => {
     for (const loc of i18n.SUPPORTED_LOCALES) {
       const label = i18n.t(loc, 'theme.vest_native');
       assert.ok(label && label !== 'theme.vest_native', `missing ${loc}.theme.vest_native`);
-      assert.match(label, /Vest/);
     }
+    assert.match(i18n.t('en', 'theme.vest_native'), /Studio Neutral/);
+    assert.match(i18n.t('zh-HK', 'theme.vest_native'), /專業炭灰/);
+    assert.match(i18n.t('en', 'theme.midnight'), /Midnight Slate/);
+    assert.match(i18n.t('en', 'theme.oled'), /OLED Focus/);
+    assert.match(i18n.t('en', 'theme.light'), /Warm Daylight/);
   });
 
-  it('styles.css & popup.css implement [data-vpt-theme="vest_native"] with Vest oklch tokens, 0.5rem radius, and tabular-nums', () => {
+  it('styles.css & popup.css implement Studio Neutral tokens on vest_native, with sibling families', () => {
     const contentCss = readFileSync(join(ROOT, 'src/content/styles.css'), 'utf8');
     const popupCss = readFileSync(join(ROOT, 'src/popup/popup.css'), 'utf8');
     for (const [name, css] of [
@@ -2930,17 +2934,18 @@ describe('v1.1.0-beta.1: Vest Official Native Theme (vest_native)', () => {
       ['popup.css', popupCss],
     ]) {
       assert.match(css, /\[data-vpt-theme="vest_native"\]/, `${name}: missing vest_native selector`);
-      assert.match(css, /oklch\(19\.81%\s+\.0097\s+159\.06\)/, `${name}: missing Vest dark card token`);
-      assert.match(css, /oklch\(16\.84%\s+0\s+0\)/, `${name}: missing Vest dark background token`);
-      assert.match(css, /oklch\(72%\s+\.12\s+160\)/, `${name}: missing Vest dark primary token`);
-      assert.match(css, /oklch\(28\.09%\s+0\s+0\)/, `${name}: missing Vest dark border token`);
-      assert.match(css, /oklch\(78%\s+\.18\s+160\)/, `${name}: missing Vest dark long token`);
-      assert.match(css, /oklch\(65\.16%\s+\.2344\s+24\.4\)/, `${name}: missing Vest short token`);
-      assert.match(css, /oklch\(95%\s+0\s+0\)/, `${name}: missing Vest light background token`);
-      assert.match(css, /oklch\(100%\s+0\s+0\)/, `${name}: missing Vest light card token`);
-      assert.match(css, /oklch\(35%\s+\.06\s+160\)/, `${name}: missing Vest light primary token`);
-      assert.match(css, /var\(--radius,\s*0\.5rem\)/, `${name}: missing Vest 0.5rem radius var`);
+      assert.match(css, /#18191c/, `${name}: missing Studio Neutral window`);
+      assert.match(css, /#222428/, `${name}: missing Studio Neutral card`);
+      assert.match(css, /#2b2e34/, `${name}: missing Studio Neutral subtle`);
+      assert.match(css, /#32353b/, `${name}: missing Studio Neutral border`);
+      assert.match(css, /#3b82f6/, `${name}: missing Studio Neutral accent`);
       assert.match(css, /tabular-nums/, `${name}: missing tabular-nums`);
+      assert.match(css, /#0f1117/, `${name}: missing Midnight Slate window`);
+      assert.match(css, /#60a5fa/, `${name}: missing Midnight Slate accent`);
+      assert.match(css, /#f5f5f4/, `${name}: missing Warm Daylight window`);
+      assert.match(css, /#2563eb/, `${name}: missing Warm Daylight accent`);
+      assert.match(css, /#0d0d0f/, `${name}: missing OLED Focus window`);
+      assert.match(css, /#38bdf8/, `${name}: missing OLED Focus accent`);
     }
   });
 });

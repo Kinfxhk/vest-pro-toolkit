@@ -87,15 +87,6 @@ const PRESETS = [50, 100, 200];
 const PCT_PRESETS = [0.5, 1, 2];
 const DRAG_THRESHOLD_PX = 4;
 
-const THEME_SWATCHES = Object.freeze({
-  vest_native: 'linear-gradient(135deg, oklch(19.81% .0097 159.06) 45%, oklch(72% .12 160) 45%)',
-  midnight: 'linear-gradient(135deg, #0d121e 45%, #22d3ee 45%)',
-  oled: 'linear-gradient(135deg, #000000 45%, #f59e0b 45%)',
-  institutional: 'linear-gradient(135deg, #0a1226 45%, #d4af37 45%)',
-  emerald: 'linear-gradient(135deg, #071714 45%, #34d399 45%)',
-  light: 'linear-gradient(135deg, #f8fafc 45%, #0f766e 45%)',
-});
-
 /**
  * Pure zero-obstruction default dock for the collapsed Settings/HUD edge tab (unit-testable in Node).
  * Flush to the left viewport edge (`left: 0`, `bottom: 120`) on every width so it never covers
@@ -759,7 +750,7 @@ export function createHud({
       h('div', { class: 'vpt-qty-box' }, h('span', { class: 'vpt-field-label' }, tr('risk.calcQty')), qtyOut, qtyRisk),
       h('div', { class: 'vpt-row' }, useBtn, fillBtn),
       statusEl,
-      h('p', { class: 'vpt-edu' }, `💡 ${tr('risk.education')}`),
+      h('p', { class: 'vpt-edu' }, tr('risk.education')),
     );
 
     function setRiskUsd(nextVal) {
@@ -1031,9 +1022,16 @@ export function createHud({
           {
             type: 'button',
             class: 'vpt-theme-pill',
+            'data-theme': id,
             onClick: () => saveSettings({ theme: id }),
           },
-          h('span', { class: 'vpt-theme-dot', style: { background: THEME_SWATCHES[id] } }),
+          h(
+            'span',
+            { class: 'vpt-theme-strip', 'aria-hidden': 'true' },
+            h('span', { class: 'vpt-theme-strip-window' }),
+            h('span', { class: 'vpt-theme-strip-card' }),
+            h('span', { class: 'vpt-theme-strip-accent' }),
+          ),
           h('span', { class: 'vpt-theme-name' }, tr(`theme.${id}`)),
         );
         themeBtns[id] = btn;
@@ -1722,7 +1720,7 @@ export function createHud({
           detachLinkedPair({ notify: true });
         },
       },
-      '🔗',
+      '',
     );
     updateCapsuleBadge();
     const capsule = h(
@@ -1838,8 +1836,13 @@ export function createHud({
     const header = h(
       'div',
       { class: 'vpt-hud-header', title: tr('hud.capsule.dragHint') },
-      h('span', { class: 'vpt-hud-logo' }, 'V'),
-      h('span', { class: 'vpt-hud-title' }, t(loc(), 'app.name')),
+      h(
+        'span',
+        { class: 'vpt-hud-brand' },
+        h('span', { class: 'vpt-hud-logo', 'aria-hidden': 'true' }, 'V'),
+        h('span', { class: 'vpt-hud-title' }, t(loc(), 'app.name')),
+        h('span', { class: 'vpt-pro-badge', 'aria-hidden': 'true' }, 'PRO'),
+      ),
       h('span', { class: 'vpt-spacer' }),
       resetLayoutBtn,
       collapseAllBtn,
