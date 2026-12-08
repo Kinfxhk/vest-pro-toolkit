@@ -11,7 +11,16 @@ export const GITHUB_REPO = 'Kinfxhk/vest-pro-toolkit';
 export const EXECUTION_MODES = Object.freeze(['dry_run', 'live']);
 export const DEFAULT_EXECUTION_MODE = 'dry_run';
 
-export const THEMES = Object.freeze(['vest_native', 'midnight', 'oled', 'institutional', 'emerald', 'light']);
+export const THEMES = Object.freeze([
+  'vest_native',
+  'midnight',
+  'oled',
+  'institutional',
+  'emerald',
+  'light',
+  'soft_paper',
+  'soft_graphite',
+]);
 export const DEFAULT_THEME = 'vest_native';
 
 export const VIEWPORT_MODES = Object.freeze(['desktop', 'tablet', 'mobile']);

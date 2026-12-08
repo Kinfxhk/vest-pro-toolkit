@@ -168,12 +168,14 @@ const ROWS = [
 
   // ---- themes ----
   ['theme.label', 'Theme', '主題配色', '主題配色', '主题配色', 'テーマ', '테마'],
-  ['theme.vest_native', 'Vest Native', 'Vest 原生風格', 'Vest 原生風格', 'Vest 原生风格', 'Vest ネイティブ', 'Vest 네이티브'],
-  ['theme.midnight', 'Midnight', '午夜青藍', '午夜青藍', '午夜青蓝', 'ミッドナイト', '미드나잇'],
-  ['theme.oled', 'OLED Black', '純黑終端', '純黑終端', '纯黑终端', 'OLED ブラック', 'OLED 블랙'],
+  ['theme.vest_native', 'Studio Neutral', '專業炭灰', '專業炭灰', '专业炭灰', 'Studio Neutral', 'Studio Neutral'],
+  ['theme.midnight', 'Midnight Slate', '深空暗藍', '深空暗藍', '深空暗蓝', 'Midnight Slate', 'Midnight Slate'],
+  ['theme.oled', 'OLED Focus', '極致暗房', '極致暗房', '极致暗房', 'OLED Focus', 'OLED Focus'],
   ['theme.institutional', 'Institutional', '機構金藍', '機構金藍', '机构金蓝', 'インスティテューショナル', '인스티튜셔널'],
   ['theme.emerald', 'Emerald', '翡翠夜幕', '翡翠夜幕', '翡翠夜幕', 'エメラルド', '에메랄드'],
-  ['theme.light', 'Clean Light', '高對比淺色', '高對比淺色', '高对比浅色', 'クリーンライト', '클린 라이트'],
+  ['theme.light', 'Warm Daylight', '柔光護眼', '柔光護眼', '柔光护眼', 'Warm Daylight', 'Warm Daylight'],
+  ['theme.soft_paper', 'Soft Paper', '柔光紙本', '柔光紙本', '柔光纸本', 'Soft Paper', 'Soft Paper'],
+  ['theme.soft_graphite', 'Soft Graphite', '低眩石墨', '低眩石墨', '低眩石墨', 'Soft Graphite', 'Soft Graphite'],
 
   // ---- viewport ----
   ['viewport.label', 'Viewport Mode', '介面視窗模式', '介面視窗模式', '界面视口模式', 'ビューポート切替', '화면 모드'],
@@ -205,6 +207,7 @@ const ROWS = [
   ['errlog.clear', 'Clear', '清除', '清除', '清除', '消去', '지우기'],
   ['errlog.cleared', 'Local error log cleared.', '已清除本機錯誤日誌。', '已清除本機錯誤日誌。', '已清除本地错误日志。', 'ローカルエラーログを消去しました。', '로컬 오류 로그가 삭제되었습니다.'],
   ['errlog.empty', 'No local extension errors recorded.', '暫無本機擴充功能錯誤記錄。', '暫無本機擴充功能錯誤記錄。', '暂无本地扩展错误记录。', '記録された拡張機能エラーはありません。', '기록된 로컬 확장 오류 없음.'],
+  ['errlog.emptyNext', 'Nothing to review yet. New local errors will list here.', '目前無需檢視。新的本機錯誤會列在這裡。', '目前無需檢視。新的本機錯誤會列在這裡。', '目前无需查看。新的本地错误会列在这里。', '確認事項はありません。新しいローカルエラーがここに表示されます。', '확인할 항목이 없습니다. 새 로컬 오류가 여기에 표시됩니다.'],
   ['errlog.privacyNote', 'Stored locally only (max 50, PII-scrubbed). Never sent automatically.', '僅存於本機（最多 50 筆，已去敏），絕不會自動傳送。', '僅存於本機（最多 50 筆，已去敏），絕不會自動傳送。', '仅存于本地（最多 50 条，已脱敏），绝不会自动发送。', 'ローカル保存のみ（最大 50 件・個人情報除去済）。自動送信されません。', '로컬에만 저장(최대 50건, 민감정보 제거). 자동 전송되지 않습니다.'],
 
   // ---- risk panel ----
@@ -408,6 +411,7 @@ const ROWS = [
   ['popup.hideTerms', 'Hide terms', '隱藏條款', '隱藏條款', '隐藏条款', '規約を隠す', '약관 숨기기'],
   ['popup.withdraw', 'Withdraw consent (disable all)', '撤回同意（停用全部功能）', '撤回同意（停用全部功能）', '撤回同意（停用全部功能）', '同意を撤回（全機能停止）', '동의 철회 (모든 기능 비활성화)'],
   ['popup.withdrawn', 'Consent withdrawn. Accept again on Vest to re-enable.', '已撤回同意，請於 Vest 頁面重新同意以啟用。', '已撤回同意，請於 Vest 頁面重新同意以啟用。', '已撤回同意，请在 Vest 页面重新同意以启用。', '同意を撤回しました。再有効化するには Vest 画面で再度同意してください。', '동의가 철회되었습니다. 다시 활성화하려면 Vest 페이지에서 재동의하세요.'],
+  ['popup.next', 'Next', '下一步', '下一步', '下一步', '次の手順', '다음'],
   ['popup.notAccepted', 'Terms not accepted yet. Open Vest and accept to enable the toolkit.', '尚未同意條款。請開啟 Vest 並同意後才可啟用。', '尚未同意條款。請開啟 Vest 並同意後才可啟用。', '尚未同意条款。请打开 Vest 并同意后才可启用。', '規約未同意です。Vest を開いて同意すると有効になります。', '아직 약관에 동의하지 않았습니다. Vest를 열어 동의하면 활성화됩니다.'],
   ['popup.accepted', 'Terms accepted on {date}', '已於 {date} 同意條款', '已於 {date} 同意條款', '已于 {date} 同意条款', '{date} に同意済み', '{date}에 동의함'],
   ['popup.openVest', 'Open Vest', '開啟 Vest', '開啟 Vest', '打开 Vest', 'Vest を開く', 'Vest 열기'],
@@ -417,6 +421,7 @@ const ROWS = [
   ['popup.refreshFailed', 'Refresh failed: {error}', '更新失敗：{error}', '更新失敗：{error}', '更新失败：{error}', '更新失敗：{error}', '새로고침 실패: {error}'],
   ['popup.dataStatus', 'Contracts: {symbols} · Calendar events: {events}', '合約：{symbols} · 日曆事件：{events}', '合約：{symbols} · 日曆事件：{events}', '合约：{symbols} · 日历事件：{events}', '銘柄：{symbols} · 指標イベント：{events}', '계약: {symbols} · 일정 이벤트: {events}'],
   ['popup.noData', 'No cached data yet', '暫無快取資料', '暫無快取資料', '暂无缓存数据', 'キャッシュデータなし', '캐시된 데이터 없음'],
+  ['popup.noDataNext', 'Open Vest, then use Refresh data.', '開啟 Vest 後，按「重新整理資料」。', '開啟 Vest 後，按「重新整理資料」。', '打开 Vest 后，按「刷新数据」。', 'Vest を開いてから「データ更新」を押してください。', 'Vest를 연 다음 데이터 새로고침을 누르세요.'],
   ['popup.privacyNote', 'Zero telemetry. Tokens never leave the Vest tab.', '零遙測。Token 絕不離開 Vest 分頁。', '零遙測。Token 絕不離開 Vest 分頁。', '零遥测。Token 绝不离开 Vest 标签页。', 'テレメトリゼロ。Token は Vest タブ外へ送信されません。', '텔레메트리 제로. 토큰은 Vest 탭 밖으로 나가지 않습니다.'],
   ['popup.disclaimer', 'Independent community tool, not affiliated with Vest Markets.', '獨立社群工具，與 Vest Markets 無任何關係。', '獨立社群工具，與 Vest Markets 無任何關係。', '独立社群工具，与 Vest Markets 无任何关系。', '独立コミュニティツール（Vest Markets とは無関係）。', '독립 커뮤니티 도구이며 Vest Markets와 무관합니다.'],
   ['popup.saved', 'Saved', '已儲存', '已儲存', '已保存', '保存しました', '저장됨'],
@@ -855,7 +860,7 @@ const ROWS = [
   ],
   ['dock.linkedTitle', 'Linked capsules — click to detach (or hold Alt while dragging)', '已磁吸連動 — 點擊解除連動（或按住 Alt 拖曳）', '已磁吸連動 — 點擊解除連動（或按住 Alt 拖曳）', '已磁吸联动 — 点击解除联动（或按住 Alt 拖动）', '連結中 — クリックで解除（または Alt キーを押しながらドラッグ）', '연결됨 — 클릭하여 분리 (또는 Alt를 누르고 드래그)'],
   ['dock.detachedToast', 'Capsules detached — drag freely or bring close to snap together.', '已解除磁吸連動，可自由拖曳或靠近重新吸附。', '已解除磁吸連動，可自由拖曳或靠近重新吸附。', '已解除磁吸联动，可自由拖动或靠近重新吸附。', '連結を解除しました。自由に移動するか近づけて再連結できます。', '캡슐 연결이 해제되었습니다. 자유롭게 이동하거나 가까이 대면 다시 붙습니다.'],
-  ['dock.linkedToast', 'Capsules magnetically linked! Click 🔗 or hold Alt to detach.', '已磁吸連動！點擊 🔗 或按住 Alt 拖曳即可分離。', '已磁吸連動！點擊 🔗 或按住 Alt 拖曳即可分離。', '已磁吸联动！点击 🔗 或按住 Alt 拖动即可分离。', 'カプセルを連結しました。🔗 クリックまたは Alt ドラッグで解除できます。', '캡슐이 자석처럼 연결되었습니다! 🔗 클릭 또는 Alt 드래그로 분리하세요.'],
+  ['dock.linkedToast', 'Capsules linked. Click the link mark or hold Alt to detach.', '已磁吸連動。點擊連動標記或按住 Alt 拖曳即可分離。', '已磁吸連動。點擊連動標記或按住 Alt 拖曳即可分離。', '已磁吸联动。点击连动标记或按住 Alt 拖动即可分离。', 'カプセルを連結しました。リンク印をクリックするか Alt ドラッグで解除できます。', '캡슐이 연결되었습니다. 연결 표시를 클릭하거나 Alt 드래그로 분리하세요.'],
 ];
 
 function buildMessages(rows) {

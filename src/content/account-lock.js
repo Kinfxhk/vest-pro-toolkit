@@ -332,7 +332,7 @@ export function createAccountLock({
     const lockedLabel = labelFor(detail.lockedAccountId || state.lockedAccountId, state.label);
     const activeLabel = labelFor(detail.activeAccountId || state.currentAccountId, detail.activeAccountId || '');
     showToast({
-      message: `🔒 ${tr('lock.mismatchBanner', { locked: lockedLabel, current: activeLabel })}`,
+      message: tr('lock.mismatchBanner', { locked: lockedLabel, current: activeLabel }),
       tone: 'warn',
       timeoutMs: 5000,
     });
@@ -461,7 +461,7 @@ export function createAccountLock({
     pillEl.title = tr('lock.pillHint');
     pillEl.classList.toggle('vpt-lock-pill-mismatch', state.mismatch);
     pillDotEl.style.background = state.colorHex || 'var(--vpt-accent)';
-    pillLabelEl.textContent = `🔒 ${pillText}`;
+    pillLabelEl.textContent = pillText;
 
     // 2. Non-destructive Mismatch Warning Banner at top-right near order ticket
     if (state.mismatch) {

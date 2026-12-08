@@ -1268,9 +1268,14 @@ describe('data sources (background fetch/cache)', () => {
 
 // ====================================================================== viewport, themes & HUD positioning
 describe('viewport mode, themes & HUD position clamping', () => {
-  it('defines the 6 curated themes (default vest_native) and 3 viewport modes', () => {
-    assert.deepEqual([...constants.THEMES], ['vest_native', 'midnight', 'oled', 'institutional', 'emerald', 'light']);
+  it('defines the curated themes (default vest_native) and 3 viewport modes', () => {
+    assert.deepEqual([...constants.THEMES], [
+      'vest_native', 'midnight', 'oled', 'institutional', 'emerald', 'light', 'soft_paper', 'soft_graphite',
+    ]);
     assert.equal(constants.DEFAULT_THEME, 'vest_native');
+    assert.equal(settingsMod.mergeSettings({ theme: 'not-a-theme' }).theme, 'vest_native');
+    assert.equal(settingsMod.mergeSettings({ theme: 'soft_paper' }).theme, 'soft_paper');
+    assert.equal(settingsMod.mergeSettings({ theme: 'soft_graphite' }).theme, 'soft_graphite');
     assert.deepEqual([...constants.VIEWPORT_MODES], ['desktop', 'tablet', 'mobile']);
     assert.equal(constants.DEFAULT_VIEWPORT_MODE, 'desktop');
     assert.equal(viewportMode.getViewportWidth('desktop'), null);
@@ -2909,20 +2914,34 @@ describe('update-checker: semver comparison, opt-outs, 12h cache & read-only inv
   });
 });
 
-// ====================================================================== v1.1.0-beta.1: Vest Native Theme, Workspaces, Account Lock & UI Tweaks
-describe('v1.1.0-beta.1: Vest Official Native Theme (vest_native)', () => {
+// ====================================================================== v1.1.0-beta.1: Studio Neutral theme, Workspaces, Account Lock & UI Tweaks
+describe('v1.1.0-beta.1: Studio Neutral default theme (id vest_native)', () => {
   it('places vest_native first in THEMES and sets it as DEFAULT_THEME', () => {
     assert.equal(constants.THEMES[0], 'vest_native');
     assert.equal(constants.DEFAULT_THEME, 'vest_native');
-    assert.equal(constants.THEMES.length, 6);
+    assert.equal(constants.THEMES.length, 8);
     for (const loc of i18n.SUPPORTED_LOCALES) {
       const label = i18n.t(loc, 'theme.vest_native');
       assert.ok(label && label !== 'theme.vest_native', `missing ${loc}.theme.vest_native`);
-      assert.match(label, /Vest/);
+    }
+    assert.match(i18n.t('en', 'theme.vest_native'), /Studio Neutral/);
+    assert.match(i18n.t('zh-HK', 'theme.vest_native'), /專業炭灰/);
+    assert.match(i18n.t('en', 'theme.midnight'), /Midnight Slate/);
+    assert.match(i18n.t('en', 'theme.oled'), /OLED Focus/);
+    assert.match(i18n.t('en', 'theme.light'), /Warm Daylight/);
+    assert.match(i18n.t('en', 'theme.soft_paper'), /Soft Paper/);
+    assert.match(i18n.t('zh-HK', 'theme.soft_paper'), /柔光紙本/);
+    assert.match(i18n.t('en', 'theme.soft_graphite'), /Soft Graphite/);
+    assert.match(i18n.t('zh-HK', 'theme.soft_graphite'), /低眩石墨/);
+    for (const loc of i18n.SUPPORTED_LOCALES) {
+      for (const id of ['soft_paper', 'soft_graphite']) {
+        const label = i18n.t(loc, `theme.${id}`);
+        assert.ok(label && label !== `theme.${id}`, `missing ${loc}.theme.${id}`);
+      }
     }
   });
 
-  it('styles.css & popup.css implement [data-vpt-theme="vest_native"] with Vest oklch tokens, 0.5rem radius, and tabular-nums', () => {
+  it('styles.css & popup.css implement Studio Neutral tokens on vest_native, with sibling families', () => {
     const contentCss = readFileSync(join(ROOT, 'src/content/styles.css'), 'utf8');
     const popupCss = readFileSync(join(ROOT, 'src/popup/popup.css'), 'utf8');
     for (const [name, css] of [
@@ -2930,18 +2949,41 @@ describe('v1.1.0-beta.1: Vest Official Native Theme (vest_native)', () => {
       ['popup.css', popupCss],
     ]) {
       assert.match(css, /\[data-vpt-theme="vest_native"\]/, `${name}: missing vest_native selector`);
-      assert.match(css, /oklch\(19\.81%\s+\.0097\s+159\.06\)/, `${name}: missing Vest dark card token`);
-      assert.match(css, /oklch\(16\.84%\s+0\s+0\)/, `${name}: missing Vest dark background token`);
-      assert.match(css, /oklch\(72%\s+\.12\s+160\)/, `${name}: missing Vest dark primary token`);
-      assert.match(css, /oklch\(28\.09%\s+0\s+0\)/, `${name}: missing Vest dark border token`);
-      assert.match(css, /oklch\(78%\s+\.18\s+160\)/, `${name}: missing Vest dark long token`);
-      assert.match(css, /oklch\(65\.16%\s+\.2344\s+24\.4\)/, `${name}: missing Vest short token`);
-      assert.match(css, /oklch\(95%\s+0\s+0\)/, `${name}: missing Vest light background token`);
-      assert.match(css, /oklch\(100%\s+0\s+0\)/, `${name}: missing Vest light card token`);
-      assert.match(css, /oklch\(35%\s+\.06\s+160\)/, `${name}: missing Vest light primary token`);
-      assert.match(css, /var\(--radius,\s*0\.5rem\)/, `${name}: missing Vest 0.5rem radius var`);
+      assert.match(css, /#18191c/, `${name}: missing Studio Neutral window`);
+      assert.match(css, /#222428/, `${name}: missing Studio Neutral card`);
+      assert.match(css, /#2b2e34/, `${name}: missing Studio Neutral subtle`);
+      assert.match(css, /#32353b/, `${name}: missing Studio Neutral border`);
+      assert.match(css, /#3b82f6/, `${name}: missing Studio Neutral accent`);
       assert.match(css, /tabular-nums/, `${name}: missing tabular-nums`);
+      assert.match(css, /#0f1117/, `${name}: missing Midnight Slate window`);
+      assert.match(css, /#60a5fa/, `${name}: missing Midnight Slate accent`);
+      assert.match(css, /#f5f5f4/, `${name}: missing Warm Daylight window`);
+      assert.match(css, /#2563eb/, `${name}: missing Warm Daylight accent`);
+      assert.match(css, /#0d0d0f/, `${name}: missing OLED Focus window`);
+      assert.match(css, /#38bdf8/, `${name}: missing OLED Focus accent`);
+      assert.match(css, /\[data-vpt-theme="soft_paper"\]/, `${name}: missing soft_paper selector`);
+      assert.match(css, /#f3ede4/, `${name}: missing Soft Paper window`);
+      assert.match(css, /#3f3a34/, `${name}: missing Soft Paper text`);
+      assert.match(css, /\[data-vpt-theme="soft_graphite"\]/, `${name}: missing soft_graphite selector`);
+      assert.match(css, /#2a2c31/, `${name}: missing Soft Graphite window`);
+      assert.match(css, /#d5d3cc/, `${name}: missing Soft Graphite text`);
     }
+    assert.match(popupCss, /#theme-select|theme-select/);
+  });
+
+  it('popup Appearance uses a theme select, not a swatch grid', () => {
+    const popupHtml = readFileSync(join(ROOT, 'src/popup/popup.html'), 'utf8');
+    const popupJs = readFileSync(join(ROOT, 'src/popup/popup.js'), 'utf8');
+    const hudJs = readFileSync(join(ROOT, 'src/content/risk-panel.js'), 'utf8');
+    assert.match(popupHtml, /<select id="theme-select" class="select"/);
+    assert.match(popupHtml, /aria-label="Theme"/);
+    assert.doesNotMatch(popupHtml, /id="theme-grid"/);
+    assert.match(popupJs, /#theme-select/);
+    assert.match(popupJs, /new Option\(t\(loc\(\), `theme\.\$\{id\}`\), id\)/);
+    assert.match(popupJs, /saveSettings\(\{ theme: id \}\)/);
+    assert.match(hudJs, /vpt-theme-select-row/);
+    assert.match(hudJs, /class: 'vpt-select'/);
+    assert.doesNotMatch(hudJs, /vpt-theme-grid/);
   });
 });
 

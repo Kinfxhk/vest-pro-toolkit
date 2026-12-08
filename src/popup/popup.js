@@ -41,15 +41,6 @@ let errorLogOpen = false;
 let partnerCardOpen = false;
 const partnerCopyTimers = new Map();
 
-const THEME_SWATCHES = Object.freeze({
-  vest_native: 'linear-gradient(135deg, oklch(19.81% .0097 159.06) 45%, oklch(72% .12 160) 45%)',
-  midnight: 'linear-gradient(135deg, #0d121e 45%, #22d3ee 45%)',
-  oled: 'linear-gradient(135deg, #000000 45%, #f59e0b 45%)',
-  institutional: 'linear-gradient(135deg, #0a1226 45%, #d4af37 45%)',
-  emerald: 'linear-gradient(135deg, #071714 45%, #34d399 45%)',
-  light: 'linear-gradient(135deg, #f8fafc 45%, #0f766e 45%)',
-});
-
 const loc = () => settings.locale;
 
 function applyStaticText() {
@@ -77,22 +68,19 @@ function setIfNotFocused(el, value) {
 }
 
 function renderThemes() {
-  const themeGrid = $('#theme-grid');
-  themeGrid.textContent = '';
-  const activeTheme = settings.theme || DEFAULT_THEME;
-  for (const id of THEMES) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `theme-pill${activeTheme === id ? ' theme-pill-on' : ''}`;
-    const dot = document.createElement('span');
-    dot.className = 'theme-dot';
-    dot.style.background = THEME_SWATCHES[id];
-    const label = document.createElement('span');
-    label.textContent = t(loc(), `theme.${id}`);
-    btn.append(dot, label);
-    btn.addEventListener('click', () => saveSettings({ theme: id }));
-    themeGrid.append(btn);
+  const sel = $('#theme-select');
+  const swatch = $('#theme-swatch');
+  if (!sel) return;
+  const activeTheme = THEMES.includes(settings.theme) ? settings.theme : DEFAULT_THEME;
+  const signature = THEMES.map((id) => `${id}:${t(loc(), `theme.${id}`)}`).join('|');
+  if (sel.dataset.signature !== signature) {
+    sel.textContent = '';
+    for (const id of THEMES) sel.append(new Option(t(loc(), `theme.${id}`), id));
+    sel.dataset.signature = signature;
   }
+  sel.setAttribute('aria-label', t(loc(), 'theme.label'));
+  setIfNotFocused(sel, activeTheme);
+  if (swatch) swatch.dataset.theme = activeTheme;
 }
 
 function renderUpdateBanner() {
@@ -114,7 +102,7 @@ function renderUpdateBanner() {
   actions.className = 'update-actions';
 
   const openLink = document.createElement('a');
-  openLink.className = 'btn primary update-link';
+  openLink.className = 'btn update-link';
   openLink.href = releaseUrl;
   openLink.target = '_blank';
   openLink.rel = 'noopener noreferrer';
@@ -153,7 +141,7 @@ function renderPartnerCard() {
 
   if (countEl) countEl.textContent = t(loc(), 'partners.count', { n: PARTNER_CODES.length });
   toggleBtn.setAttribute('aria-expanded', String(partnerCardOpen));
-  if (chevronEl) chevronEl.textContent = partnerCardOpen ? '▾' : '▸';
+  if (chevronEl) chevronEl.classList.toggle('is-open', partnerCardOpen);
   bodyEl.hidden = !partnerCardOpen;
   if (!partnerCardOpen) return;
 
@@ -194,7 +182,7 @@ function renderPartnerCard() {
       copyBtn.addEventListener('click', async () => {
         try {
           await navigator.clipboard.writeText(partner.code);
-          copyBtn.textContent = `✓ ${t(loc(), 'partners.copied')}`;
+          copyBtn.textContent = t(loc(), 'partners.copied');
           copyBtn.classList.add('partner-copied');
           flashMessage(t(loc(), 'partners.copiedToast', { firm: partner.name, code: partner.code }));
           const prev = partnerCopyTimers.get(partner.id);
@@ -323,7 +311,17 @@ async function renderDataStatus() {
   const caches = await chrome.storage.local.get([CACHE_KEYS.exchangeInfo, CACHE_KEYS.econCalendar]);
   const spec = caches[CACHE_KEYS.exchangeInfo];
   const cal = caches[CACHE_KEYS.econCalendar];
-  $('#data-status').textContent = spec || cal ? t(loc(), 'popup.dataStatus', { symbols: spec?.symbols?.length ?? 0, events: cal?.events?.length ?? 0 }) : t(loc(), 'popup.noData');
+  const hasData = Boolean(spec || cal);
+  const status = $('#data-status');
+  const next = $('#data-next');
+  status.textContent = hasData
+    ? t(loc(), 'popup.dataStatus', { symbols: spec?.symbols?.length ?? 0, events: cal?.events?.length ?? 0 })
+    : t(loc(), 'popup.noData');
+  status.classList.toggle('is-empty', !hasData);
+  if (next) {
+    next.hidden = hasData;
+    next.textContent = hasData ? '' : t(loc(), 'popup.noDataNext');
+  }
 }
 
 function flashMessage(text) {
@@ -381,7 +379,13 @@ async function renderErrorLog() {
   if (!count) {
     const empty = document.createElement('li');
     empty.className = 'errlog-empty';
-    empty.textContent = t(loc(), 'errlog.empty');
+    const title = document.createElement('div');
+    title.className = 'empty-title';
+    title.textContent = t(loc(), 'errlog.empty');
+    const next = document.createElement('div');
+    next.className = 'empty-next';
+    next.textContent = t(loc(), 'errlog.emptyNext');
+    empty.append(title, next);
     list.append(empty);
     return;
   }
@@ -419,6 +423,10 @@ async function reload() {
 
 function wire() {
   $('#locale').addEventListener('change', (e) => saveSettings({ locale: normalizeLocale(e.target.value) }));
+  $('#theme-select')?.addEventListener('change', (e) => {
+    const id = THEMES.includes(e.target.value) ? e.target.value : DEFAULT_THEME;
+    saveSettings({ theme: id });
+  });
   for (const box of document.querySelectorAll('input[data-flag]')) {
     box.addEventListener('change', () => {
       saveSettings(buildFeatureTogglePatch(settings, box.dataset.flag, box.checked));
