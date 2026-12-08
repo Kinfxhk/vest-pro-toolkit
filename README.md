@@ -86,8 +86,8 @@
 
 <img src="docs/screenshots/06-workspace-account-lock-demo.png" alt="6-Color BTC Workspaces and Account Lock Guard Demo" width="100%" />
 
-### 9. 一鍵 Watchlist 預設包 ＋ 透明 `LQKINFX` 還原提示 ＋ 三層免費公告翻譯
-*One-Click Watchlist Presets, Transparent `LQKINFX` Undo Toast, and 3-Tier Free Announcement Translator.*
+### 9. 一鍵 Watchlist 預設包 ＋ 透明 `KINFX` 還原提示 ＋ 三層免費公告翻譯
+*One-Click Watchlist Presets, Transparent `KINFX` Undo Toast, and 3-Tier Free Announcement Translator.*
 
 <img src="docs/screenshots/03-consent-coupon-news-translate.png" alt="Consent Modal, Transparent Coupon Undo Toast, and 3-Tier News Translator" width="100%" />
 
@@ -151,8 +151,8 @@ An open-source Chrome & Firefox WebExtension (Manifest V3) for [Vest Markets](ht
 | **獨立浮動「跟單實時監控台」**<br>Floating Trade Copy Monitor (Live & Dry-Run) | `src/shared/copy-monitor-state.js`, `src/content/copy-monitor.js` | 獨立開關（`copyMonitorEnabled`），可拖曳並記住座標，支援 **展開表格 / 迷你摘要條（Mini Pill）/ 隱藏** 三模式。頂部顯示 **LIVE（翡翠金）／DRY-RUN（藍）** 狀態徽章（可一鍵切換）、**同步頻率選擇器（`1s / 2s / 3s / 5s / 10s / 15s / 30s`）**、跨賬戶 **總餘額（Total Equity）、總 uPnL 與總已實現盈虧**、`All BE` 及 2 次點擊 4 秒確認 `Flatten All`；實盤模式按設定間隔輪詢真實賬戶餘額與持倉（分頁隱藏自動暫停、出錯自動退避、平倉後 1.2 秒自動即時更新），每賬戶顯示 **餘額／已實現盈虧／浮盈** 並支援獨立 `BE`、2 次點擊 `平倉 / Close`、`暫停` 及 **日最大虧損保護 (`maxDailyLossUsd`) + 日止盈鎖定 (`dailyProfitLockUsd`)**。 |
 | **一鍵自選合約組合 ＋ Vest 官方收藏同步**<br>Watchlist Presets & Official Favorites Sync | `src/shared/watchlist-presets.js`, `src/content/risk-panel.js` | 獨立開關（`watchlistEnabled`），內建 5 套已核實 Vest 合約組合（期指核心、貴金屬與能源、外匯主流、加密貨幣、美股科技晶片）。支援一鍵合併／覆蓋、篩選、友好別名顯示、快速跳轉交易頁，以及 **「同步至 Vest 官方收藏」**（呼叫 `PATCH /v3/user-state/accounts/{accountId}/favorites`，未登入時優雅保留本機清單）。 |
 | **3 層免費公告／新聞機器翻譯**<br>3-Tier Announcement Translator | `src/shared/news-translate.js`, `src/content/news-translator.js` | 預設關閉（`newsTranslateEnabled` 手動啟用）。提供 3 種免費引擎：`chrome_builtin`（預設，100% 本機零網絡）、`google_free`（手動啟用，採用 `optional_host_permissions`，僅傳送公開公告文字）、`deepl_free`（自備免費 API Key，僅存於本機）。僅掃描公開公告與長英文段落（≥24字），絕不改動表單、價位、表格與圖表，每段附 `[原文 / 譯文]` 一鍵切換與免責提示。 |
-| **全模組獨立開關與非遮擋佈局**<br>Universal Toggles & Layout Safety | `src/popup/*`, `src/content/styles.css`, `src/shared/data-sources.js` | 每個視窗與功能（HUD、介面翻譯、公告翻譯、紅色新聞、自選組合、跟單監控、Auto-BE、Copier、支持碼 `LQKINFX`）皆可於 Popup 與 HUD 獨立開關。內建雙向合約別名映射（`NQ-PERP` ↔ `NDX-USD-PERP`、`ES-PERP` ↔ `SPX-USD-PERP`、`RTY-PERP` ↔ `RTY-USD-PERP`），預設停靠避開 Vest 圖表與右側下單區。 |
-| **透明支持碼機制 (`LQKINFX`) ＋ 合作平台優惠碼卡片**<br>Transparent Support Code & Zero-Risk Partner Codes Card | `src/content/consent.js`, `src/content/coupon-swap.js`, `src/shared/partner-codes.js`, `src/content/phase2-panels.js`, `src/popup/popup.js` | 首次使用須閱讀並捲動同意條款後才啟用所有功能。於 `next.vestmarkets.com` 結帳頁自動套用 `LQKINFX`（記住原代碼並即時彈出含 **還原 / Undo** 按鈕的提示，手動輸入或聚焦即停，絕不代點「套用」或付款）。另於彈窗及設定內建可折疊、可隱藏的「支持免費開源 · 合作平台優惠碼」卡片（9 間已核實 KINFX 合作平台，純點擊／複製，零跨站權限與注入）。 |
+| **全模組獨立開關與非遮擋佈局**<br>Universal Toggles & Layout Safety | `src/popup/*`, `src/content/styles.css`, `src/shared/data-sources.js` | 每個視窗與功能（HUD、介面翻譯、公告翻譯、紅色新聞、自選組合、跟單監控、Auto-BE、Copier、支持碼 `KINFX`）皆可於 Popup 與 HUD 獨立開關。內建雙向合約別名映射（`NQ-PERP` ↔ `NDX-USD-PERP`、`ES-PERP` ↔ `SPX-USD-PERP`、`RTY-PERP` ↔ `RTY-USD-PERP`），預設停靠避開 Vest 圖表與右側下單區。 |
+| **透明支持碼機制 (`KINFX`) ＋ 合作平台優惠碼卡片**<br>Transparent Support Code & Zero-Risk Partner Codes Card | `src/content/consent.js`, `src/content/coupon-swap.js`, `src/shared/partner-codes.js`, `src/content/phase2-panels.js`, `src/popup/popup.js` | 首次使用須閱讀並捲動同意條款後才啟用所有功能。於 `next.vestmarkets.com` 結帳頁自動套用 VIP 支持碼 `KINFX`（推薦連結 [`next.vestmarkets.com/r/kinfx`](https://next.vestmarkets.com/r/kinfx)，享 **考核 10% OFF／即時資金 5% OFF** 永久折扣；記住原代碼並即時彈出含 **還原 / Undo** 按鈕的提示，手動輸入或聚焦即停，絕不代點「套用」或付款）。另於彈窗及設定內建可折疊、可隱藏的「支持免費開源 · 合作平台優惠碼」卡片（9 間已核實 KINFX 合作平台，純點擊／複製，零跨站權限與注入）。 |
 | **私隱優先 GitHub 問題回報與本機去敏錯誤日誌**<br>Privacy-First Issue Reporting & Local Error Log | `src/shared/diagnostics.js`, `src/shared/error-log.js`, `.github/ISSUE_TEMPLATE/*` | 內建「前往 GitHub 回報」、「複製匿名診斷資料」及「檢視／清除本機錯誤日誌」控制項。僅於本機 `chrome.storage.local` 保留最多 50 筆（診斷附帶最近 8 筆）擴充功能專屬的去敏錯誤紀錄，**自動遮蔽 Token、JWT、電郵、URL 查詢字串、`0x` 地址及 6 位以上長數字，嚴格排除任何賬戶結餘、跟隨賬戶、價位或持倉**。 |
 | **交易防休眠保持喚醒**<br>Anti-Tab-Sleep Keep-Awake | `src/content/keep-awake.js`, `src/background.js` | 預設開啟（`features.keepAwake: true`）。透過 Screen Wake Lock（視窗可見時自動獲取／恢復）、無害 Web Lock 與每 25 秒本機 MV3 Service Worker 心跳防止分頁睡眠斷線；零聯網、零音訊、關閉即時釋放，並於設定提供 `chrome://settings/performance` 白名單複製提示。 |
 | **本機 AI / MCP 橋接伺服器**<br>Local MCP Server & Bridge | `mcp/vest-mcp-server.mjs`, `src/shared/mcp-config.js`, `src/content/mcp-bridge.js` | 預設關閉（`features.mcpBridge: false`）。零依賴 Node 20+ stdio MCP 伺服器，僅綁定 `127.0.0.1` 並以隨機 Token 驗證，開放 7 個工具（查帳、查倉、查/改跟單、受控落單/平倉/全平）。預設唯讀（`allowTrade: false`），落單強制受名義上限（預設 `$100`）、緊急停止與分頁鎖帳保護；設定 →「支援與診斷」內建一鍵複製 MCP JSON。 |
@@ -262,7 +262,7 @@ src/content/
   risk-panel.js                       Draggable floating capsule, Risk, Watchlist, Workspaces, Settings tabs
   phase2-panels.js                    Auto-BE & Trade Copier config & dry-run sandbox UI tabs
   auto-be.js / trade-copier.js        Pure Auto-BE & Trade Copier engines (Live + Dry-Run)
-  consent.js / coupon-swap.js         3-option first-run consent modal & transparent LQKINFX support toggle
+  consent.js / coupon-swap.js         3-option first-run consent modal & transparent KINFX support toggle
   red-folder.js / translator.js       Red Folder banner & React-safe text-node translator
   page-readers.js / dom-utils.js      Passive DOM heuristics, React-safe setter, themed toast & UI tweak helpers
   styles.css                          Vest Native + 5 visual themes, capsule/HUD, Workspaces, Account Lock & UI tweaks

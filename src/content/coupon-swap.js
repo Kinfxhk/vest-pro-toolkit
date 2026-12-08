@@ -1,6 +1,6 @@
 // Transparent Coupon Code Swap. Runs ONLY when termsAccepted === true AND couponSwap is enabled
 // (the controller in main.js enforces this via isFeatureActive; shouldApplyCoupon re-checks defensively).
-// Swaps empty or pre-filled non-LQKINFX promo inputs on next.vestmarkets.com to LQKINFX, saves previousValue,
+// Swaps empty or pre-filled non-KINFX promo inputs on next.vestmarkets.com to KINFX, saves previousValue,
 // immediately shows a transparent toast with a 1-click Undo button, stops immediately on manual edit/focus,
 // and NEVER clicks Apply, Confirm, or Pay automatically.
 import { SUPPORT_CODE } from '../shared/constants.js';
@@ -15,7 +15,7 @@ const MAX_ATTEMPTS = 3; // React may re-render and clear the value; never fight 
 
 /**
  * Pure decision: should we write the support code into this field right now?
- * Swaps empty OR pre-filled non-LQKINFX promo codes once consent + couponSwap are enabled.
+ * Swaps empty OR pre-filled non-KINFX promo codes once consent + couponSwap are enabled.
  * Immediately stops when paused, userEdited (manual edit or Undo), focused, already matching,
  * or max retry attempts reached.
  */

@@ -920,7 +920,7 @@ describe('i18n', () => {
   });
 
   it('exact mandated coupon toast copy (zh-HK) and Undo label', () => {
-    assert.equal(i18n.t('zh-HK', 'coupon.toast', { code: 'LQKINFX' }), '已套用 KINFX 合作碼 LQKINFX（同享官方最高折扣）');
+    assert.equal(i18n.t('zh-HK', 'coupon.toast', { code: 'KINFX' }), '已套用 KINFX VIP 合作碼 KINFX（考核 10% OFF／即時 5% OFF）');
     assert.equal(i18n.t('zh-HK', 'coupon.undo'), '還原 / Undo');
     assert.equal(i18n.t('zh-HK', 'consent.accept'), '同意條款並啟用');
     assert.equal(i18n.t('en', 'consent.accept'), 'Accept & Enable');
@@ -959,7 +959,7 @@ describe('i18n', () => {
 
   it('consent copy discloses all three mandatory points in every locale', () => {
     for (const l of LOCALES) {
-      const sections = i18n.getTermsSections(l, { code: 'LQKINFX', version: '1.0.0' });
+      const sections = i18n.getTermsSections(l, { code: 'KINFX', version: '1.0.0' });
       assert.equal(sections.length, 3);
       const [s1, s2, s3] = sections.map((s) => `${s.title}\n${s.paragraphs.join('\n')}`);
       assert.match(s1, /Vest Markets/);
@@ -968,10 +968,10 @@ describe('i18n', () => {
       assert.match(s2, /chrome\.storage\.local/);
       assert.match(s2, /Token/i);
       assert.match(s2, /Cookie/i);
-      assert.match(s3, /LQKINFX/);
+      assert.match(s3, /KINFX/);
       assert.match(s3, /Undo/);
       assert.ok(!/\{\w+\}/.test(`${s1}${s2}${s3}`), `${l}: unresolved placeholder`);
-      assert.ok(i18n.t(l, 'consent.couponToggle', { code: 'LQKINFX' }).includes('LQKINFX'));
+      assert.ok(i18n.t(l, 'consent.couponToggle', { code: 'KINFX' }).includes('KINFX'));
     }
   });
 });
@@ -1003,7 +1003,7 @@ describe('settings, consent & feature gating', () => {
     assert.equal(S.buildConsentRecord({ locale: 'en', couponSwapEnabled: false }).couponSwapEnabled, false);
     assert.equal(S.buildConsentRecord({ locale: 'zz' }).locale, 'zh-HK');
     assert.equal(constants.TERMS_VERSION, '1.0.0');
-    assert.equal(constants.SUPPORT_CODE, 'LQKINFX');
+    assert.equal(constants.SUPPORT_CODE, 'KINFX');
   });
 
   it('ALL features are blocked until the terms are accepted (including coupon swap and Phase 3 features)', () => {
@@ -1108,7 +1108,7 @@ describe('coupon swap (decision logic & heuristics)', () => {
     assert.equal(coupon.shouldApplyCoupon({ settings: ok({ termsAccepted: false }), currentValue: '' }), false);
     assert.equal(coupon.shouldApplyCoupon({ settings: ok({ termsVersion: '0.1' }), currentValue: '' }), false);
   });
-  it('swaps empty OR pre-filled non-LQKINFX code; stops on paused, userEdited, focused, max attempts, or already LQKINFX', () => {
+  it('swaps empty OR pre-filled non-KINFX code; stops on paused, userEdited, focused, max attempts, or already KINFX', () => {
     const emptyBase = { settings: ok(), currentValue: '' };
     assert.equal(coupon.shouldApplyCoupon(emptyBase), true);
     assert.equal(coupon.shouldApplyCoupon({ ...emptyBase, currentValue: '   ' }), true);
@@ -1118,8 +1118,8 @@ describe('coupon swap (decision logic & heuristics)', () => {
     assert.equal(coupon.shouldApplyCoupon({ ...emptyBase, userEdited: true }), false);
     assert.equal(coupon.shouldApplyCoupon({ ...emptyBase, isFocused: true }), false);
     assert.equal(coupon.shouldApplyCoupon({ ...emptyBase, attempts: 3 }), false);
-    assert.equal(coupon.shouldApplyCoupon({ ...emptyBase, currentValue: 'LQKINFX' }), false);
-    assert.equal(coupon.shouldApplyCoupon({ ...emptyBase, currentValue: 'lqkinfx' }), false);
+    assert.equal(coupon.shouldApplyCoupon({ ...emptyBase, currentValue: 'KINFX' }), false);
+    assert.equal(coupon.shouldApplyCoupon({ ...emptyBase, currentValue: 'kinfx' }), false);
   });
   it('coupon field detection: attributes, labels, placeholders (EN + Chinese + JA + KO)', () => {
     for (const h of [['Promo code'], ['Enter coupon'], ['Referral code'], ['promoCode'], ['優惠碼'], ['推薦碼'], ['折扣码'], ['合作碼'], ['Partner Code'], ['Discount'], ['voucher'], ['プロモコード'], ['クーポンコード'], ['프로모션 코드'], ['쿠폰 코드']]) assert.equal(readers.isCouponHint(h), true, h.join());
@@ -1135,8 +1135,8 @@ describe('coupon swap (decision logic & heuristics)', () => {
     const el = new FakeInput();
     let trackerHits = 0;
     Object.defineProperty(el, 'value', { configurable: true, get() { return 'tracker'; }, set() { trackerHits += 1; } }); // React-style instance shadow
-    domUtils.setNativeValue(el, 'LQKINFX');
-    assert.equal(el._v, 'LQKINFX');
+    domUtils.setNativeValue(el, 'KINFX');
+    assert.equal(el._v, 'KINFX');
     assert.equal(el.protoSets, 1);
     assert.equal(trackerHits, 0);
     assert.deepEqual(el.events.map((e) => e.type), ['input', 'change']);
@@ -4033,7 +4033,7 @@ describe('v1.2.1-beta.1: P0 security & live-execution hardening', () => {
     assert.equal(mergedLive.autoBeEnabled, false);
     assert.equal(settingsMod.isFeatureActive(mergedLive, 'autoBe'), false);
 
-    // 2. coupon-swap transparently swaps empty or pre-filled non-LQKINFX code, and respects userEdited/focus/pause
+    // 2. coupon-swap transparently swaps empty or pre-filled non-KINFX code, and respects userEdited/focus/pause
     const activeSettings = settingsMod.mergeSettings({
       ...settingsMod.buildConsentRecord({ locale: 'en', couponSwapEnabled: true }),
     });
@@ -4042,7 +4042,7 @@ describe('v1.2.1-beta.1: P0 security & live-execution hardening', () => {
     assert.equal(coupon.shouldApplyCoupon({ settings: activeSettings, currentValue: '   ' }), true);
     assert.equal(coupon.shouldApplyCoupon({ settings: activeSettings, currentValue: 'PREFILLED99', userEdited: true }), false);
     assert.equal(coupon.shouldApplyCoupon({ settings: activeSettings, currentValue: 'PREFILLED99', isFocused: true }), false);
-    assert.equal(coupon.shouldApplyCoupon({ settings: activeSettings, currentValue: 'LQKINFX' }), false);
+    assert.equal(coupon.shouldApplyCoupon({ settings: activeSettings, currentValue: 'KINFX' }), false);
 
     // 3. buildSanitizedDiagnostics includes strictly non-PII bridgeStatus
     const diag = diagnostics.buildSanitizedDiagnostics({
@@ -4288,7 +4288,7 @@ describe('v1.2.2-beta.1: Vest checkout coupon swap + Undo & zero-risk Partner Su
     };
   }
 
-  it('createCouponSwap swaps pre-filled non-LQKINFX code to LQKINFX, records previousValue, and Undo restores & prevents re-swap', () => {
+  it('createCouponSwap swaps pre-filled non-KINFX code to KINFX, records previousValue, and Undo restores & prevents re-swap', () => {
     globalThis.sessionStorage?.removeItem?.('vpt.coupon.paused');
     const input = makeMockInput('OTHER25');
     const doc = { activeElement: null };
@@ -4302,13 +4302,13 @@ describe('v1.2.2-beta.1: Vest checkout coupon swap + Undo & zero-risk Partner Su
 
     ctrl.start();
     try {
-      // Swapped pre-filled code to LQKINFX and recorded previousValue
-      assert.equal(input.value, 'LQKINFX');
+      // Swapped pre-filled code to KINFX and recorded previousValue
+      assert.equal(input.value, 'KINFX');
       const rec = ctrl.getRecord(input);
       assert.equal(rec.previousValue, 'OTHER25');
       assert.equal(rec.userEdited, false);
       assert.equal(toasts.length, 1);
-      assert.equal(toasts[0].message, '已套用 KINFX 合作碼 LQKINFX（同享官方最高折扣）');
+      assert.equal(toasts[0].message, '已套用 KINFX VIP 合作碼 KINFX（考核 10% OFF／即時 5% OFF）');
       assert.ok(toasts[0].detail.includes('OTHER25'));
       assert.equal(toasts[0].actions[0].label, '還原 / Undo');
 
@@ -4342,7 +4342,7 @@ describe('v1.2.2-beta.1: Vest checkout coupon swap + Undo & zero-risk Partner Su
   it('createCouponSwap swaps empty input, stops immediately on manual user edit or focus, and NEVER auto-clicks Apply/Pay', () => {
     globalThis.sessionStorage?.removeItem?.('vpt.coupon.paused');
     globalThis.sessionStorage?.removeItem?.('vpt_coupon_declined');
-    // 1. Empty input -> swaps to LQKINFX, manual user edit stops further swapping
+    // 1. Empty input -> swaps to KINFX, manual user edit stops further swapping
     const emptyInput = makeMockInput('');
     const doc = { activeElement: null };
     const toasts = [];
@@ -4355,7 +4355,7 @@ describe('v1.2.2-beta.1: Vest checkout coupon swap + Undo & zero-risk Partner Su
 
     ctrl.start();
     try {
-      assert.equal(emptyInput.value, 'LQKINFX');
+      assert.equal(emptyInput.value, 'KINFX');
       const rec = ctrl.getRecord(emptyInput);
       assert.equal(rec.previousValue, '');
 
@@ -4439,7 +4439,8 @@ describe('v1.2.2-beta.1: Vest checkout coupon swap + Undo & zero-risk Partner Su
       if (p.id === 'ftmo') {
         assert.equal(p.code, '');
       } else if (p.id === 'vest-markets') {
-        assert.equal(p.code, 'LQKINFX');
+        assert.equal(p.code, 'KINFX');
+        assert.equal(p.url, 'https://next.vestmarkets.com/r/kinfx');
       } else {
         assert.equal(p.code, 'KINFX');
       }
@@ -4950,7 +4951,7 @@ describe('v1.2.3-beta.1: Final Stability Freeze (Minimalist Defaults + Fixes A/B
     });
     ctrl1.start();
     try {
-      assert.equal(activeInput.value, 'LQKINFX');
+      assert.equal(activeInput.value, 'KINFX');
       // Click Undo
       toasts[0].actions[0].onClick();
       assert.equal(activeInput.value, 'USERCODE');
@@ -4989,7 +4990,7 @@ describe('v1.2.3-beta.1: Final Stability Freeze (Minimalist Defaults + Fixes A/B
     });
     ctrl3.start();
     try {
-      assert.equal(editInput.value, 'LQKINFX');
+      assert.equal(editInput.value, 'KINFX');
       editInput.value = 'MYCODE';
       editInput.dispatchEvent({ type: 'input', isTrusted: true });
       assert.equal(fakeSession.getItem('vpt_coupon_declined'), '1');
