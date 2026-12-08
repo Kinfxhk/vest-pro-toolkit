@@ -5,7 +5,7 @@ export const EXT_VERSION = '1.3.3';
 export const EXTENSION_VERSION = '1.3.3-beta.1';
 export const RELEASE_TAG = 'v1.3.3-beta.1';
 export const TERMS_VERSION = '1.0.0';
-export const SUPPORT_CODE = 'LQKINFX';
+export const SUPPORT_CODE = 'KINFX';
 export const GITHUB_REPO = 'Kinfxhk/vest-pro-toolkit';
 
 export const EXECUTION_MODES = Object.freeze(['dry_run', 'live']);

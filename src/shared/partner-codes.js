@@ -8,8 +8,8 @@ export const PARTNER_CODES = Object.freeze([
   Object.freeze({
     id: 'vest-markets',
     name: 'Vest Markets',
-    code: 'LQKINFX',
-    url: 'https://next.vestmarkets.com/r/lqkinfx',
+    code: 'KINFX',
+    url: 'https://next.vestmarkets.com/r/kinfx',
     tag: 'Perps',
   }),
   Object.freeze({

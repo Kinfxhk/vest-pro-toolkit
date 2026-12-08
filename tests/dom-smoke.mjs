@@ -107,10 +107,10 @@ assert.equal(span.textContent, '掛單簿');
 
 // 3. coupon swap
 const promo = document.getElementById('promo');
-assert.equal(promo.value, 'LQKINFX', 'coupon applied');
+assert.equal(promo.value, 'KINFX', 'coupon applied');
 const toast = document.querySelector('.vpt-toast');
 assert.ok(toast, 'toast');
-assert.match(toast.textContent, /已套用 KINFX 合作碼 LQKINFX（同享官方最高折扣）/);
+assert.match(toast.textContent, /已套用 KINFX VIP 合作碼 KINFX（考核 10% OFF／即時 5% OFF）/);
 assert.match(toast.textContent, /FRIEND10/);
 const undo = [...toast.querySelectorAll('button')].find((b) => b.textContent.includes('Undo'));
 undo.click();
