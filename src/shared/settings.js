@@ -126,7 +126,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   redFolderWarnBadge: true,
   redFolderNotify: false,
 
-  hudCollapsed: false,
+  hudCollapsed: true,
   hudDock: 'bottom-right',
   hudPosition: null,
 

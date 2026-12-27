@@ -14,11 +14,13 @@ export const DEFAULT_MARGIN = 12;
 export const PANEL_GAP = 12;
 export const PILL_GAP = 8;
 export const HEADER_DESKTOP_MIN_W = 1100;
-export const HUD_DEFAULT_W = 356;
+export const HUD_DEFAULT_W = 348;
 export const HUD_MIN_W = 300;
 export const CM_DEFAULT_W = 680;
 export const CM_MIN_W = 420;
 export const SIDE_BY_SIDE_MIN_W = HUD_MIN_W + PANEL_GAP + CM_MIN_W; // 732px
+export const CM_AUTO_MAX_H_CAP = 368;
+export const HUD_AUTO_MAX_H_CAP = 404;
 
 function toFinite(v, fallback) {
   return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
@@ -383,6 +385,10 @@ export function computeResponsiveLayout({
   const cmExpAuto = cmExpanded && !cm.manualPos;
 
   const safeMaxH = Math.max(180, Math.round(S.height));
+  // Keep auto-docked expanded panels compact vertically so upper/lower chart candles remain visible.
+  // Caps depend strictly on viewport safe-zone height (never content rows), preventing vertical jitter.
+  const cmAutoMaxH = Math.min(safeMaxH, Math.max(300, Math.min(CM_AUTO_MAX_H_CAP, Math.round(S.height * 0.8))));
+  const hudAutoMaxH = Math.min(safeMaxH, Math.max(300, Math.min(HUD_AUTO_MAX_H_CAP, Math.round(S.height * 0.86))));
   let manualRect = null;
 
   if (hudExpanded && hud.manualPos) {
@@ -413,11 +419,12 @@ export function computeResponsiveLayout({
     // Both expanded simultaneously -> intelligent side-by-side (or stacked on ultra-narrow screens)
     if (S.width >= SIDE_BY_SIDE_MIN_W) {
       const hudMaxW = Math.round(Math.min(HUD_DEFAULT_W, Math.max(HUD_MIN_W, S.width - CM_MIN_W - PANEL_GAP)));
-      const cmMaxW = Math.round(Math.min(CM_DEFAULT_W, Math.max(CM_MIN_W, S.width - hudMaxW - PANEL_GAP)));
+      const availableCmW = Math.max(CM_MIN_W, S.width - hudMaxW - PANEL_GAP);
+      const cmMaxW = Math.round(Math.min(CM_DEFAULT_W, availableCmW, Math.max(CM_MIN_W, Math.round(S.width * 0.59))));
       const cmW = Math.min(toFinite(cm.width, cmMaxW), cmMaxW);
       const hudW = Math.min(toFinite(hud.width, hudMaxW), hudMaxW);
-      const cmH = Math.min(toFinite(cm.height, 320), safeMaxH);
-      const hudH = Math.min(toFinite(hud.height, 420), safeMaxH);
+      const cmH = Math.min(toFinite(cm.height, 320), cmAutoMaxH);
+      const hudH = Math.min(toFinite(hud.height, 380), hudAutoMaxH);
 
       const cmX = Math.round(S.left);
       const cmY = Math.round(Math.max(S.top, S.bottom - cmH));
@@ -429,14 +436,14 @@ export function computeResponsiveLayout({
         x: cmX,
         y: cmY,
         maxWidth: cmMaxW,
-        maxHeight: safeMaxH,
+        maxHeight: cmAutoMaxH,
         stacked: false,
       };
       placements.hud = {
         x: hudX,
         y: hudY,
         maxWidth: hudMaxW,
-        maxHeight: safeMaxH,
+        maxHeight: hudAutoMaxH,
         stacked: false,
       };
       collisionsResolved += 1;
@@ -464,7 +471,7 @@ export function computeResponsiveLayout({
   } else if (hudExpAuto) {
     const hudMaxW = Math.round(Math.min(HUD_DEFAULT_W, S.width));
     const hudW = Math.min(toFinite(hud.width, hudMaxW), hudMaxW);
-    const hudH = Math.min(toFinite(hud.height, 420), safeMaxH);
+    const hudH = Math.min(toFinite(hud.height, 380), hudAutoMaxH);
     const dock = hud.dock || 'bottom-right';
     let x = dock.endsWith('left') ? Math.round(S.left) : Math.round(S.right - hudW);
     // Top-anchor expanded HUD at S.top so its titlebar stays rock-solid across all tabs.
@@ -478,11 +485,12 @@ export function computeResponsiveLayout({
         collisionsResolved += 1;
       }
     }
-    placements.hud = { x, y, maxWidth: hudMaxW, maxHeight: safeMaxH };
+    placements.hud = { x, y, maxWidth: hudMaxW, maxHeight: hudAutoMaxH };
   } else if (cmExpAuto) {
-    const cmMaxW = Math.round(Math.min(CM_DEFAULT_W, S.width));
+    // Keep auto-docked Copy Monitor from spanning the whole chart on medium screens while still expanding up to 680px on wide monitors.
+    const cmMaxW = Math.round(Math.min(CM_DEFAULT_W, S.width, Math.max(600, Math.round(S.width * 0.65))));
     const cmW = Math.min(toFinite(cm.width, cmMaxW), cmMaxW);
-    const cmH = Math.min(toFinite(cm.height, 320), safeMaxH);
+    const cmH = Math.min(toFinite(cm.height, 320), cmAutoMaxH);
     let x = Math.round(S.left);
     let y = Math.round(Math.max(S.top, S.bottom - cmH));
 
@@ -493,7 +501,7 @@ export function computeResponsiveLayout({
         collisionsResolved += 1;
       }
     }
-    placements.copyMonitor = { x, y, maxWidth: cmMaxW, maxHeight: safeMaxH };
+    placements.copyMonitor = { x, y, maxWidth: cmMaxW, maxHeight: cmAutoMaxH };
   }
 
   return {

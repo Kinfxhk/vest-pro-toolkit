@@ -10096,6 +10096,35 @@ describe('layout-manager: responsive safe-zone docking & zero-collision solver',
       'expanded|manual',
     );
   });
+
+  it('defaults HUD to collapsed (zero-obstruction), caps expanded panel height for chart visibility, and keeps readable CSS font-sizes >= 11px', async () => {
+    const lm = await import('../src/shared/layout-manager.js');
+    assert.equal(settingsMod.DEFAULT_SETTINGS.hudCollapsed, true);
+    assert.equal(settingsMod.mergeSettings({}).hudCollapsed, true);
+    assert.equal(settingsMod.mergeSettings({ hudCollapsed: false }).hudCollapsed, false);
+
+    // Auto-docked expanded Copy Monitor & HUD leave chart breathing room on 1600x920
+    const res = lm.computeResponsiveLayout({
+      viewportWidth: 1600,
+      viewportHeight: 920,
+      panels: {
+        hud: { visible: true, mode: 'expanded', width: 348, height: 420, dock: 'bottom-right', manualPos: null },
+        copyMonitor: { visible: true, mode: 'expanded', width: 680, height: 440, manualPos: null },
+      },
+    });
+    const S = res.safeZones.chartSafeRect;
+    assert.ok(res.placements.copyMonitor.maxHeight < S.height, 'auto-docked Copy Monitor should leave vertical chart space');
+    assert.ok(res.placements.hud.maxHeight < S.height, 'auto-docked HUD should leave vertical chart space');
+
+    // No non-zero readable font-size below 11px in src/content/styles.css
+    const css = readFileSync(join(ROOT, 'src/content/styles.css'), 'utf8');
+    const tooSmall = [];
+    for (const m of css.matchAll(/font-size:\s*([0-9.]+)px/g)) {
+      const px = parseFloat(m[1]);
+      if (px > 0 && px < 11) tooSmall.push(m[0]);
+    }
+    assert.deepEqual(tooSmall, [], `Found sub-11px readable font sizes in styles.css: ${tooSmall.join(', ')}`);
+  });
 });
 
 // ====================================================================== Fail-Closed Master-Account Lock Regression Suite
