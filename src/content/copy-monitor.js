@@ -1440,7 +1440,7 @@ export function createCopyMonitor({
   }
 
   function publishProgressiveAccounts(accountsResp, balancesRes = null) {
-    const earlyActiveAccountId = readVestActiveAccountFromStorage()?.accountId || '';
+    const earlyActiveAccountId = readVestActiveAccountFromStorage(undefined, undefined, { sessionOnly: true })?.accountId || '';
     const earlyLock = getMasterLockState?.() || null;
     const earlyLockedMasterId = earlyLock?.masterAccountId || '';
     let earlyCopier = settings?.copier || {};
@@ -1449,7 +1449,7 @@ export function createCopyMonitor({
     }
     const earlyCopierForNormalize = earlyLockedMasterId
       ? { ...earlyCopier, masterAccountId: earlyLockedMasterId, strictMasterLock: true }
-      : earlyCopier;
+      : { ...earlyCopier, strictMasterLock: true };
     const balancesPayload = balancesPayloadFrom(balancesRes);
     const normalized = normalizeVestAccountsAndPositions(accountsResp, { positions: [] }, earlyCopierForNormalize, {
       livePricesBySymbol: buildLivePricesMap(),
@@ -1656,7 +1656,7 @@ export function createCopyMonitor({
       }
       const copierForNormalize = lockedMasterId
         ? { ...effectiveCopier, masterAccountId: lockedMasterId, strictMasterLock: true }
-        : effectiveCopier;
+        : { ...effectiveCopier, strictMasterLock: true };
       const failedPositionAccountIds = Array.isArray(mergedPositions?.failedAccountIds)
         ? mergedPositions.failedAccountIds
         : [];

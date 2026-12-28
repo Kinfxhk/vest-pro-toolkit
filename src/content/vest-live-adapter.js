@@ -321,16 +321,16 @@ export function buildPlaceOrderRequest({
   const sym = typeof symbol === 'string' ? symbol.trim().toUpperCase() : '';
   if (!sym) throw new Error('symbol is required');
 
-  const normOrderType = String(orderType || 'market').toLowerCase() === 'limit' ? 'limit' : 'market';
-  const resolvedAction =
-    action === 'open' || action === 'append' || action === 'reduce' || action === 'close'
-      ? action
-      : reduceOnly === true && positionId
-        ? 'reduce'
-        : 'open';
+  const normOrderType = typeof orderType === 'string' ? orderType.toLowerCase() : '';
+  const resolvedAction = action === undefined ? (reduceOnly ? 'reduce' : 'open') : action;
+  if (!['open', 'append', 'reduce', 'close'].includes(resolvedAction)) {
+    throw new Error('invalid order action');
+  }
+  if (reduceOnly && !positionId) throw new Error('reduceOnly requires a position');
+  if (positionId !== undefined && positionId !== null && !String(positionId).trim()) throw new Error('invalid positionId');
 
   const hasPrice = price !== undefined && price !== null && price !== '' && Number.isFinite(toNum(price)) && toNum(price) > 0;
-  if (!['market', 'limit'].includes(String(orderType).toLowerCase())) throw new Error('invalid order type');
+  if (!['market', 'limit'].includes(normOrderType)) throw new Error('invalid order type');
   if (normOrderType === 'limit' && !hasPrice) throw new Error('positive limit price is required');
   if (reduceOnly && !['reduce', 'close'].includes(resolvedAction)) throw new Error('reduceOnly requires a position');
   const levNum = leverage !== undefined && leverage !== null && leverage !== '' ? toNum(leverage) : NaN;

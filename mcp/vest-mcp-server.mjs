@@ -49,7 +49,7 @@ export const MCP_TOOLS = Object.freeze([
   },
   {
     name: 'vest_set_copier_followers',
-    description: 'Config: toggle enabled/paused followers, adjust multipliers/sizing, switch Master account, or toggle Kill-Switch.',
+    description: 'Requires Live mode and MCP trade permission. Configure followers, change Master, or engage the Kill-Switch. Clear it manually in the toolkit.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -83,7 +83,7 @@ export const MCP_TOOLS = Object.freeze([
   {
     name: 'vest_open_order',
     description:
-      'Trade (requires mcp.allowTrade === true): open a Vest order. Enforces notionalUsd <= mcp.maxOrderNotionalUsd, Account Lock, and Kill-Switch.',
+      'Trade (requires Live mode and mcp.allowTrade === true): open a Vest order. Enforces notionalUsd <= mcp.maxOrderNotionalUsd, Account Lock, and Kill-Switch.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -92,7 +92,7 @@ export const MCP_TOOLS = Object.freeze([
         side: { type: 'string', enum: ['long', 'short', 'buy', 'sell'], description: 'Order side.' },
         qty: { type: 'number', description: 'Positive order quantity.' },
         orderType: { type: 'string', enum: ['market', 'limit'], description: 'Order type (default market).' },
-        price: { type: 'number', description: 'Limit price (required for limit orders; optional reference for market).' },
+        price: { type: 'number', description: 'Required for limit orders. Market order checks use the Vest ticker.' },
         notionalUsd: { type: 'number', description: 'Optional explicit order notional USD (validated against maxOrderNotionalUsd).' },
         leverage: { type: 'number', description: 'Optional leverage override.' },
         timeInForce: { type: 'string', description: 'Optional timeInForce.' },
@@ -103,7 +103,7 @@ export const MCP_TOOLS = Object.freeze([
   },
   {
     name: 'vest_close_position',
-    description: 'Trade (requires mcp.allowTrade === true): close a specific open Vest position.',
+    description: 'Trade (requires Live mode and mcp.allowTrade === true): close a specific open Vest position.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -118,7 +118,7 @@ export const MCP_TOOLS = Object.freeze([
   },
   {
     name: 'vest_flatten_all',
-    description: 'Trade (requires mcp.allowTrade === true): market-close all open Vest positions (optionally filtered by accountId or symbol).',
+    description: 'Trade (requires Live mode and mcp.allowTrade === true): market-close all open Vest positions (optionally filtered by accountId or symbol).',
     inputSchema: {
       type: 'object',
       properties: {

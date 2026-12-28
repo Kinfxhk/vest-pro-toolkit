@@ -57,11 +57,11 @@ async function fetchSnapshot(liveAdapter, settings) {
   if (titlePx && titlePx.price > 0 && !livePrices[titlePx.symbol]) {
     livePrices[titlePx.symbol] = titlePx.price;
   }
-  const activeAccountId = readVestActiveAccountFromStorage()?.accountId || '';
+  const activeAccountId = readVestActiveAccountFromStorage(undefined, undefined, { sessionOnly: true })?.accountId || '';
   const accounts = normalizeVestAccountsAndPositions(
     accountsRes.data,
     positions,
-    settings?.copier || {},
+    { ...settings?.copier, strictMasterLock: true },
     {
       livePricesBySymbol: livePrices,
       activeAccountId,
@@ -99,7 +99,7 @@ export async function handleMcpToolCall(name, args = {}, deps = {}) {
   }
 
   // Re-read the gates after every asynchronous lookup and before each leg.
-  function writeError(accountId) {
+  function writeError(accountId, requireTarget = false) {
     const current = getSettings();
     if (!isConsentValid(current)) return 'consent_required';
     const cfg = sanitizeMcpSettings(current.mcp);
@@ -108,7 +108,7 @@ export async function handleMcpToolCall(name, args = {}, deps = {}) {
     if (!isCopierLive(current) && !isAutoBeLive(current)) return 'dry_run';
     if (current.copier?.killSwitch) return 'kill_switch_active';
     const lock = getAccountLock?.()?.getState?.();
-    if (lock?.locked && (lock.mismatch || (accountId && String(lock.lockedAccountId) !== accountId))) {
+    if (lock?.locked && (lock.mismatch || (requireTarget && !accountId) || (accountId && String(lock.lockedAccountId) !== accountId))) {
       return 'account_lock_mismatch';
     }
     return null;
@@ -276,7 +276,7 @@ export async function handleMcpToolCall(name, args = {}, deps = {}) {
       }
     }
     if (!(refPrice > 0)) return { ok: false, error: 'price_unavailable' };
-    const error = writeError(accountId);
+    const error = writeError(accountId, true);
     if (error) return { ok: false, error };
     const notionalUsd = Math.max(qty * refPrice, safeArgs.notionalUsd ?? 0);
     const gate = validateMcpOrderRisk({

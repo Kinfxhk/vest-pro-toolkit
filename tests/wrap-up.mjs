@@ -114,6 +114,8 @@ it('invalid orders fail closed and empty adapter responses cannot report success
   assert.throws(() => buildPlaceOrderRequest({ ...order, reduceOnly: true }), /reduceOnly/);
   assert.throws(() => buildPlaceOrderRequest({ ...order, orderType: 'limit' }), /price/);
   assert.throws(() => buildPlaceOrderRequest({ ...order, orderType: 'unsupported' }), /order type/);
+  assert.throws(() => buildPlaceOrderRequest({ ...order, action: 'cancel' }), /order action/);
+  assert.throws(() => buildPlaceOrderRequest({ ...order, action: 'close', positionId: ' ' }), /positionId/);
   const adapter = createVestLiveAdapter({ transport: async () => ({ ok: true, data: { filledQty: 0, status: 'pending' } }) });
   assert.equal((await adapter.placeOrder({ ...order, orderType: 'limit', price: 50 })).ok, true);
   assert.equal((await adapter.placeOrder(order)).ok, false);
@@ -317,4 +319,26 @@ it('release notes, maintenance status, package names and local documentation lin
       assert.ok(target.startsWith(process.cwd() + '/') && existsSync(target), path + ' links to ' + url);
     }
   }
+});
+
+it('an account lock added during a ticker lookup prevents an unscoped open', async () => {
+  const { call, calls, adapter, deps } = fixture();
+  const ticker = adapter.fetchTicker24hr;
+  let lock = null;
+  deps.getAccountLock = () => lock;
+  adapter.fetchTicker24hr = async () => {
+    lock = { getState: () => ({ locked: true, lockedAccountId: 'A' }) };
+    return ticker();
+  };
+  assert.equal((await call('open_order', order)).error, 'account_lock_mismatch');
+  assert.deepEqual(calls, []);
+  assert.equal((await call('open_order', order)).ok, true);
+  assert.equal(calls[0].accountId, 'A');
+});
+
+it('MCP never reports the first account as Master before this tab has an identity', async () => {
+  const { call } = fixture();
+  const result = await call('list_accounts');
+  assert.equal(result.data.accounts.length, 2);
+  assert.ok(result.data.accounts.every((account) => account.role !== 'master'));
 });
