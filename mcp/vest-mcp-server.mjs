@@ -63,6 +63,7 @@ export const MCP_TOOLS = Object.freeze([
             type: 'object',
             properties: {
               accountId: { type: 'string' },
+              label: { type: 'string' },
               enabled: { type: 'boolean' },
               paused: { type: 'boolean' },
               sizingMode: { type: 'string', enum: ['fixed', 'multiplier', 'equity_ratio'] },

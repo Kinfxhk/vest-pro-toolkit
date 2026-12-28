@@ -342,3 +342,70 @@ it('MCP never reports the first account as Master before this tab has an identit
   assert.equal(result.data.accounts.length, 2);
   assert.ok(result.data.accounts.every((account) => account.role !== 'master'));
 });
+
+it('aborted copy after position lookup releases its idempotency key for clean replay', async () => {
+  const calls = [];
+  const config = live().copier;
+  let abortOnce = true;
+  const copier = new TradeCopierEngine({
+    config,
+    adapter: {
+      async placeOrder(req) { calls.push(req); return { ok: true }; },
+    },
+    resolveFollowerPosition: async () => {
+      if (abortOnce) {
+        abortOnce = false;
+        copier.setConfig({ ...config, killSwitch: true });
+      }
+      return { positionId: 'pos-1', side: 'long', qty: 1 };
+    },
+  });
+  const ev = { ...order, id: 'ev-abort-1', accountId: 'master', action: 'close' };
+  const [first] = await copier.onMasterEvent(ev);
+  assert.equal(first.status, 'kill_switch');
+  assert.equal(calls.length, 0);
+  copier.setConfig({ ...config, killSwitch: false });
+  const [replay] = await copier.onMasterEvent(ev);
+  assert.equal(replay.status, 'copied_live');
+  assert.equal(calls.length, 1);
+});
+
+it('MCP vest_set_copier_followers accepts labeled followers round-tripped from vest_get_copier_config', async () => {
+  const { settings, call } = fixture();
+  settings.copier.followers = [{
+    accountId: 'F1',
+    label: 'Sub Account 1',
+    enabled: true,
+    paused: false,
+    sizingMode: 'multiplier',
+    fixedQty: 0,
+    multiplier: 1,
+    equity: 1000,
+    maxDailyLossUsd: 0,
+    dailyProfitLockUsd: 0,
+  }];
+  const got = await call('get_copier_config');
+  assert.equal(got.ok, true);
+  assert.equal(got.data.copier.followers[0].label, 'Sub Account 1');
+  const stdio = createMcpStdioHandler({
+    callExtensionTool: async (toolName, toolArgs) =>
+      handleMcpToolCall(toolName, toolArgs, {
+        getSettings: () => settings,
+        saveSettings: async () => {},
+      }),
+  });
+  const reply = await stdio({
+    jsonrpc: '2.0',
+    id: 42,
+    method: 'tools/call',
+    params: {
+      name: 'vest_set_copier_followers',
+      arguments: { replace: true, followers: got.data.copier.followers },
+    },
+  });
+  assert.equal(reply.error, undefined);
+  assert.equal(reply.result.isError, false);
+  const parsed = JSON.parse(reply.result.content[0].text);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.data.copier.followers[0].label, 'Sub Account 1');
+});

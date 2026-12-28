@@ -420,6 +420,7 @@ export class TradeCopierEngine {
 
     // The resolver can yield while the user changes mode, pauses a follower or disarms the Master.
     if (this.killed || JSON.stringify(this.config) !== snapshot) {
+      this.seen.delete(key);
       return this.#record({ ...base, status: this.killed ? 'kill_switch' : 'settings_changed' });
     }
     if (this.dryRun) return this.#record({ ...base, status: 'copied_dry_run', dryRun: true, key, order });
