@@ -1,7 +1,7 @@
 // Offline safety regressions. All orders and account data are fixtures.
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildWithdrawPatch, mergeSettings, saveSettings } from '../src/shared/settings.js';
+import { acceptConsent, isConsentValid, buildFeatureTogglePatch, buildWithdrawPatch, mergeSettings, saveSettings } from '../src/shared/settings.js';
 import { TERMS_VERSION } from '../src/shared/constants.js';
 import { AutoBeEngine } from '../src/content/auto-be.js';
 import { TradeCopierEngine } from '../src/content/trade-copier.js';
@@ -35,6 +35,20 @@ function fixture() {
   const call = (name, args = {}) => handleMcpToolCall('vest_' + name, args, deps);
   return { settings, calls, adapter, deps, call };
 }
+
+it('upgrading asks again and neither acceptance nor re-enabling MCP restores trade access', () => {
+  const legacy = { ...live(), termsVersion: '1.0.0' };
+  assert.equal(isConsentValid(legacy), false);
+  for (const liveExecution of [false, true]) {
+    const record = acceptConsent({ currentSettings: legacy, liveExecution });
+    assert.equal(isConsentValid(record), true);
+    assert.equal(record.mcp.enabled, false);
+    assert.equal(record.features.mcpBridge, false);
+    assert.equal(record.mcp.allowTrade, false);
+    assert.equal(record.autoBe.liveExecution, false);
+    assert.equal(buildFeatureTogglePatch(legacy, 'mcpBridge', liveExecution).mcp.allowTrade, false);
+  }
+});
 
 it('withdrawal disarms every live flag and preserves unrelated local preferences', async () => {
   const stored = live();
@@ -127,9 +141,10 @@ it('MCP handshake keeps tokens out of URLs and handles storage errors safely', a
   assert.throws(() => generateMcpToken({}), /Secure random/);
   assert.equal(isAllowedWsOrigin('https://next.vestmarkets.com'), true);
   assert.equal(isAllowedWsOrigin('https://next.vestmarkets.com.example.org'), false);
-  let socket;
+  let socket, delay;
   const sent = [];
   const bridge = createMcpBridge({
+    setTimeoutFn: (_, ms) => { delay = ms; return 1; }, clearTimeoutFn: () => {},
     getSettings: live, saveSettings: async () => { throw Error('private storage details'); },
     WebSocketImpl: class {
       constructor(url, protocols) {
@@ -144,6 +159,8 @@ it('MCP handshake keeps tokens out of URLs and handles storage errors safely', a
   socket.onopen();
   await socket.onmessage({ data: JSON.stringify({ type: 'tool_call', id: 1, name: 'vest_set_copier_followers', arguments: { killSwitch: true } }) });
   assert.equal(sent[0].error, 'tool_call_failed');
+  socket.onclose({ code: 1013 });
+  assert.equal(delay, 30000);
   bridge.stop();
 });
 
@@ -227,7 +244,12 @@ it('background retires old alerts, enforces current consent and refuses stale tr
       { type: 'vpt:translate-news', text: 'fixture', engine }, { id: 'fixture' }, resolve));
     assert.equal((await send('deepl_free')).error, 'engine_changed');
     assert.equal((await send('google_free')).error, 'permission_required');
-    await events.startup();
+    chrome.permissions = { contains: async () => { state.termsAccepted = false; return true; } };
+    assert.equal((await send('google_free')).error, 'consent_required');
+    assert.deepEqual(calls, []);
+    state.termsAccepted = true;
+    events.change({ termsVersion: { newValue: TERMS_VERSION } }, 'local');
+    await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(calls.map((url) => new URL(url).host).sort(), ['propfirmsdrama.com', 'server-prod.hz.vestmarkets.com']);
   } finally {
     globalThis.chrome = original;

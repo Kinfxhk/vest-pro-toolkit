@@ -182,7 +182,7 @@ export function isAllowedWsOrigin(origin) {
   }
 }
 
-/** Extract token from ?token=... query string, x-vpt-mcp-token header, or Authorization: Bearer header. */
+/** Read the browser subprotocol token or a legacy client query/header token. */
 export function extractRequestToken(req) {
   try {
     const u = new URL(req.url || '/', `http://${LOCAL_BIND_HOST}`);
@@ -265,11 +265,17 @@ export function createLocalWsBridgeServer({ port = DEFAULT_MCP_PORT, token = '',
   }
 
   function attachWsSocket(socket, head) {
-    if (activeSocket && activeSocket !== socket) {
-      rejectAllPending('extension_replaced');
-      activeSocket.destroy();
+    // Settings are shared across tabs. Keep in-flight calls on the first
+    // connection instead of having tabs continuously replace each other.
+    if (activeSocket && !activeSocket.destroyed) {
+      const busy = Buffer.alloc(2);
+      busy.writeUInt16BE(1013); // Try Again Later
+      socket.end(encodeWsFrame(busy, 0x8), () => socket.destroy());
+      return;
     }
+    if (activeSocket) rejectAllPending('extension_disconnected');
     activeSocket = socket;
+    logger('Vest extension connected to local MCP bridge.');
     let recvBuf = Buffer.alloc(0);
     let fragChunks = [];
     let messageBytes = 0;
@@ -412,7 +418,6 @@ export function createLocalWsBridgeServer({ port = DEFAULT_MCP_PORT, token = '',
       ].join('\r\n'),
     );
     attachWsSocket(socket, head);
-    logger('Vest extension connected to local MCP bridge.');
   });
 
   return {

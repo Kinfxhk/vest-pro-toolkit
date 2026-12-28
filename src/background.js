@@ -6,6 +6,7 @@ import {
   MSG,
   REFRESH_MINUTES,
   EXT_NAME,
+  TERMS_VERSION,
   buildDeviceWindowCreateOptions,
 } from './shared/constants.js';
 import { installGlobalErrorCapture, recordError } from './shared/error-log.js';
@@ -108,7 +109,8 @@ if (typeof chrome !== 'undefined') {
   });
 
   chrome.storage?.onChanged?.addListener((changes, area) => {
-    if (area !== 'local' || changes.termsAccepted?.newValue !== true) return;
+    if (area !== 'local' || (changes.termsAccepted?.newValue !== true &&
+        changes.termsVersion?.newValue !== TERMS_VERSION)) return;
     void consentGiven().then((ok) => { if (ok) return refreshAll(); });
   });
 }
@@ -132,7 +134,13 @@ async function handleTranslateNews(msg) {
     if (!granted) return { ok: false, error: 'permission_required' };
   }
 
-  const targetLocale = msg?.locale || settings.locale;
+  // A browser permission lookup can outlive a withdrawal or an engine change.
+  const current = await loadSettings();
+  if (!isConsentValid(current)) return { ok: false, error: 'consent_required' };
+  if (!current.newsTranslateEnabled || current.newsTranslateEngine !== engine) {
+    return { ok: false, error: 'engine_changed' };
+  }
+  const targetLocale = msg?.locale || current.locale;
   try {
     if (engine === 'google_free') {
       const url = buildGoogleFreeUrl(text, targetLocale);
@@ -140,7 +148,7 @@ async function handleTranslateNews(msg) {
       return { ok: true, translated: parseGoogleFreeResponse(json) };
     }
     if (engine === 'deepl_free') {
-      const req = buildDeepLRequest(text, targetLocale, settings.deeplApiKey);
+      const req = buildDeepLRequest(text, targetLocale, current.deeplApiKey);
       const json = await fetchOptInTranslationJson(req.url, {
         method: req.method,
         headers: req.headers,

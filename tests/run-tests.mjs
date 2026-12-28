@@ -919,7 +919,7 @@ describe('i18n', () => {
   });
 
   it('exact mandated coupon toast copy (zh-HK) and Undo label', () => {
-    assert.equal(i18n.t('zh-HK', 'coupon.toast', { code: 'KINFX' }), '已套用 KINFX VIP 合作碼 KINFX（考核 10% OFF／即時 5% OFF）');
+    assert.equal(i18n.t('zh-HK', 'coupon.toast', { code: 'KINFX' }), '已填入合作碼 KINFX，請核對結帳金額。');
     assert.equal(i18n.t('zh-HK', 'coupon.undo'), '還原 / Undo');
     assert.equal(i18n.t('zh-HK', 'consent.accept'), '同意條款並啟用');
     assert.equal(i18n.t('en', 'consent.accept'), 'Accept & Enable');
@@ -958,7 +958,7 @@ describe('i18n', () => {
 
   it('consent copy discloses all three mandatory points in every locale', () => {
     for (const l of LOCALES) {
-      const sections = i18n.getTermsSections(l, { code: 'KINFX', version: '1.0.0' });
+      const sections = i18n.getTermsSections(l, { code: 'KINFX', version: constants.TERMS_VERSION });
       assert.equal(sections.length, 3);
       const [s1, s2, s3] = sections.map((s) => `${s.title}\n${s.paragraphs.join('\n')}`);
       assert.match(s1, /Vest Markets/);
@@ -967,6 +967,9 @@ describe('i18n', () => {
       assert.match(s2, /chrome\.storage\.local/);
       assert.match(s2, /Token/i);
       assert.match(s2, /Cookie/i);
+      assert.match(s2, /MCP/);
+      assert.match(s2, /DeepL/);
+      assert.doesNotMatch(s3, /% OFF/);
       assert.match(s3, /KINFX/);
       assert.match(s3, /Undo/);
       assert.ok(!/\{\w+\}/.test(`${s1}${s2}${s3}`), `${l}: unresolved placeholder`);
@@ -998,10 +1001,10 @@ describe('settings, consent & feature gating', () => {
 
   it('consent record has the mandated shape', () => {
     const r = S.buildConsentRecord({ locale: 'zh-HK', now: new Date('2026-12-04T03:09:00Z') });
-    assert.deepEqual(r, { termsAccepted: true, termsVersion: '1.0.0', acceptedAt: '2026-12-04T03:09:00.000Z', couponSwapEnabled: true, locale: 'zh-HK' });
+    assert.deepEqual(r, { termsAccepted: true, termsVersion: constants.TERMS_VERSION, acceptedAt: '2026-12-04T03:09:00.000Z', couponSwapEnabled: true, locale: 'zh-HK' });
     assert.equal(S.buildConsentRecord({ locale: 'en', couponSwapEnabled: false }).couponSwapEnabled, false);
     assert.equal(S.buildConsentRecord({ locale: 'zz' }).locale, 'zh-HK');
-    assert.equal(constants.TERMS_VERSION, '1.0.0');
+    assert.equal(constants.TERMS_VERSION, '1.1.0');
     assert.equal(constants.SUPPORT_CODE, 'KINFX');
   });
 
@@ -1042,7 +1045,7 @@ describe('settings, consent & feature gating', () => {
     assert.equal(S.isConsentValid({ ...accepted(), ...S.buildWithdrawPatch() }), false);
     assert.equal(S.isFeatureActive({ ...accepted(), ...S.buildWithdrawPatch() }, 'couponSwap'), false);
     assert.equal(S.isConsentValid(null), false);
-    assert.equal(S.isConsentValid(S.mergeSettings({ termsAccepted: 'yes', termsVersion: '1.0.0' })), false);
+    assert.equal(S.isConsentValid(S.mergeSettings({ termsAccepted: 'yes', termsVersion: constants.TERMS_VERSION })), false);
   });
 
   it('mergeSettings coerces invalid stored values to defaults (including theme, viewportMode, hudPosition)', () => {
@@ -4086,7 +4089,7 @@ describe('v1.2.2-beta.1: Vest checkout coupon swap + Undo & zero-risk Partner Su
       assert.equal(rec.previousValue, 'OTHER25');
       assert.equal(rec.userEdited, false);
       assert.equal(toasts.length, 1);
-      assert.equal(toasts[0].message, '已套用 KINFX VIP 合作碼 KINFX（考核 10% OFF／即時 5% OFF）');
+      assert.equal(toasts[0].message, '已填入合作碼 KINFX，請核對結帳金額。');
       assert.ok(toasts[0].detail.includes('OTHER25'));
       assert.equal(toasts[0].actions[0].label, '還原 / Undo');
 
@@ -9399,7 +9402,7 @@ describe('v1.3.3-beta.1: Real-Money Trading Safety Hardening (Grok 4.7 Audit P0/
     const srv = mcpServerMod.createLocalWsBridgeServer({ port: 39423, token: tok });
     const { host, port } = await srv.start();
     try {
-      const sendRawUpgrade = (originHeader) =>
+      const sendRawUpgrade = (originHeader, keepOpen = false) =>
         new Promise((resolve, reject) => {
           const sock = net.createConnection({ host, port }, () => {
             const lines = [
@@ -9419,8 +9422,11 @@ describe('v1.3.3-beta.1: Real-Money Trading Safety Hardening (Grok 4.7 Audit P0/
           sock.on('data', (chunk) => {
             buf += chunk.toString('utf8');
             if (buf.includes('\r\n\r\n')) {
-              sock.destroy();
-              resolve(buf);
+              if (keepOpen) resolve(sock);
+              else {
+                sock.destroy();
+                resolve(buf);
+              }
             }
           });
           sock.on('error', reject);
@@ -9429,8 +9435,18 @@ describe('v1.3.3-beta.1: Real-Money Trading Safety Hardening (Grok 4.7 Audit P0/
       const evilRes = await sendRawUpgrade('https://evil.example');
       assert.match(evilRes, /^HTTP\/1\.1 403 Forbidden/);
 
-      const localRes = await sendRawUpgrade('http://localhost:5173');
-      assert.match(localRes, /^HTTP\/1\.1 101 Switching Protocols/);
+      const first = await sendRawUpgrade('https://next.vestmarkets.com', true);
+      try {
+        const call = srv.callExtensionTool('vest_get_copier_config', {}, 2000);
+        const localRes = await sendRawUpgrade('http://localhost:5173');
+        assert.match(localRes, /^HTTP\/1\.1 101 Switching Protocols/);
+        assert.equal(srv.isConnected(), true);
+        // The second tab cannot displace the first. Reject an invalid unmasked frame.
+        first.write(Buffer.from([0x81, 0x00]));
+        assert.equal((await call).error, 'extension_disconnected');
+      } finally {
+        first.destroy();
+      }
     } finally {
       await srv.close();
     }

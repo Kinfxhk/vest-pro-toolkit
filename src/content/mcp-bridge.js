@@ -554,8 +554,9 @@ export function createMcpBridge({
       sock.onerror = () => {
         // Error is followed by onclose; avoid noisy logs when local MCP server is simply not running yet.
       };
-      sock.onclose = () => {
+      sock.onclose = (event) => {
         if (ws !== sock) return;
+        if (event?.code === 1013) backoffMs = MCP_BACKOFF_MAX_MS;
         ws = null;
         activeUrl = null;
         setStatus('disconnected');

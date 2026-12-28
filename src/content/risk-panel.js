@@ -1286,9 +1286,7 @@ export function createHud({
       {
         type: 'button',
         class: 'vpt-btn vpt-btn-danger vpt-btn-full',
-        onClick: async () => {
-          await saveSettings(buildWithdrawPatch());
-        },
+        onClick: () => saveSettings(buildWithdrawPatch()),
       },
       tr('popup.withdraw'),
     );

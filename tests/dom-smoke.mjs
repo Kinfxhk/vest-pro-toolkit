@@ -80,7 +80,7 @@ assert.equal(accept.disabled, false, 'accept enabled at bottom');
 accept.click();
 await new Promise((r) => setTimeout(r, 400));
 assert.equal(mem.termsAccepted, true);
-assert.equal(mem.termsVersion, '1.0.0');
+assert.equal(mem.termsVersion, '1.1.0');
 assert.equal(mem.couponSwapEnabled, true);
 assert.equal(mem.locale, 'zh-HK');
 assert.ok(!document.querySelector('.vpt-consent-overlay'));
@@ -119,7 +119,7 @@ const promo = document.getElementById('promo');
 assert.equal(promo.value, 'KINFX', 'coupon applied');
 const toast = document.querySelector('.vpt-toast');
 assert.ok(toast, 'toast');
-assert.match(toast.textContent, /已套用 KINFX VIP 合作碼 KINFX（考核 10% OFF／即時 5% OFF）/);
+assert.match(toast.textContent, /已填入合作碼 KINFX，請核對結帳金額。/);
 assert.match(toast.textContent, /FRIEND10/);
 const undo = [...toast.querySelectorAll('button')].find((b) => b.textContent.includes('Undo'));
 undo.click();
@@ -182,6 +182,42 @@ const ins = pane.querySelectorAll('input.vpt-input');
 // sim: side select + entry(0) qty(1) stop(2) mark(3) ; trigger value/offset inputs first
 console.log('  autobe inputs:', [...ins].map((i) => i.value));
 
+// The engine sees kill-switch changes synchronously, before the UI debounce.
+await chrome.storage.local.set({ copier: { ...mem.copier, killSwitch: true } });
+assert.equal(globalThis.__vptController.engines.copier.config.killSwitch, true);
+
+// A failed save cannot leave a Live checkbox on. No real adapter is present.
+const write = chrome.storage.local.set;
+chrome.storage.local.set = async () => { throw new Error('Storage unavailable'); };
+const liveBox = pane.querySelectorAll('.vpt-check input[type="checkbox"]')[1];
+assert.match(liveBox.closest('label').textContent, /Live|LIVE|實盤/);
+liveBox.click();
+await new Promise((resolve) => setImmediate(resolve));
+chrome.storage.local.set = write;
+assert.equal(liveBox.checked, false);
+assert.equal(mem.autoBe.liveExecution, false);
+
+const { buildMcpSection } = await imp('content/phase2-panels.js');
+const cfg = { locale: 'en', mcp: { enabled: false, allowTrade: true, token: 'mockMcpToken' } };
+const mcpSection = buildMcpSection({
+  getSettings: () => cfg,
+  saveSettings: async (patch) => Object.assign(cfg.mcp, patch.mcp),
+});
+document.body.append(mcpSection.el);
+const [enable, allowTrade] = mcpSection.el.querySelectorAll('input[type="checkbox"]');
+assert.equal(allowTrade.disabled, true);
+assert.equal(allowTrade.checked, false);
+enable.click();
+mcpSection.sync();
+assert.equal(cfg.mcp.enabled, true);
+assert.equal(cfg.mcp.allowTrade, false);
+assert.equal(allowTrade.disabled, false);
+allowTrade.click();
+assert.equal(cfg.mcp.allowTrade, true);
+enable.click();
+mcpSection.el.remove();
+assert.equal(cfg.mcp.allowTrade, false);
+
 // Do not overwrite fresh page text with a late result or restore stale text on teardown.
 const { createNewsTranslator } = await imp('content/news-translator.js');
 const notice = document.createElement('p');
@@ -199,6 +235,8 @@ assert.equal(notice.textContent, 'New');
 news.stop();
 
 // 8. withdraw consent => everything torn down
+const staleToast = document.querySelector('#vpt-toast-root .vpt-toast');
+assert.ok(staleToast);
 let teardown = 0;
 w.addEventListener('vpt:bridge-teardown', () => teardown++);
 await chrome.storage.local.set(buildWithdrawPatch());
@@ -206,6 +244,7 @@ assert.equal(teardown, 1);
 assert.equal(document.documentElement.dataset.vptBridgeInjected, undefined);
 assert.equal(globalThis.__vptController.engines.copier.dryRun, true);
 assert.equal(document.querySelector('#vpt-toast-root'), null);
+assert.equal(staleToast.parentNode, null);
 await new Promise((r) => setTimeout(r, 300));
 assert.ok(!document.querySelector('#vpt-hud'));
 assert.ok(!document.querySelector('.vpt-rf-bar'));

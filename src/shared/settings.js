@@ -301,7 +301,7 @@ export function buildFeatureTogglePatch(currentSettings, key, enabled) {
   if (key === 'mcpBridge') {
     return {
       features: { mcpBridge: val },
-      mcp: { enabled: val },
+      mcp: { enabled: val, allowTrade: false },
     };
   }
   if (key in DEFAULT_FEATURES) {
@@ -521,12 +521,14 @@ export function acceptConsent({ liveExecution = false, locale, couponSwapEnabled
   const modePatch = buildExecutionModePatch(cur, isLive);
   const preservedFeatures = {
     ...cur.features,
+    mcpBridge: false,
     autoBe: false,
     couponSwap: record.couponSwapEnabled,
   };
   return {
     ...record,
     ...modePatch,
+    mcp: { ...cur.mcp, enabled: false, allowTrade: false },
     autoBe: { ...modePatch.autoBe, liveExecution: false },
     features: preservedFeatures,
     hudVisible: cur.hudVisible,

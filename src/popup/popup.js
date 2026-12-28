@@ -201,8 +201,8 @@ function render() {
   }
 
   // Execution mode badge & 1-click switcher (LIVE emerald/amber vs DRY-RUN blue)
-  const copierLive = isCopierLive(settings);
-  const autoBeLive = isAutoBeLive(settings);
+  const copierLive = consent && isCopierLive(settings);
+  const autoBeLive = consent && isAutoBeLive(settings);
   const isLive = copierLive || autoBeLive;
   const execBadge = $('#exec-mode-badge');
   const execSwitchBtn = $('#toggle-exec-mode');

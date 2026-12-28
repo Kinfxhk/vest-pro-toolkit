@@ -9,7 +9,7 @@ const { window } = new JSDOM(readFileSync(new URL('../src/popup/popup.html', imp
 const { document, Option } = window;
 const $ = (id) => document.getElementById(id);
 const state = {
-  locale: 'en', termsAccepted: true, termsVersion: '1.0.0-legacy',
+  locale: 'en', termsAccepted: true, termsVersion: '1.0.0', executionMode: 'live', copier: { liveExecution: true },
   features: { floatingCapsule: false, updateNotifier: true },
   hudCollapsed: true, hudVisible: true, vpt_update_state: { hasUpdate: true },
   [CACHE_KEYS.econCalendar]: { events: [] },
@@ -40,7 +40,8 @@ assert.equal($('toggle-exec-mode').disabled, true);
 assert.equal($('restore-hud').hidden, true);
 assert.equal($('locale').options.length, SUPPORTED_LOCALES.length);
 assert.equal(document.querySelector('[data-feature="updateNotifier"]'), null);
-await local.set({ termsVersion: TERMS_VERSION });
+assert.equal($('exec-mode-badge').textContent, t('en', 'mode.dryRun'));
+await local.set({ termsVersion: TERMS_VERSION, executionMode: 'dry_run', copier: { liveExecution: false } });
 await flush();
 assert.equal($('refresh').disabled, false);
 assert.equal($('restore-hud').hidden, false);

@@ -2,7 +2,7 @@
 // Zero telemetry: the only chrome.* usage is local storage, plus one refresh message to our own service worker.
 import { CACHE_KEYS, MSG, TERMS_VERSION } from '../shared/constants.js';
 import { ERROR_LOG_KEY, installGlobalErrorCapture, recordError } from '../shared/error-log.js';
-import { loadSettings, saveSettings, isConsentValid, isFeatureActive, isCopierLive, isAutoBeLive } from '../shared/settings.js';
+import { loadSettings, mergeSettings, saveSettings, isConsentValid, isFeatureActive, isCopierLive, isAutoBeLive } from '../shared/settings.js';
 import {
   sanitizeMasterLockState,
   isValidCanonicalAccountId,
@@ -158,7 +158,16 @@ export function createController() {
 
   const save = (patch) => {
     if (!ensureContextOrTeardown()) return Promise.resolve();
-    return saveSettings(patch);
+    // Some HUD controls intentionally do not await persistence. Observe failures
+    // while preserving the original rejection for actions that do await it.
+    const pending = saveSettings(patch);
+    void pending.catch((err) => {
+      void recordError('global', err);
+      if (ensureContextOrTeardown() && isConsentValid(settings)) {
+        showToast({ message: t(settings.locale, 'popup.storageError'), tone: 'error' });
+      }
+    });
+    return pending;
   };
 
   const persistWorkspaces = async (next) => {
@@ -635,10 +644,9 @@ export function createController() {
         f.coupon = createCouponSwap({
           getSettings: () => settings,
           onTurnOff: async () => {
-            await save({
-              couponSwapEnabled: false,
-              features: { couponSwap: false },
-            });
+            try {
+              await save({ couponSwapEnabled: false, features: { couponSwap: false } });
+            } catch { return; }
             showToast({ message: t(settings.locale, 'coupon.turnedOff'), timeoutMs: 6000 });
           },
         });
@@ -801,6 +809,22 @@ export function createController() {
           ++reloadGeneration;
           settings = { ...settings, termsAccepted: false, executionMode: 'dry_run' };
           teardownFeatures();
+        } else if (isConsentValid(settings) && keys.some((key) => [
+          'executionMode', 'liveExecution', 'copier', 'autoBe', 'tradeCopierEnabled',
+          'autoBeEnabled', 'features', 'mcp', CACHE_KEYS.masterLockState,
+        ].includes(key))) {
+          // Apply safety changes before any in-flight lookup can send another
+          // request. An older reload must not restore the previous settings.
+          ++reloadGeneration;
+          const wasLive = isCopierLive(settings);
+          const patch = Object.fromEntries(keys.map((key) => [key, changes[key].newValue]));
+          settings = mergeSettings({ ...settings, ...patch });
+          if (changes[CACHE_KEYS.masterLockState]) {
+            masterLockState = sanitizeMasterLockState(patch[CACHE_KEYS.masterLockState]);
+          }
+          syncEngineAdapters();
+          if (wasLive && !isCopierLive(settings)) f.copyMonitor?.update(settings);
+          if (changes.mcp || changes.features) f.mcpBridge?.sync();
         }
         if (ready) onChange();
       });
