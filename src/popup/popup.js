@@ -1,4 +1,4 @@
-// Popup: language, themes, real device windows, feature toggles, account settings, issue reporting, terms review.
+// Popup: language, themes, real device windows, feature toggles, account settings, local diagnostics, terms review.
 // Reads/writes chrome.storage.local only. Zero telemetry, pure DOM construction.
 import { t, SUPPORTED_LOCALES, LOCALE_LABELS, getTermsSections, normalizeLocale } from '../shared/i18n.js';
 import {
@@ -25,18 +25,17 @@ import {
   buildExecutionModePatch,
   buildFeatureTogglePatch,
 } from '../shared/settings.js';
+import { createCalendarResolver } from '../shared/offline-macro-schedule.js';
 import { parseNumber } from '../shared/format.js';
-import { buildSanitizedDiagnostics, formatDiagnosticsMarkdown, buildGitHubIssueUrl, MAX_DIAGNOSTICS_ERRORS } from '../shared/diagnostics.js';
+import { buildSanitizedDiagnostics, formatDiagnosticsMarkdown, SOURCE_URL, MAX_DIAGNOSTICS_ERRORS } from '../shared/diagnostics.js';
 import { ERROR_LOG_KEY, getErrorLog, clearErrorLog, installGlobalErrorCapture } from '../shared/error-log.js';
 import { getRequiredOriginForEngine } from '../shared/news-translate.js';
-import { shouldShowUpdateBanner, sanitizeReleaseUrl, getCachedUpdateState } from '../shared/update-checker.js';
 import { PARTNER_CODES, sanitizePartnerUrl } from '../shared/partner-codes.js';
 
 installGlobalErrorCapture('popup');
 
 const $ = (sel) => document.querySelector(sel);
 let settings = null;
-let updateState = null;
 let errorLogOpen = false;
 let partnerCardOpen = false;
 const partnerCopyTimers = new Map();
@@ -81,49 +80,6 @@ function renderThemes() {
   sel.setAttribute('aria-label', t(loc(), 'theme.label'));
   setIfNotFocused(sel, activeTheme);
   if (swatch) swatch.dataset.theme = activeTheme;
-}
-
-function renderUpdateBanner() {
-  const banner = $('#update-banner');
-  if (!banner) return;
-  banner.textContent = '';
-  const show = isConsentValid(settings) && shouldShowUpdateBanner(settings, updateState);
-  banner.hidden = !show;
-  if (!show) return;
-
-  const latestTag = updateState.latestTag;
-  const releaseUrl = sanitizeReleaseUrl(updateState.releaseUrl);
-
-  const text = document.createElement('div');
-  text.className = 'update-text';
-  text.textContent = t(loc(), 'update.available', { version: latestTag });
-
-  const actions = document.createElement('div');
-  actions.className = 'update-actions';
-
-  const openLink = document.createElement('a');
-  openLink.className = 'btn update-link';
-  openLink.href = releaseUrl;
-  openLink.target = '_blank';
-  openLink.rel = 'noopener noreferrer';
-  openLink.textContent = t(loc(), 'update.openReleases');
-
-  const skipBtn = document.createElement('button');
-  skipBtn.type = 'button';
-  skipBtn.className = 'btn update-btn';
-  skipBtn.textContent = t(loc(), 'update.skip');
-  skipBtn.addEventListener('click', () => saveSettings({ dismissedUpdateVersion: latestTag }));
-
-  const disableBtn = document.createElement('button');
-  disableBtn.type = 'button';
-  disableBtn.className = 'btn update-btn';
-  disableBtn.textContent = t(loc(), 'update.disable');
-  disableBtn.addEventListener('click', () =>
-    saveSettings({ features: { ...(settings.features || {}), updateNotifier: false } }),
-  );
-
-  actions.append(openLink, skipBtn, disableBtn);
-  banner.append(text, actions);
 }
 
 function renderPartnerCard() {
@@ -222,7 +178,6 @@ function renderPartnerCard() {
 function render() {
   applyStaticText();
   renderThemes();
-  renderUpdateBanner();
   renderPartnerCard();
   const consent = isConsentValid(settings);
 
@@ -267,7 +222,8 @@ function render() {
   }
 
   // Restore HUD button shown prominently if user hid the floating HUD
-  $('#restore-hud').hidden = !consent || settings.hudVisible === true;
+  $('#restore-hud').hidden = !consent || (settings.hudVisible && !settings.hudCollapsed);
+  $('#refresh').disabled = !consent;
 
   // Announcement / News translator controls
   const activeEngine = settings.newsTranslateEngine || DEFAULT_NEWS_TRANSLATE_ENGINE;
@@ -286,7 +242,7 @@ function render() {
 
   $('#consent-banner').hidden = consent;
   $('#consent-banner-text').textContent = t(loc(), 'popup.notAccepted');
-  $('#terms-meta').textContent = consent ? t(loc(), 'popup.accepted', { date: new Date(settings.acceptedAt).toLocaleString() }) : '';
+  $('#terms-meta').textContent = consent && Number.isFinite(Date.parse(settings.acceptedAt)) ? t(loc(), 'popup.accepted', { date: new Date(settings.acceptedAt).toLocaleString() }) : '';
   $('#withdraw').hidden = !consent;
   $('#review-terms').textContent = t(loc(), $('#terms-panel').hidden ? 'popup.reviewTerms' : 'popup.hideTerms');
   renderTerms();
@@ -311,16 +267,21 @@ async function renderDataStatus() {
   const caches = await chrome.storage.local.get([CACHE_KEYS.exchangeInfo, CACHE_KEYS.econCalendar]);
   const spec = caches[CACHE_KEYS.exchangeInfo];
   const cal = caches[CACHE_KEYS.econCalendar];
-  const hasData = Boolean(spec || cal);
+  const now = Date.now();
+  const calendar = createCalendarResolver(cal)(now, settings.redFolderAlertMinutes);
+  const eventCount = calendar.events.filter((ev) => ev.endMs >= now).length;
+  const hasData = Boolean(spec?.symbols?.length || (cal && eventCount));
   const status = $('#data-status');
   const next = $('#data-next');
   status.textContent = hasData
-    ? t(loc(), 'popup.dataStatus', { symbols: spec?.symbols?.length ?? 0, events: cal?.events?.length ?? 0 })
+    ? t(loc(), 'popup.dataStatus', { symbols: spec?.symbols?.length ?? 0, events: eventCount })
     : t(loc(), 'popup.noData');
   status.classList.toggle('is-empty', !hasData);
   if (next) {
-    next.hidden = hasData;
-    next.textContent = hasData ? '' : t(loc(), 'popup.noDataNext');
+    const warning = calendar.source === 'unavailable' ? 'popup.expired' :
+      calendar.source === 'offline_bundled' ? 'popup.offline' : null;
+    next.hidden = hasData && !warning;
+    next.textContent = warning ? t(loc(), warning) : hasData ? '' : t(loc(), 'popup.noDataNext');
   }
 }
 
@@ -415,62 +376,82 @@ async function makeDiagnostics() {
   });
 }
 
+let generation = 0;
 async function reload() {
-  [settings, updateState] = await Promise.all([loadSettings(), getCachedUpdateState()]);
+  const current = ++generation;
+  const next = await loadSettings();
+  if (current !== generation) return;
+  settings = next;
   render();
   await Promise.all([renderDataStatus(), renderErrorLog()]);
 }
 
+function showStorageError() {
+  if (settings) render();
+  flashMessage(t(settings?.locale || 'en', 'popup.storageError'));
+}
+
+function listen(element, event, handler) {
+  element?.addEventListener(event, async (e) => {
+    if (!settings) return;
+    try {
+      await handler(e);
+    } catch {
+      showStorageError();
+    }
+  });
+}
+
 function wire() {
-  $('#locale').addEventListener('change', (e) => saveSettings({ locale: normalizeLocale(e.target.value) }));
-  $('#theme-select')?.addEventListener('change', (e) => {
+  listen($('#locale'), 'change', (e) => saveSettings({ locale: normalizeLocale(e.target.value) }));
+  listen($('#theme-select'), 'change', (e) => {
     const id = THEMES.includes(e.target.value) ? e.target.value : DEFAULT_THEME;
-    saveSettings({ theme: id });
+    return saveSettings({ theme: id });
   });
   for (const box of document.querySelectorAll('input[data-flag]')) {
-    box.addEventListener('change', () => {
-      saveSettings(buildFeatureTogglePatch(settings, box.dataset.flag, box.checked));
+    listen(box, 'change', () => {
+      return saveSettings(buildFeatureTogglePatch(settings, box.dataset.flag, box.checked));
     });
   }
-  $('#partner-toggle')?.addEventListener('click', () => {
+  listen($('#partner-toggle'), 'click', () => {
     partnerCardOpen = !partnerCardOpen;
     renderPartnerCard();
   });
   for (const box of document.querySelectorAll('input[data-feature]')) {
-    box.addEventListener('change', () => {
+    listen(box, 'change', () => {
       if (!settings) return;
-      saveSettings(buildFeatureTogglePatch(settings, box.dataset.feature, box.checked));
+      return saveSettings(buildFeatureTogglePatch(settings, box.dataset.feature, box.checked));
     });
   }
   for (const box of document.querySelectorAll('input[data-tweak]')) {
-    box.addEventListener('change', () => {
+    listen(box, 'change', () => {
       if (!settings) return;
-      saveSettings({ uiTweaks: { ...(settings.uiTweaks || {}), [box.dataset.tweak]: box.checked } });
+      return saveSettings({ uiTweaks: { [box.dataset.tweak]: box.checked } });
     });
   }
-  $('#open-mobile-window')?.addEventListener('click', () => {
+  listen($('#open-mobile-window'), 'click', () => {
     void openDeviceWindowFromPopup('mobile');
   });
-  $('#open-tablet-window')?.addEventListener('click', () => {
+  listen($('#open-tablet-window'), 'click', () => {
     void openDeviceWindowFromPopup('tablet');
   });
-  $('#restore-hud').addEventListener('click', () => {
-    saveSettings({ hudVisible: true, hudCollapsed: false, hudPosition: null });
+  listen($('#restore-hud'), 'click', () => {
+    return saveSettings({ hudVisible: true, hudCollapsed: false, hudPosition: null });
   });
-  $('#toggle-exec-mode')?.addEventListener('click', () => {
+  listen($('#toggle-exec-mode'), 'click', () => {
     if (!settings) return;
     const nextLive = !(isCopierLive(settings) || isAutoBeLive(settings));
-    saveSettings(buildExecutionModePatch(settings, nextLive)).then(() => {
+    return saveSettings(buildExecutionModePatch(settings, nextLive)).then(() => {
       flashMessage(t(loc(), nextLive ? 'mode.switchedLive' : 'mode.switchedDryRun'));
     });
   });
-  $('#newsTranslateEngine').addEventListener('change', (e) => {
-    saveSettings({ newsTranslateEngine: e.target.value });
+  listen($('#newsTranslateEngine'), 'change', (e) => {
+    return saveSettings({ newsTranslateEngine: e.target.value });
   });
-  $('#deeplApiKey').addEventListener('change', (e) => {
-    saveSettings({ deeplApiKey: e.target.value.trim() }).then(() => flashMessage(t(loc(), 'popup.saved')));
+  listen($('#deeplApiKey'), 'change', (e) => {
+    return saveSettings({ deeplApiKey: e.target.value.trim() }).then(() => flashMessage(t(loc(), 'popup.saved')));
   });
-  $('#grant-translate-perm').addEventListener('click', async () => {
+  listen($('#grant-translate-perm'), 'click', async () => {
     const eng = settings?.newsTranslateEngine || DEFAULT_NEWS_TRANSLATE_ENGINE;
     const origin = getRequiredOriginForEngine(eng);
     if (!origin || !chrome.permissions?.request) return;
@@ -481,21 +462,20 @@ function wire() {
       flashMessage(t(loc(), 'nt.permMissing'));
     }
   });
-  $('#balance').addEventListener('change', (e) => {
+  listen($('#balance'), 'change', (e) => {
     const v = parseNumber(e.target.value);
-    if (v >= 0) saveSettings({ accountBalance: v }).then(() => flashMessage(t(loc(), 'popup.saved')));
+    if (v >= 0) return saveSettings({ accountBalance: v }).then(() => flashMessage(t(loc(), 'popup.saved')));
   });
-  $('#alertMinutes').addEventListener('change', (e) => {
+  listen($('#alertMinutes'), 'change', (e) => {
     const v = parseNumber(e.target.value);
-    if (v >= 0 && v <= 240) saveSettings({ redFolderAlertMinutes: Math.round(v) }).then(() => flashMessage(t(loc(), 'popup.saved')));
+    if (v >= 0 && v <= 240) return saveSettings({ redFolderAlertMinutes: Math.round(v) }).then(() => flashMessage(t(loc(), 'popup.saved')));
   });
-  $('#isFunded').addEventListener('change', (e) => saveSettings({ isFunded: e.target.value === 'funded' }));
+  listen($('#isFunded'), 'change', (e) => saveSettings({ isFunded: e.target.value === 'funded' }));
 
-  $('#report-github').addEventListener('click', async () => {
-    const url = buildGitHubIssueUrl(await makeDiagnostics());
-    chrome.tabs.create({ url });
+  listen($('#report-github'), 'click', async () => {
+    await chrome.tabs.create({ url: SOURCE_URL });
   });
-  $('#copy-diagnostics').addEventListener('click', async () => {
+  listen($('#copy-diagnostics'), 'click', async () => {
     try {
       const md = formatDiagnosticsMarkdown(await makeDiagnostics());
       await navigator.clipboard.writeText(md);
@@ -504,27 +484,27 @@ function wire() {
       flashMessage(t(loc(), 'report.copyFailed'));
     }
   });
-  $('#toggle-error-log').addEventListener('click', async () => {
+  listen($('#toggle-error-log'), 'click', async () => {
     errorLogOpen = !errorLogOpen;
     await renderErrorLog();
   });
-  $('#clear-error-log').addEventListener('click', async () => {
+  listen($('#clear-error-log'), 'click', async () => {
     await clearErrorLog();
     await renderErrorLog();
     flashMessage(t(loc(), 'errlog.cleared'));
   });
 
-  $('#review-terms').addEventListener('click', () => {
+  listen($('#review-terms'), 'click', () => {
     const panel = $('#terms-panel');
     panel.hidden = !panel.hidden;
     $('#review-terms').textContent = panel.hidden ? t(loc(), 'popup.reviewTerms') : t(loc(), 'popup.hideTerms');
   });
-  $('#withdraw').addEventListener('click', async () => {
+  listen($('#withdraw'), 'click', async () => {
     await saveSettings(buildWithdrawPatch());
     flashMessage(t(loc(), 'popup.withdrawn'));
   });
-  $('#open-vest').addEventListener('click', () => chrome.tabs.create({ url: URLS.vestApp }));
-  $('#refresh').addEventListener('click', async () => {
+  listen($('#open-vest'), 'click', () => chrome.tabs.create({ url: URLS.vestApp }));
+  listen($('#refresh'), 'click', async () => {
     flashMessage(t(loc(), 'popup.refreshing'));
     try {
       const res = await chrome.runtime.sendMessage({ type: MSG.refresh });
@@ -533,18 +513,18 @@ function wire() {
     } catch (err) {
       flashMessage(t(loc(), 'popup.refreshFailed', { error: String(err?.message || err) }));
     }
-    renderDataStatus();
+    await renderDataStatus();
   });
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
     const keys = Object.keys(changes || {});
     if (keys.length === 1 && keys[0] === ERROR_LOG_KEY) {
-      void renderErrorLog();
+      if (settings) void renderErrorLog().catch(showStorageError);
       return;
     }
-    reload();
+    void reload().catch(showStorageError);
   });
 }
 
 wire();
-reload();
+void reload().catch(showStorageError);

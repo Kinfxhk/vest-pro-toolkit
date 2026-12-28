@@ -65,7 +65,6 @@ export function createController() {
   let settings = null;
   let symbols = [];
   let econ = null;
-  let updateState = null;
   let masterLockState = sanitizeMasterLockState(null);
   let currentTabId = null;
   let lastRegisteredAccountId = '';
@@ -133,6 +132,8 @@ export function createController() {
   function disconnectBridge() {
     if (bridgeReady) dispatchBridgeTeardown({ reason: contextInvalidated ? 'context_invalidated' : 'consent_revoked' });
     liveAdapter = null;
+    currentTabId = null;
+    lastRegisteredAccountId = '';
     engines.copier.setConfig({});
     engines.autoBe.setConfig({});
     engines.copier.adapter = simOrderAdapter;
@@ -164,13 +165,13 @@ export function createController() {
     if (!ensureContextOrTeardown()) return;
     workspaces = await saveWorkspaces(next);
     applyUiTweaksNow();
-    if (settings && f.hud) f.hud.update({ settings, symbols, updateState, workspaces, activeWorkspaceId });
+    if (settings && f.hud) f.hud.update({ settings, symbols, workspaces, activeWorkspaceId });
   };
   const setActiveWorkspaceId = (id) => {
     activeWorkspaceId = id || null;
     writeActiveWorkspaceId(activeWorkspaceId);
     applyUiTweaksNow();
-    if (settings && f.hud) f.hud.update({ settings, symbols, updateState, workspaces, activeWorkspaceId });
+    if (settings && f.hud) f.hud.update({ settings, symbols, workspaces, activeWorkspaceId });
   };
 
   function getEffectiveAccentBarColor() {
@@ -294,10 +295,12 @@ export function createController() {
   }
 
   async function sendMasterLockMsg(payload) {
-    if (!ensureContextOrTeardown()) return null;
+    if (!ensureContextOrTeardown() || !isConsentValid(settings)) return null;
     if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return null;
     try {
+      const adapter = liveAdapter;
       const res = await chrome.runtime.sendMessage(payload);
+      if (contextInvalidated || !isConsentValid(settings) || adapter !== liveAdapter) return null;
       if (res && typeof res.tabId === 'number') {
         currentTabId = res.tabId;
       }
@@ -702,7 +705,7 @@ export function createController() {
         getAccountLock: () => f.accountLock,
         getCopyMonitor: () => f.copyMonitor,
         onStatusChange: () => {
-          if (isConsentValid(settings) && f.hud) f.hud.update({ settings, symbols, updateState, workspaces, activeWorkspaceId });
+          if (isConsentValid(settings) && f.hud) f.hud.update({ settings, symbols, workspaces, activeWorkspaceId });
         },
       });
       f.mcpBridge.sync();
@@ -725,7 +728,7 @@ export function createController() {
         getAccountLock: () => f.accountLock,
         getMcpStatus: () => f.mcpBridge?.getStatus?.() || 'disconnected',
       });
-      f.hud.update({ settings, symbols, updateState, workspaces, activeWorkspaceId });
+      f.hud.update({ settings, symbols, workspaces, activeWorkspaceId });
     } else if (f.hud) {
       f.hud.destroy();
       f.hud = null;
@@ -759,7 +762,6 @@ export function createController() {
     const caches = await chrome.storage.local.get([
       CACHE_KEYS.exchangeInfo,
       CACHE_KEYS.econCalendar,
-      CACHE_KEYS.updateState,
       CACHE_KEYS.masterLockState,
     ]);
     if (generation !== reloadGeneration || !ensureContextOrTeardown()) return;
@@ -770,7 +772,6 @@ export function createController() {
     }
     symbols = caches[CACHE_KEYS.exchangeInfo]?.symbols || [];
     econ = caches[CACHE_KEYS.econCalendar] || null;
-    updateState = caches[CACHE_KEYS.updateState] || null;
     masterLockState = sanitizeMasterLockState(caches[CACHE_KEYS.masterLockState]);
     const activeFromStorage = readVestActiveAccountFromStorage(undefined, undefined, { sessionOnly: true })?.accountId;
     if (isValidCanonicalAccountId(activeFromStorage)) {

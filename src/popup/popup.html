@@ -27,7 +27,6 @@
       <button id="open-vest" class="btn primary" type="button" data-i18n="popup.openVest">Open Vest</button>
     </section>
 
-    <section id="update-banner" class="update-banner" role="status" hidden></section>
 
     <section class="status-rail">
       <div class="exec-mode-row">
@@ -99,10 +98,6 @@
         <em class="badge" data-i18n="app.beta">Beta</em><em class="badge dry" data-mode-badge="copier">DRY-RUN</em>
       </label>
       <p class="hint"><span data-i18n="popup.dryRunNote"></span> <span data-i18n="popup.configureInHud"></span></p>
-      <label class="toggle">
-        <input type="checkbox" data-feature="updateNotifier" />
-        <span data-i18n="popup.feat.updateNotifier">New version alerts (notify only, no auto-update)</span>
-      </label>
       <label class="toggle support">
         <input type="checkbox" data-flag="couponSwapEnabled" />
         <span id="coupon-label"></span>
@@ -140,9 +135,9 @@
     </section>
 
     <section class="card">
-      <h2 data-i18n="report.title">Privacy-First Issue Reporting</h2>
+      <h2 data-i18n="report.title">Local diagnostics</h2>
       <div class="row">
-        <button id="report-github" class="btn" type="button" data-i18n="report.github">Report on GitHub</button>
+        <button id="report-github" class="btn" type="button" data-i18n="report.github">Source on GitHub</button>
         <button id="copy-diagnostics" class="btn" type="button" data-i18n="report.copy">Copy Anonymous Diagnostics</button>
       </div>
       <p class="hint" data-i18n="report.privacyHint"></p>

@@ -35,7 +35,6 @@ const watchlistPresets = await src('shared/watchlist-presets.js');
 const newsTranslate = await src('shared/news-translate.js');
 const newsTranslator = await src('content/news-translator.js');
 const vestLiveAdapter = await src('content/vest-live-adapter.js');
-const updateChecker = await src('shared/update-checker.js');
 const workspacesMod = await src('shared/workspaces.js');
 const workspacePanel = await src('content/workspace-panel.js');
 const accountLock = await src('content/account-lock.js');
@@ -1306,7 +1305,7 @@ describe('viewport mode, themes & HUD position clamping', () => {
 });
 
 // ====================================================================== privacy-preserving diagnostics
-describe('privacy-preserving diagnostics & GitHub issue reporting', () => {
+describe('privacy-preserving diagnostics & source link', () => {
   it('parses browser family & major version without full UA fingerprint', () => {
     assert.equal(diagnostics.parseBrowserFamily('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.86 Safari/537.36'), 'Chrome 131');
     assert.equal(diagnostics.parseBrowserFamily('Mozilla/5.0 Chrome/131.0.0.0 Safari/537.36 Edg/131.0.2903.51'), 'Edge 131');
@@ -1368,29 +1367,8 @@ describe('privacy-preserving diagnostics & GitHub issue reporting', () => {
     }
   });
 
-  it('buildGitHubIssueUrl targets the repository with pre-filled sanitized diagnostics', () => {
-    const d = diagnostics.buildSanitizedDiagnostics({
-      settings: settingsMod.mergeSettings({ locale: 'ko', theme: 'institutional', viewportMode: 'tablet' }),
-      manifestVersion: '1.0.0',
-      userAgent: 'Chrome/130.0.0.0',
-      currentPath: '/checkout?secret=1',
-    });
-    const urlStr = diagnostics.buildGitHubIssueUrl(d);
-    const u = new URL(urlStr);
-    assert.equal(u.origin, 'https://github.com');
-    assert.equal(u.pathname, '/Kinfxhk/vest-pro-toolkit/issues/new');
-    assert.equal(u.searchParams.get('labels'), 'bug');
-    const body = u.searchParams.get('body');
-    assert.ok(body.includes('"locale": "ko"'));
-    assert.ok(body.includes('"theme": "institutional"'));
-    assert.ok(body.includes('"viewportMode": "tablet"'));
-    assert.ok(body.includes('"pathCategory": "checkout"'));
-    assert.ok(!body.includes('secret'));
-
-    const custom = new URL(diagnostics.buildGitHubIssueUrl(d, 'my-org/custom-repo'));
-    assert.equal(custom.pathname, '/my-org/custom-repo/issues/new');
-    const invalidSlug = new URL(diagnostics.buildGitHubIssueUrl(d, 'https://evil.com/x'));
-    assert.equal(invalidSlug.pathname, '/Kinfxhk/vest-pro-toolkit/issues/new');
+  it('links to the source without sending diagnostics to a retired issue form', () => {
+    assert.equal(diagnostics.SOURCE_URL, 'https://github.com/Kinfxhk/vest-pro-toolkit');
   });
 
   it('attaches scrubbed recentErrors capped at 8 entries and formats compact Recent Local Errors section', () => {
@@ -1424,10 +1402,7 @@ describe('privacy-preserving diagnostics & GitHub issue reporting', () => {
     assert.match(md, /\[translator\] TypeError:/);
     assert.match(md, /src\/content\/translator\.js:21/);
 
-    const issueBody = new URL(diagnostics.buildGitHubIssueUrl(d)).searchParams.get('body');
-    assert.match(issueBody, /Recent Local Errors \(scrubbed\)/);
-
-    const combined = JSON.stringify(d) + '\n' + md + '\n' + issueBody;
+    const combined = JSON.stringify(d) + '\n' + md;
     for (const leaked of [
       'trader@example.com',
       'eyJhbGci',
@@ -2108,7 +2083,6 @@ describe('manifest & project hygiene', () => {
     assert.equal(manifest.manifest_version, 3);
     assert.deepEqual([...manifest.permissions].sort(), ['alarms', 'notifications', 'storage']);
     assert.deepEqual([...manifest.host_permissions].sort(), [
-      'https://api.github.com/*',
       'https://next.vestmarkets.com/*',
       'https://propfirmsdrama.com/*',
       'https://server-prod.hz.vestmarkets.com/*',
@@ -2184,7 +2158,7 @@ describe('manifest & project hygiene', () => {
       'src/content/auto-be.js', 'src/content/trade-copier.js', 'src/content/styles.css',
       'src/shared/workspaces.js', 'src/shared/chart-visuals.js', 'src/shared/partner-codes.js', 'src/shared/mcp-config.js', 'src/shared/copy-monitor-state.js', 'src/shared/watchlist-presets.js', 'src/shared/news-translate.js',
       'src/shared/diagnostics.js', 'src/shared/error-log.js', 'src/shared/risk-math.js', 'src/shared/econ-calendar.js',
-      'src/shared/update-checker.js', 'src/shared/i18n.js', 'src/shared/glossary.js', 'src/popup/popup.html', 'src/popup/popup.js',
+      'src/shared/i18n.js', 'src/shared/glossary.js', 'src/popup/popup.html', 'src/popup/popup.js',
       'src/popup/popup.css', 'tests/run-tests.mjs',
     ]) {
       assert.ok(existsSync(join(ROOT, f)), `missing ${f}`);
@@ -2229,10 +2203,7 @@ describe('manifest & project hygiene', () => {
         if (host === 'www.w3.org' || host === 'example.com') continue;
         // Opt-in local MCP bridge strictly permits loopback 127.0.0.1 only in mcp-config.js / mcp-bridge.js.
         if (host === '127.0.0.1' && (isMcpConfig || isMcpBridge)) continue;
-        // github.com is allowed ONLY in diagnostics.js (user-clicked issue links) and update-checker.js (user-clicked release link fallback, never fetched).
-        if (host === 'github.com' && (rel.endsWith('diagnostics.js') || rel.endsWith('update-checker.js'))) continue;
-        // api.github.com is allowed ONLY in constants.js / update-checker.js as read-only release check (credentials: omit).
-        if (host === 'api.github.com' && (rel.endsWith('constants.js') || rel.endsWith('update-checker.js'))) continue;
+        if (host === 'github.com' && rel.endsWith('diagnostics.js')) continue;
         // opt-in translation hosts are allowed ONLY in constants.js / data-sources.js / news-translate.js.
         if (optInTranslateHosts.has(host) && (rel.endsWith('constants.js') || rel.endsWith('data-sources.js') || rel.endsWith('news-translate.js'))) continue;
         // Verified active KINFX partner outbound links are allowed ONLY in pure static data module partner-codes.js (click-only, never fetched, zero host permissions).
@@ -2253,8 +2224,6 @@ describe('manifest & project hygiene', () => {
     assert.match(bg, /consentGiven\(\)/);
     assert.match(bg, /REFRESH_MINUTES\.exchangeInfo/);
     assert.match(bg, /REFRESH_MINUTES\.econCalendar/);
-    assert.match(bg, /REFRESH_MINUTES\.updateCheck/);
-    assert.match(bg, /MSG\.checkUpdate/);
   });
 
   it('version bump consistency across manifests, package.json, popup.html, and constants (1.3.3 / 1.3.3-beta.1)', () => {
@@ -2709,208 +2678,6 @@ describe('v1.0.0-beta.1: vest-live-adapter endpoints, payload mapping, account-t
     assert.match(bridgeCode, /vpt:master-order/);
     assert.match(bridgeCode, /vpt:api-request/);
     assert.match(bridgeCode, /vpt:api-response/);
-  });
-});
-
-// ====================================================================== New Version Update Notifier (read-only)
-describe('update-checker: semver comparison, opt-outs, 12h cache & read-only invariants', () => {
-  const memArea = () => {
-    const mem = {};
-    return {
-      mem,
-      async get(keys) {
-        const list = Array.isArray(keys) ? keys : [keys];
-        return Object.fromEntries(list.filter((k) => k in mem).map((k) => [k, mem[k]]));
-      },
-      async set(obj) {
-        Object.assign(mem, obj);
-      },
-    };
-  };
-
-  it('compareVersions & isNewerVersion handle semver and -beta.N edge cases accurately', () => {
-    const { compareVersions, isNewerVersion } = updateChecker;
-
-    // Equal versions (with/without leading v or Public Beta suffix)
-    assert.equal(compareVersions('v1.0.0-beta.1', '1.0.0-beta.1'), 0);
-    assert.equal(compareVersions('1.0.0-beta.1 (Public Beta)', 'v1.0.0-beta.1'), 0);
-    assert.equal(compareVersions('v1.0.0', '1.0.0'), 0);
-    assert.equal(isNewerVersion('v1.0.0-beta.1', 'v1.0.0-beta.1'), false);
-
-    // Stable > prerelease of same version
-    assert.equal(compareVersions('1.0.0', 'v1.0.0-beta.1'), 1);
-    assert.equal(compareVersions('v1.0.0-beta.1', '1.0.0'), -1);
-    assert.equal(isNewerVersion('1.0.0', 'v1.0.0-beta.1'), true);
-    assert.equal(isNewerVersion('v1.0.0-beta.1', '1.0.0'), false);
-
-    // Prerelease ordering (numeric beta.10 > beta.2 > beta.1; rc > beta > alpha)
-    assert.equal(compareVersions('v1.0.0-beta.2', 'v1.0.0-beta.1'), 1);
-    assert.equal(compareVersions('v1.0.0-beta.10', 'v1.0.0-beta.2'), 1);
-    assert.equal(compareVersions('v1.0.0-rc.1', 'v1.0.0-beta.9'), 1);
-    assert.equal(compareVersions('v1.0.0-alpha.5', 'v1.0.0-beta.1'), -1);
-    assert.equal(isNewerVersion('v1.0.0-beta.2', 'v1.0.0-beta.1'), true);
-    assert.equal(isNewerVersion('v1.0.0-beta.10', 'v1.0.0-beta.2'), true);
-
-    // Patch / minor / major increments
-    assert.equal(isNewerVersion('v1.0.1-beta.1', '1.0.0'), true);
-    assert.equal(isNewerVersion('v1.0.1-beta.1', 'v1.0.0-beta.1'), true);
-    assert.equal(isNewerVersion('v1.1.0', 'v1.0.1-beta.1'), true);
-    assert.equal(isNewerVersion('v2.0.0-beta.1', 'v1.9.9'), true);
-    assert.equal(isNewerVersion('v0.9.9', 'v1.0.0-beta.1'), false);
-
-    // Invalid inputs never claim an update
-    assert.equal(isNewerVersion('', 'v1.0.0-beta.1'), false);
-    assert.equal(isNewerVersion('not-a-version', 'v1.0.0-beta.1'), false);
-    assert.equal(isNewerVersion(null, 'v1.0.0-beta.1'), false);
-    assert.equal(isNewerVersion('v1.1.0', 'bad'), false);
-  });
-
-  it('selectLatestRelease skips drafts, includes prereleases, and sanitizes release URLs', () => {
-    const picked = updateChecker.selectLatestRelease([
-      { tag_name: 'v1.2.0', draft: true, prerelease: false, html_url: 'https://github.com/Kinfxhk/vest-pro-toolkit/releases/tag/v1.2.0' },
-      { tag_name: 'v1.0.0-beta.1', draft: false, prerelease: true, html_url: 'https://github.com/Kinfxhk/vest-pro-toolkit/releases/tag/v1.0.0-beta.1' },
-      { tag_name: 'v1.0.1-beta.1', draft: false, prerelease: true, html_url: 'https://github.com/Kinfxhk/vest-pro-toolkit/releases/tag/v1.0.1-beta.1', published_at: '2026-12-05T00:00:00Z', name: 'Beta 1.0.1' },
-    ]);
-    assert.equal(picked.latestTag, 'v1.0.1-beta.1');
-    assert.equal(picked.releaseUrl, 'https://github.com/Kinfxhk/vest-pro-toolkit/releases/tag/v1.0.1-beta.1');
-    assert.equal(picked.publishedAt, '2026-12-05T00:00:00Z');
-    assert.equal(picked.summary, 'Beta 1.0.1');
-
-    // Suspicious or off-repo URLs fall back strictly to repo releases page
-    assert.equal(updateChecker.sanitizeReleaseUrl('https://evil.example/payload.zip'), updateChecker.GITHUB_RELEASES_PAGE_URL);
-    assert.equal(updateChecker.sanitizeReleaseUrl('https://github.com/other/repo/releases/tag/v9.9.9'), updateChecker.GITHUB_RELEASES_PAGE_URL);
-  });
-
-  it('respects user opt-outs: features.updateNotifier=false blocks checks & banner; dismissedUpdateVersion suppresses until newer tag', async () => {
-    let fetchCalls = 0;
-    const spyFetch = async (url, opts) => {
-      fetchCalls += 1;
-      return {
-        ok: true,
-        status: 200,
-        json: async () => [
-          {
-            tag_name: 'v1.0.1',
-            draft: false,
-            prerelease: false,
-            html_url: 'https://github.com/Kinfxhk/vest-pro-toolkit/releases/tag/v1.0.1',
-            published_at: '2026-12-05T10:00:00Z',
-            name: 'v1.0.1 Release',
-          },
-        ],
-      };
-    };
-
-    const area = memArea();
-
-    // 1. features.updateNotifier === false -> ZERO GitHub requests & banner blocked
-    const disabledSettings = settingsMod.mergeSettings({
-      termsAccepted: true,
-      termsVersion: constants.TERMS_VERSION,
-      features: { updateNotifier: false },
-    });
-    const disabledRes = await updateChecker.checkForUpdates({
-      settings: disabledSettings,
-      currentVersion: 'v1.0.0-beta.1',
-      fetchImpl: spyFetch,
-      area,
-      now: () => 1_000_000,
-    });
-    assert.equal(fetchCalls, 0);
-    assert.equal(disabledRes.hasUpdate, false);
-    assert.equal(
-      updateChecker.shouldShowUpdateBanner(disabledSettings, { hasUpdate: true, latestTag: 'v1.0.1' }, 'v1.0.0-beta.1'),
-      false,
-    );
-
-    // 2. Unconsented user -> ZERO GitHub requests
-    const unconsented = settingsMod.mergeSettings({ termsAccepted: false, features: { updateNotifier: true } });
-    await updateChecker.checkForUpdates({ settings: unconsented, fetchImpl: spyFetch, area, now: () => 1_000_000 });
-    assert.equal(fetchCalls, 0);
-
-    // 3. Enabled & consented -> performs 1 cookie-less GET, caches under vpt_update_state, throttles within 12h
-    const enabledSettings = settingsMod.mergeSettings({
-      termsAccepted: true,
-      termsVersion: constants.TERMS_VERSION,
-      features: { updateNotifier: true },
-    });
-    let lastReq = null;
-    const recordingFetch = async (url, opts) => {
-      lastReq = { url, opts };
-      return spyFetch(url, opts);
-    };
-    const res1 = await updateChecker.checkForUpdates({
-      settings: enabledSettings,
-      currentVersion: 'v1.0.0-beta.1',
-      fetchImpl: recordingFetch,
-      area,
-      now: () => 1_000_000,
-    });
-    assert.equal(fetchCalls, 1);
-    assert.equal(lastReq.url, 'https://api.github.com/repos/Kinfxhk/vest-pro-toolkit/releases');
-    assert.equal(lastReq.opts.method, 'GET');
-    assert.equal(lastReq.opts.credentials, 'omit');
-    assert.deepEqual(Object.keys(res1).sort(), ['hasUpdate', 'latestTag', 'publishedAt', 'releaseUrl', 'summary']);
-    assert.equal(res1.hasUpdate, true);
-    assert.equal(res1.latestTag, 'v1.0.1');
-    assert.equal(area.mem.vpt_update_state.checkedAt, 1_000_000);
-    assert.equal(area.mem.vpt_update_state.latestTag, 'v1.0.1');
-    assert.equal(area.mem.vpt_update_state.hasUpdate, true);
-
-    // Within 3 hours -> uses cache without hitting GitHub again
-    const resCached = await updateChecker.checkForUpdates({
-      settings: enabledSettings,
-      currentVersion: 'v1.0.0-beta.1',
-      fetchImpl: recordingFetch,
-      area,
-      now: () => 1_000_000 + 2 * 60 * 60 * 1000,
-    });
-    assert.equal(fetchCalls, 1);
-    assert.equal(resCached.hasUpdate, true);
-
-    // 4. Banner shows for v1.0.1, suppresses when dismissedUpdateVersion === 'v1.0.1', re-shows for v1.0.2
-    assert.equal(updateChecker.shouldShowUpdateBanner(enabledSettings, area.mem.vpt_update_state, 'v1.0.0-beta.1'), true);
-    const dismissed = settingsMod.mergeSettings({ ...enabledSettings, dismissedUpdateVersion: 'v1.0.1' });
-    assert.equal(updateChecker.shouldShowUpdateBanner(dismissed, area.mem.vpt_update_state, 'v1.0.0-beta.1'), false);
-    assert.equal(
-      updateChecker.shouldShowUpdateBanner(dismissed, { hasUpdate: true, latestTag: 'v1.0.2' }, 'v1.0.0-beta.1'),
-      true,
-    );
-    // Already upgraded locally to v1.0.1 -> stale cache for v1.0.1 does not show banner
-    assert.equal(updateChecker.shouldShowUpdateBanner(enabledSettings, area.mem.vpt_update_state, 'v1.0.1'), false);
-  });
-
-  it('settings schema defaults features.updateNotifier=true and dismissedUpdateVersion="", gated on consent', () => {
-    const def = settingsMod.mergeSettings({});
-    assert.equal(def.features.updateNotifier, true);
-    assert.equal(def.dismissedUpdateVersion, '');
-    assert.equal(settingsMod.isFeatureActive(def, 'updateNotifier'), false);
-
-    const consented = settingsMod.mergeSettings({ ...settingsMod.buildConsentRecord({ locale: 'zh-HK' }) });
-    assert.equal(settingsMod.isFeatureActive(consented, 'updateNotifier'), true);
-
-    const optedOut = settingsMod.mergeSettings({ ...consented, features: { updateNotifier: false }, dismissedUpdateVersion: 'v1.0.1' });
-    assert.equal(optedOut.features.updateNotifier, false);
-    assert.equal(optedOut.dismissedUpdateVersion, 'v1.0.1');
-    assert.equal(settingsMod.isFeatureActive(optedOut, 'updateNotifier'), false);
-  });
-
-  it('SECURITY INVARIANT: update-checker.js uses credentials: "omit" and NEVER triggers downloads, auto-update, or auto-open', () => {
-    const code = readFileSync(join(ROOT, 'src/shared/update-checker.js'), 'utf8');
-    assert.match(code, /credentials:\s*['"]omit['"]/);
-    assert.match(code, /method:\s*['"]GET['"]/);
-    assert.ok(!/chrome\.downloads|browser\.downloads|downloads\.download|requestUpdateCheck|window\.open|tabs\.create|innerHTML|insertAdjacentHTML/i.test(code));
-    assert.equal(constants.REFRESH_MINUTES.updateCheck, 180);
-    assert.equal(constants.CACHE_KEYS.updateState, 'vpt_update_state');
-    assert.equal(constants.MSG.checkUpdate, 'vpt:check-update');
-
-    // All 6 locales define the update notifier UI keys
-    for (const loc of i18n.SUPPORTED_LOCALES) {
-      for (const key of ['popup.feat.updateNotifier', 'update.available', 'update.openReleases', 'update.skip', 'update.disable', 'update.badge']) {
-        const val = i18n.t(loc, key, { version: 'v1.0.1' });
-        assert.ok(val && val !== key, `missing ${loc}.${key}`);
-      }
-    }
   });
 });
 
@@ -4526,7 +4293,6 @@ describe('v1.2.3-beta.1: Final Stability Freeze (Minimalist Defaults + Fixes A/B
     assert.equal(def.features.copyMonitor, true);
     assert.equal(def.features.chartVisuals, true);
     assert.equal(def.features.couponSwap, true);
-    assert.equal(def.features.updateNotifier, true);
     assert.equal(def.features.partnerCodes, true);
     assert.equal(def.tradeCopierEnabled, true);
     assert.equal(def.copyMonitorEnabled, true);
@@ -4555,7 +4321,7 @@ describe('v1.2.3-beta.1: Final Stability Freeze (Minimalist Defaults + Fixes A/B
       assert.equal(liveFresh.features[offKey], false, `liveFresh.features.${offKey} must remain false`);
       assert.equal(S.isFeatureActive(liveFresh, offKey), false, `liveFresh active ${offKey} must remain false`);
     }
-    for (const onKey of ['tradeCopier', 'copyMonitor', 'chartVisuals', 'couponSwap', 'updateNotifier', 'partnerCodes']) {
+    for (const onKey of ['tradeCopier', 'copyMonitor', 'chartVisuals', 'couponSwap', 'partnerCodes']) {
       assert.equal(liveFresh.features[onKey], true, `liveFresh.features.${onKey} must remain true`);
       assert.equal(S.isFeatureActive(liveFresh, onKey), true, `liveFresh active ${onKey} must be true`);
     }
@@ -5720,7 +5486,6 @@ describe('v1.2.5-beta.1: Copy Monitor Dashboard Polish', () => {
     const chromeManifest = JSON.parse(readFileSync(join(ROOT, 'manifest.json'), 'utf8'));
     const ff = JSON.parse(readFileSync(join(ROOT, 'manifest.firefox.json'), 'utf8'));
     const expectedHosts = [
-      'https://api.github.com/*',
       'https://next.vestmarkets.com/*',
       'https://propfirmsdrama.com/*',
       'https://server-prod.hz.vestmarkets.com/*',
@@ -6019,7 +5784,6 @@ describe('v1.2.6-beta.1: Zero-Obstruction Layout, Persistent Capsule, Real Devic
     const chromeManifest = JSON.parse(readFileSync(join(ROOT, 'manifest.json'), 'utf8'));
     const ff = JSON.parse(readFileSync(join(ROOT, 'manifest.firefox.json'), 'utf8'));
     const expectedHosts = [
-      'https://api.github.com/*',
       'https://next.vestmarkets.com/*',
       'https://propfirmsdrama.com/*',
       'https://server-prod.hz.vestmarkets.com/*',
@@ -6255,7 +6019,6 @@ describe('v1.2.7-beta.1: Copy Monitor Dynamic Island Hover/Pin UX, 260ms Leave G
     const chromeManifest = JSON.parse(readFileSync(join(ROOT, 'manifest.json'), 'utf8'));
     const ff = JSON.parse(readFileSync(join(ROOT, 'manifest.firefox.json'), 'utf8'));
     const expectedHosts = [
-      'https://api.github.com/*',
       'https://next.vestmarkets.com/*',
       'https://propfirmsdrama.com/*',
       'https://server-prod.hz.vestmarkets.com/*',
@@ -6377,7 +6140,6 @@ describe('v1.2.8-beta.1: Categorized 4-Tab Settings Sub-Tabs & Strict Alignment 
     const chromeManifest = JSON.parse(readFileSync(join(ROOT, 'manifest.json'), 'utf8'));
     const ff = JSON.parse(readFileSync(join(ROOT, 'manifest.firefox.json'), 'utf8'));
     const expectedHosts = [
-      'https://api.github.com/*',
       'https://next.vestmarkets.com/*',
       'https://propfirmsdrama.com/*',
       'https://server-prod.hz.vestmarkets.com/*',
@@ -6912,7 +6674,6 @@ describe('v1.3.0-beta.1: Full-Page Chunked SC->TC Translation, Keep-Awake & Loca
     const chromeManifest = JSON.parse(readFileSync(join(ROOT, 'manifest.json'), 'utf8'));
     const ff = JSON.parse(readFileSync(join(ROOT, 'manifest.firefox.json'), 'utf8'));
     const expectedHosts = [
-      'https://api.github.com/*',
       'https://next.vestmarkets.com/*',
       'https://propfirmsdrama.com/*',
       'https://server-prod.hz.vestmarkets.com/*',
@@ -7186,14 +6947,9 @@ describe('v1.3.1-beta.1: Position Drift Warning, Cold-Start Syncing, Safe Auto-D
     );
     assert.ok(discoveredEmpty.followers.every((f) => f.enabled === false), 'Auto-discovered followers MUST default to enabled: false');
 
-    // First-time install with default placeholder 'master' -> falls back to first account when activeAccountId is empty
-    const discoveredDefault = copyMonitorMod.buildAutoDiscoverCopierPatch(liveAccounts, {
-      activeAccountId: '',
-      currentCopier: { ...settingsMod.DEFAULT_COPIER },
-    });
-    assert.ok(discoveredDefault);
-    assert.equal(discoveredDefault.masterAccountId, 'acc-1');
-    assert.ok(discoveredDefault.followers.every((f) => f.enabled === false));
+    for (const activeAccountId of ['', 'loading', 'not-in-snapshot']) {
+      assert.equal(copyMonitorMod.buildAutoDiscoverCopierPatch(liveAccounts, { activeAccountId }), null);
+    }
 
     // Already configured masterAccountId -> never overwrites user config
     const alreadyConfigured = copyMonitorMod.buildAutoDiscoverCopierPatch(liveAccounts, {
@@ -8542,7 +8298,6 @@ describe('v1.3.2-beta.1: Rich Execution Marker Styles, Multi-Currency Reference 
 
     // Zero new host_permissions in Chrome & Firefox manifests
     const expectedHosts = [
-      'https://api.github.com/*',
       'https://next.vestmarkets.com/*',
       'https://propfirmsdrama.com/*',
       'https://server-prod.hz.vestmarkets.com/*',
@@ -8847,68 +8602,7 @@ describe('polish & reliability fixes: chart visuals diff guard, balance/PnL sett
     assert.equal(copyMonitorMod.overlayFreshAccountBalances(preserved, [{ accountId: 'acc-1' }])[0].balanceUsd, 500);
   });
 
-  it('Fix 3: 3h updateCheck interval (180m), background.js syncUpdateBadge sets NEW / clears "", and capsule update pill pulses without innerHTML', async () => {
-    assert.equal(constants.REFRESH_MINUTES.updateCheck, 180);
-    assert.equal(updateChecker.UPDATE_CHECK_INTERVAL_MS, 180 * 60 * 1000);
 
-    const bgMod = await src('background.js');
-    assert.equal(typeof bgMod.syncUpdateBadge, 'function');
-
-    const calls = [];
-    const mockAction = {
-      async setBadgeText(arg) { calls.push(['text', arg.text]); },
-      async setBadgeBackgroundColor(arg) { calls.push(['bg', arg.color]); },
-      async setBadgeTextColor(arg) { calls.push(['fg', arg.color]); },
-    };
-    const consentedSettings = settingsMod.mergeSettings({
-      ...settingsMod.buildConsentRecord({ locale: 'zh-HK' }),
-      features: { updateNotifier: true },
-    });
-    const newerState = { hasUpdate: true, latestTag: 'v9.9.9' };
-
-    // 1. Update available -> sets 'NEW' with amber background and dark text
-    const shown = await bgMod.syncUpdateBadge(consentedSettings, newerState, mockAction);
-    assert.equal(shown, true);
-    assert.deepEqual(calls, [
-      ['text', 'NEW'],
-      ['bg', '#f59e0b'],
-      ['fg', '#0f172a'],
-    ]);
-
-    // 2. Dismissed version -> clears badge text to ''
-    calls.length = 0;
-    const dismissedSettings = settingsMod.mergeSettings({ ...consentedSettings, dismissedUpdateVersion: 'v9.9.9' });
-    const shownAfterDismiss = await bgMod.syncUpdateBadge(dismissedSettings, newerState, mockAction);
-    assert.equal(shownAfterDismiss, false);
-    assert.deepEqual(calls, [['text', '']]);
-
-    // 3. Up-to-date (same or older version) -> clears badge text to ''
-    calls.length = 0;
-    const upToDate = await bgMod.syncUpdateBadge(consentedSettings, { hasUpdate: true, latestTag: constants.RELEASE_TAG }, mockAction);
-    assert.equal(upToDate, false);
-    assert.deepEqual(calls, [['text', '']]);
-
-    // 4. Disabled notifier or missing consent -> clears badge text to ''
-    calls.length = 0;
-    const disabledSettings = settingsMod.mergeSettings({ ...consentedSettings, features: { updateNotifier: false } });
-    assert.equal(await bgMod.syncUpdateBadge(disabledSettings, newerState, mockAction), false);
-    assert.deepEqual(calls, [['text', '']]);
-
-    // 5. Missing/throwing chrome.action never throws
-    const throwingAction = {
-      setBadgeText() { throw new Error('unsupported'); },
-    };
-    assert.equal(await bgMod.syncUpdateBadge(consentedSettings, newerState, throwingAction), false);
-
-    // 6. risk-panel.js & styles.css render subtle pulsing amber update pill with zero innerHTML
-    const rpSrc = readFileSync(join(ROOT, 'src/content/risk-panel.js'), 'utf8');
-    const cssSrc = readFileSync(join(ROOT, 'src/content/styles.css'), 'utf8');
-    assert.match(rpSrc, /vpt-capsule-update-dot/);
-    assert.match(rpSrc, /vpt-capsule-update-active/);
-    assert.doesNotMatch(rpSrc, /\.innerHTML\s*=/);
-    assert.match(cssSrc, /@keyframes\s+vpt-update-pulse/);
-    assert.match(cssSrc, /\.vpt-capsule-update-dot/);
-  });
 });
 
 // ====================================================================== v1.3.3-beta.1: Real-Money Trading Safety Hardening (Grok 4.7 Audit P0/P1/P2)
@@ -9925,11 +9619,21 @@ describe('clean-room Phase 1: risk sizing/slippage, account risk glance, discipl
       assert.ok(joinedNames.includes(kw), `offline schedule should include ${kw}`);
     }
 
-    // Fallback logic prefers non-empty remote, falls back to offline when null/empty
-    assert.equal(oms.mergeWithOfflineFallback(null).source, 'offline_bundled');
-    assert.equal(oms.mergeWithOfflineFallback({ events: [] }).source, 'offline_bundled');
-    const remote = { source: 'remote', tz: 'HKT', events: [{ date: '2026-12-10', time: '21:30', name_en: 'Custom', impact: 'high' }] };
-    assert.equal(oms.mergeWithOfflineFallback(remote).source, 'remote');
+    const now = Date.parse('2026-12-28T12:00:00Z');
+    const remote = { tz: 'HKT', events: [{ date: '2027-01-02', time: '21:30', name_en: 'Custom', impact: 'high' }] };
+    const resolve = oms.createCalendarResolver(remote);
+    assert.equal(resolve(now).source, 'remote');
+    assert.equal(resolve(Date.parse('2027-01-08T13:29:00Z')).source, 'offline_bundled');
+    for (const cal of [null, { events: [] }, { events: [{ date: 'bad' }] }]) {
+      assert.equal(oms.createCalendarResolver(cal)(now).source, 'offline_bundled');
+    }
+    const last = normalized.at(-1);
+    assert.equal(resolve(last.endMs).source, 'offline_bundled');
+    assert.deepEqual(resolve(last.endMs + 1), { source: 'unavailable', events: [] });
+    const later = { ...remote.events[0], date: '2028-01-02' };
+    assert.equal(oms.createCalendarResolver({ events: [later] })(last.endMs + 1).source, 'remote');
+    const next = { ...last, startMs: last.endMs + 60_000 };
+    assert.equal(ec.pickPrimaryEvent([last, next], last.endMs), next);
 
     // <5 min critical red status
     const ev = normalized[0];

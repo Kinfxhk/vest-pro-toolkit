@@ -181,3 +181,77 @@ it('blocked site storage cannot crash workspace, account lock or docking startup
     globalThis.window = original;
   }
 });
+
+it('a bound Master cannot be used before tab identity is established', async () => {
+  const { evaluateMasterCopyPermission, confirmMasterLock } = await import('../src/shared/master-lock.js');
+  const { state } = confirmMasterLock(null, { masterAccountId: 'acct-1', tabId: 10 });
+  const config = { configuredMasterId: 'acct-1', eventAccountId: 'acct-1' };
+  assert.equal(evaluateMasterCopyPermission(state, config).allowed, false);
+  assert.equal(evaluateMasterCopyPermission(state, { ...config, tabId: 10 }).allowed, true);
+});
+
+it('background retires old alerts, enforces current consent and refuses stale translation engines', async () => {
+  const savedFetch = globalThis.fetch;
+  const original = globalThis.chrome;
+  const state = { ...live(), newsTranslateEnabled: true, newsTranslateEngine: 'google_free',
+    termsVersion: 'expired', features: { updateNotifier: true }, vpt_update_state: { hasUpdate: true } };
+  const events = {};
+  const listen = (name) => ({ addListener(fn) { events[name] = fn; } });
+  const calls = [], clears = [], alarms = [], badges = [];
+  globalThis.chrome = {
+    runtime: { id: 'fixture', onMessage: listen('message'), onStartup: listen('startup') },
+    storage: { local: { get: async () => state, set: async () => {} }, onChanged: listen('change') },
+    alarms: {
+      get: async () => null, create: async (name) => alarms.push(name),
+      clear: async (name) => clears.push(name), onAlarm: listen('alarm'),
+    },
+    action: { setBadgeText: async ({ text }) => badges.push(text) },
+  };
+  globalThis.fetch = async (url) => {
+    calls.push(url);
+    return { ok: true, json: async () => ({ events: [], symbols: [{ symbol: 'BTC-PERP' }] }) };
+  };
+  try {
+    await import('../src/background.js?mock');
+    await events.startup();
+    events.change({ termsAccepted: { newValue: true } }, 'local');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(calls, []);
+    assert.deepEqual(clears, ['vpt-check-update']);
+    assert.deepEqual(badges, ['']);
+    assert.ok(!alarms.includes('vpt-check-update'));
+    state.termsVersion = TERMS_VERSION;
+    await events.alarm({ name: 'vpt-check-update' });
+    assert.deepEqual(calls, []);
+    const send = (engine) => new Promise((resolve) => events.message(
+      { type: 'vpt:translate-news', text: 'fixture', engine }, { id: 'fixture' }, resolve));
+    assert.equal((await send('deepl_free')).error, 'engine_changed');
+    assert.equal((await send('google_free')).error, 'permission_required');
+    await events.startup();
+    assert.deepEqual(calls.map((url) => new URL(url).host).sort(), ['propfirmsdrama.com', 'server-prod.hz.vestmarkets.com']);
+  } finally {
+    globalThis.chrome = original;
+    globalThis.fetch = savedFetch;
+  }
+});
+
+it('localized UI keys and placeholders match in all six languages', async () => {
+  const { MESSAGES, SUPPORTED_LOCALES } = await import('../src/shared/i18n.js');
+  const { readFileSync, readdirSync } = await import('node:fs');
+  const placeholders = (text) => text.match(/\{\w+\}/g)?.sort() || [];
+  assert.equal(SUPPORTED_LOCALES.length, 6);
+  for (const [key, en] of Object.entries(MESSAGES.en)) {
+    for (const locale of SUPPORTED_LOCALES) {
+      const value = MESSAGES[locale][key];
+      assert.ok(value?.trim(), locale + '.' + key);
+      assert.deepEqual(placeholders(value), placeholders(en), locale + '.' + key);
+    }
+  }
+  for (const dir of ['src/content', 'src/popup']) {
+    for (const file of readdirSync(dir).filter((f) => /\.(js|html)$/.test(f))) {
+      const source = readFileSync(dir + '/' + file, 'utf8');
+      const pattern = /(?:\btr\(\s*|\bt\([^,\n]+,\s*|data-i18n=)['"]([a-zA-Z0-9.]+)['"]/g;
+      for (const [, key] of source.matchAll(pattern)) assert.ok(Object.hasOwn(MESSAGES.en, key), file + ': ' + key);
+    }
+  }
+});

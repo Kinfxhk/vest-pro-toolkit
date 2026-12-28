@@ -507,6 +507,34 @@ describe('sync speed and resume state', () => {
     }
   });
 
+  it('clears positions and disarms the master on an empty active account response', async () => {
+    const dom = installMiniDom();
+    const reasons = [];
+    let empty = false;
+    const cm = copyMonitorMod.createCopyMonitor({
+      saveSettings: async () => {}, getHasSession: () => true,
+      getMasterLockState: () => ({ masterAccountId: 'm1', armed: true }),
+      onDisarmMaster: (reason) => reasons.push(reason),
+      liveAdapter: {
+        async fetchActiveAccounts() { return { ok: true, data: empty ? [] : [{ id: 'm1' }] }; },
+        async fetchOpenedPositions() { return { ok: true, data: [{ positionId: 'p', symbol: 'BTC-PERP', quantity: 1, side: 'long' }] }; },
+      },
+    });
+    try {
+      cm.update({ ...liveSettings([]), copyMonitorSamplePreview: false });
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      assert.equal(cm.getLiveAccounts()[0].qty, 1);
+      empty = true;
+      cm.refreshNow();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      assert.deepEqual(cm.getLiveAccounts(), []);
+      assert.equal(reasons.length, 1);
+    } finally {
+      cm.destroy();
+      dom.restore();
+    }
+  });
+
   it('does not clobber rapid multi-row pause writes or snap Resume back to paused', async () => {
     const dom = installMiniDom();
     let releaseSave;

@@ -62,7 +62,6 @@ export const URLS = Object.freeze({
   vestTradeBase: 'https://next.vestmarkets.com/trade/',
   exchangeInfo: 'https://server-prod.hz.vestmarkets.com/v2/exchangeInfo',
   econCalendar: 'https://propfirmsdrama.com/wp-content/pfd-data/tools/econ-calendar.json',
-  githubReleases: 'https://api.github.com/repos/Kinfxhk/vest-pro-toolkit/releases',
   // Opt-in translation endpoints (only used when user explicitly selects engine & grants optional host permission):
   googleTranslateFree: 'https://translate.googleapis.com/translate_a/single',
   deeplFreeApi: 'https://api-free.deepl.com/v2/translate',
@@ -90,14 +89,12 @@ export const MAX_FOLLOWERS = 30;
 export const REFRESH_MINUTES = Object.freeze({
   exchangeInfo: 60,
   econCalendar: 360,
-  updateCheck: 180,
 });
 
 export const CACHE_KEYS = Object.freeze({
   exchangeInfo: 'cache_exchangeInfo',
   econCalendar: 'cache_econCalendar',
   notifiedEvents: 'cache_notifiedEvents',
-  updateState: 'vpt_update_state',
   masterLockState: 'vpt_master_lock_state',
 });
 
@@ -105,13 +102,11 @@ export const ALARMS = Object.freeze({
   exchangeInfo: 'vpt-refresh-exchange-info',
   econCalendar: 'vpt-refresh-econ-calendar',
   notifyTick: 'vpt-econ-notify-tick',
-  updateCheck: 'vpt-check-update',
 });
 
 export const MSG = Object.freeze({
   refresh: 'vpt:refresh',
   translateNews: 'vpt:translate-news',
-  checkUpdate: 'vpt:check-update',
   openDeviceWindow: 'vpt:open-device-window',
   heartbeat: 'vpt:heartbeat',
   masterLockGet: 'vpt:master-lock-get',
@@ -133,7 +128,7 @@ export function isValidVestWindowUrl(url) {
 
 /** Build validated chrome.windows.create options for Real Mobile (390x844) / Tablet (768x1024) popups. */
 export function buildDeviceWindowCreateOptions({ mode, url } = {}) {
-  const size = DEVICE_WINDOW_SIZES[mode];
+  const size = Object.hasOwn(DEVICE_WINDOW_SIZES, mode) && DEVICE_WINDOW_SIZES[mode];
   if (!size) return { ok: false, error: 'invalid_mode' };
   if (!isValidVestWindowUrl(url)) return { ok: false, error: 'invalid_url' };
   return {

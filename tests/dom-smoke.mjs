@@ -91,7 +91,9 @@ assert.equal(mem.copier.liveExecution, false);
 assert.equal(document.documentElement.dataset.vptBridgeInjected, '1');
 assert.ok(document.querySelector('#vpt-hud .vpt-capsule'));
 assert.equal(document.getElementById('l1').textContent, 'Cross Margin');
-await chrome.storage.local.set({ hudCollapsed: false, translationEnabled: true, redFolderEnabled: true, riskPanelEnabled: true });
+document.querySelector('#vpt-capsule').click();
+await waitFor(() => mem.hudCollapsed === false, 'keyboard activation expands the left tab');
+await chrome.storage.local.set({ translationEnabled: true, redFolderEnabled: true, riskPanelEnabled: true });
 
 // 2. translator
 await waitFor(() => document.querySelector('.vpt-rf-bar'), 'Red Folder enabled');

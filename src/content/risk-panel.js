@@ -39,7 +39,7 @@ import {
   buildFeatureTogglePatch,
   buildWithdrawPatch,
 } from '../shared/settings.js';
-import { buildSanitizedDiagnostics, formatDiagnosticsMarkdown, buildGitHubIssueUrl, MAX_DIAGNOSTICS_ERRORS } from '../shared/diagnostics.js';
+import { buildSanitizedDiagnostics, formatDiagnosticsMarkdown, SOURCE_URL, MAX_DIAGNOSTICS_ERRORS } from '../shared/diagnostics.js';
 import { getErrorLog, clearErrorLog } from '../shared/error-log.js';
 import {
   WATCHLIST_PRESETS,
@@ -58,7 +58,6 @@ import { findOrderInputs, detectSymbolFromPage } from './page-readers.js';
 import {
   buildAutoBeTab,
   buildCopierTab,
-  buildUpdateBanner,
   buildChartVisualsSection,
   buildCopyMonitorSettingsSection,
   buildPartnerCodesSection,
@@ -75,7 +74,6 @@ import {
   buildCapsuleWorkspaceSwitcher,
   applyWorkspaceToSession,
 } from './workspace-panel.js';
-import { shouldShowUpdateBanner } from '../shared/update-checker.js';
 
 const FIELDS = [
   ['entry', 'price', 'risk.entry'],
@@ -159,7 +157,7 @@ export function createHud({
   getAccountLock = () => null,
   getMcpStatus = () => 'disconnected',
 }) {
-  let ctx = { settings: null, symbols: [], updateState: null, workspaces: [], activeWorkspaceId: null };
+  let ctx = { settings: null, symbols: [], workspaces: [], activeWorkspaceId: null };
   let root = null;
   let uiKey = '';
   let activeTab = 'risk';
@@ -171,9 +169,7 @@ export function createHud({
   let workspacesApi = null;
   let capsuleWsApi = null;
   let settingsApi = null;
-  let updateBannerApi = null;
   let capsuleRiskEl = null;
-  let capsuleUpdateEl = null;
   let capsuleDetachBtn = null;
   let localPosition = null; // { x, y } | null
   let dockState = readMagneticDockState();
@@ -194,7 +190,6 @@ export function createHud({
   const loc = () => ctx.settings.locale;
   const tr = (k, v) => t(loc(), k, v);
 
-  let lastCapsuleUpdateSig = '';
 
   function updateCapsuleBadge() {
     if (capsuleRiskEl) {
@@ -202,32 +197,6 @@ export function createHud({
         capsuleRiskEl.textContent = state.lastRiskBadge;
       }
       capsuleRiskEl.classList.toggle('vpt-neg', state.lastRiskNeg);
-    }
-    if (capsuleUpdateEl) {
-      const showUpdate = shouldShowUpdateBanner(ctx.settings, ctx.updateState);
-      const badgeText = showUpdate ? tr('update.badge', { version: ctx.updateState.latestTag }) : '';
-      const badgeTitle = showUpdate ? tr('update.available', { version: ctx.updateState.latestTag }) : '';
-      const nextSig = `${showUpdate ? 1 : 0}|${badgeText}|${badgeTitle}`;
-      if (nextSig !== lastCapsuleUpdateSig || (showUpdate && !capsuleUpdateEl.childNodes.length)) {
-        lastCapsuleUpdateSig = nextSig;
-        capsuleUpdateEl.classList.toggle('vpt-capsule-update-active', showUpdate);
-        if (showUpdate) {
-          let dot = capsuleUpdateEl.querySelector?.('.vpt-capsule-update-dot');
-          let txt = capsuleUpdateEl.querySelector?.('.vpt-capsule-update-text');
-          if (!dot || !txt) {
-            capsuleUpdateEl.textContent = '';
-            dot = h('span', { class: 'vpt-capsule-update-dot', 'aria-hidden': 'true' });
-            txt = h('span', { class: 'vpt-capsule-update-text' }, badgeText);
-            capsuleUpdateEl.append(dot, txt);
-          } else if (txt.textContent !== badgeText) {
-            txt.textContent = badgeText;
-          }
-          if (capsuleUpdateEl.title !== badgeTitle) capsuleUpdateEl.title = badgeTitle;
-        } else {
-          if (capsuleUpdateEl.childNodes.length) capsuleUpdateEl.textContent = '';
-          capsuleUpdateEl.removeAttribute?.('title');
-        }
-      }
     }
     if (capsuleDetachBtn) {
       const nextDisplay = dockState.linked ? 'inline-flex' : 'none';
@@ -461,11 +430,13 @@ export function createHud({
           return;
         }
         if (localPosition) saveSettings({ hudPosition: localPosition });
-      } else if (onClick) {
+      } else if (onClick && e?.type === 'pointerup') {
         onClick(e);
       }
     };
 
+    // Native keyboard activation emits click without pointer events.
+    if (onClick) handleEl.addEventListener('click', (e) => { if (e.detail === 0) onClick(e); });
     handleEl.addEventListener('pointerdown', onPointerDown);
     handleEl.addEventListener('pointermove', onPointerMove);
     handleEl.addEventListener('pointerup', finish);
@@ -1224,7 +1195,6 @@ export function createHud({
     // ---- Support & Diagnostics sub-tab controls ----
     const couponSwapRow = makeFlagToggle('couponSwapEnabled', tr('popup.feat.coupon', { code: SUPPORT_CODE }));
     const partnerCodesToggle = makeFeatToggle('partnerCodes', tr('popup.feat.partnerCodes'));
-    const updateNotifierToggle = makeFeatToggle('updateNotifier', tr('popup.feat.updateNotifier'));
     const partnerCodesSection = buildPartnerCodesSection({
       getSettings: () => ctx.settings,
     });
@@ -1249,15 +1219,12 @@ export function createHud({
       });
     };
 
-    const reportGithubBtn = h(
+    const sourceBtn = h(
       'button',
       {
         type: 'button',
         class: 'vpt-btn vpt-btn-primary',
-        onClick: async () => {
-          const url = buildGitHubIssueUrl(await makeDiag());
-          globalThis.open?.(url, '_blank', 'noopener,noreferrer');
-        },
+        onClick: () => globalThis.open?.(SOURCE_URL, '_blank', 'noopener,noreferrer'),
       },
       tr('report.github'),
     );
@@ -1321,7 +1288,6 @@ export function createHud({
         class: 'vpt-btn vpt-btn-danger vpt-btn-full',
         onClick: async () => {
           await saveSettings(buildWithdrawPatch());
-          showToast({ message: tr('popup.withdrawn'), timeoutMs: 4000 });
         },
       },
       tr('popup.withdraw'),
@@ -1421,7 +1387,6 @@ export function createHud({
         h('h4', { class: 'vpt-section-title' }, tr('settings.support.toggles')),
         couponSwapRow,
         partnerCodesToggle.row,
-        updateNotifierToggle.row,
       ),
       partnerCodesSection.el,
       mcpSection.el,
@@ -1429,7 +1394,7 @@ export function createHud({
         'div',
         { class: 'vpt-section-card' },
         h('h4', { class: 'vpt-section-title' }, tr('report.title')),
-        h('div', { class: 'vpt-report-actions' }, reportGithubBtn, copyDiagBtn),
+        h('div', { class: 'vpt-report-actions' }, sourceBtn, copyDiagBtn),
         h('p', { class: 'vpt-note' }, tr('report.privacyHint')),
         h(
           'div',
@@ -1503,7 +1468,6 @@ export function createHud({
       workspacesToggle.input.checked = s.features?.workspaces === true;
       accountLockToggle.input.checked = s.features?.accountLock === true;
       partnerCodesToggle.input.checked = s.features?.partnerCodes === true;
-      updateNotifierToggle.input.checked = s.features?.updateNotifier === true;
       compactModeToggle.input.checked = s.uiTweaks?.compactMode === true;
       accountAccentBarToggle.input.checked = s.uiTweaks?.accountAccentBar === true;
 
@@ -1629,8 +1593,6 @@ export function createHud({
     capsuleWsApi = null;
     settingsApi?.destroy();
     settingsApi = null;
-    updateBannerApi?.destroy();
-    updateBannerApi = null;
     root.textContent = '';
 
     localPosition = s.hudPosition || null;
@@ -1695,7 +1657,6 @@ export function createHud({
 
     // Collapsed draggable floating capsule + optional 1-click workspace switcher pill + linked detach button
     capsuleRiskEl = h('span', { class: 'vpt-capsule-badge' }, state.lastRiskBadge);
-    capsuleUpdateEl = h('span', { class: 'vpt-capsule-update' }, '');
     capsuleDetachBtn = h(
       'button',
       {
@@ -1723,7 +1684,6 @@ export function createHud({
       },
       h('span', { class: 'vpt-capsule-dot', 'aria-hidden': 'true' }),
       h('span', { class: 'vpt-capsule-label' }, tr('hud.capsule.label')),
-      capsuleUpdateEl,
       capsuleRiskEl,
       h('span', { class: 'vpt-capsule-chevron', 'aria-hidden': 'true' }, '▴'),
     );
@@ -1854,18 +1814,12 @@ export function createHud({
       );
       tabBar.append(tabBtns[id]);
     }
-    updateBannerApi = buildUpdateBanner({
-      getSettings: () => ctx.settings,
-      getUpdateState: () => ctx.updateState,
-      saveSettings,
-    });
-
     const body = h('div', { class: 'vpt-hud-body' });
     for (const [id] of tabs) {
       bodies[id] = h('div', { class: 'vpt-tab-pane' }, panels[id].el);
       body.append(bodies[id]);
     }
-    root.append(capsuleWrap, header, updateBannerApi.el, tabBar, body);
+    root.append(capsuleWrap, header, tabBar, body);
     show(activeTab);
     applyPosition(localPosition);
     requestLayoutReflow('hud-build');
@@ -1917,7 +1871,6 @@ export function createHud({
         workspacesApi?.sync();
         capsuleWsApi?.sync();
         settingsApi?.sync();
-        updateBannerApi?.sync();
         updateCapsuleBadge();
       }
     },
@@ -1933,11 +1886,9 @@ export function createHud({
       workspacesApi?.destroy();
       capsuleWsApi?.destroy();
       settingsApi?.destroy();
-      updateBannerApi?.destroy();
       root?.remove();
       root = null;
       capsuleRiskEl = null;
-      capsuleUpdateEl = null;
       capsuleDetachBtn = null;
       uiKey = '';
     },

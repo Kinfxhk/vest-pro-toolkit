@@ -575,7 +575,7 @@ function makeDisabledFollowerEntry(acc) {
 
 /**
  * Pure cold-start auto-discovery helper for first-time installs (when `masterAccountId` is empty or default `'master'`).
- * Selects active Vest account (or first live account) as Master and populates remaining accounts as Followers
+ * Requires a matching active tab account as Master and populates remaining accounts as Followers
  * with `enabled: false` (safety-first: never auto-enable live copying without user consent).
  */
 export function buildAutoDiscoverCopierPatch(liveAccounts, { activeAccountId = '', currentCopier = {} } = {}) {
@@ -588,7 +588,8 @@ export function buildAutoDiscoverCopierPatch(liveAccounts, { activeAccountId = '
   if (list.length === 0) return null;
 
   const activeClean = typeof activeAccountId === 'string' ? activeAccountId.trim() : '';
-  const masterAcc = (activeClean && list.find((a) => String(a.accountId).trim() === activeClean)) || list[0];
+  const masterAcc = isValidCanonicalAccountId(activeClean) && list.find((a) => String(a.accountId).trim() === activeClean);
+  if (!masterAcc) return null;
   const masterId = String(masterAcc.accountId).trim();
   const masterEquity =
     typeof masterAcc.initialCapital === 'number' && masterAcc.initialCapital > 0
@@ -1548,6 +1549,25 @@ export function createCopyMonitor({
         return;
       }
 
+      // A successful empty response must not leave old positions actionable
+      // or feed them back into Auto-BE on the next tick.
+      const accounts = Array.isArray(acctRes.data) ? acctRes.data :
+        acctRes.data?.accounts ?? acctRes.data?.items ?? acctRes.data?.results;
+      if (!Array.isArray(accounts) || !accounts.length) {
+        liveAccounts = [];
+        liveConnected = false;
+        hasFetchedLiveData = false;
+        hasSyncedLiveOnce = false;
+        discoveredNewAccounts = [];
+        clearConfirmTimers();
+        invalidatePollCaches({ accounts: true, openOrders: true });
+        setHasSession(false);
+        if (getMasterLockState?.()?.armed) void onDisarmMaster(MASTER_DISARM_REASONS.MISSING_FROM_ACCOUNTS);
+        safePollRender();
+        scheduleNextPoll(getBackoffDelayMs(++consecutiveErrors));
+        return;
+      }
+
       if (!useCachedAcct) {
         cachedAccountsResp = acctRes.data;
         lastAccountsFetchAt = Date.now();
@@ -1623,8 +1643,8 @@ export function createCopyMonitor({
       }
 
       const livePricesBySymbol = buildLivePricesMap();
-      // Prefer sessionStorage (strict per-tab) first; fall back to localStorage only if sessionStorage is absent.
-      const activeAccountId = readVestActiveAccountFromStorage()?.accountId || '';
+      // Shared localStorage is not evidence of this tab's Master identity.
+      const activeAccountId = readVestActiveAccountFromStorage(undefined, undefined, { sessionOnly: true })?.accountId || '';
       if (isValidCanonicalAccountId(activeAccountId)) {
         void onRegisterTabAccount(activeAccountId);
       }
@@ -1717,7 +1737,7 @@ export function createCopyMonitor({
         for (const acc of liveAccounts) {
           if (acc.stale) continue;
           for (const pos of acc.openPositions || []) {
-            if (pos.symbol && pos.entryPrice > 0 && pos.qty > 0) {
+            if (pos.positionId && pos.symbol && pos.entryPrice > 0 && pos.qty > 0) {
               allPositions.push(pos);
               if (pos.markPrice > 0) priceBySymbol[pos.symbol] = pos.markPrice;
             }
@@ -2093,6 +2113,10 @@ export function createCopyMonitor({
         ? currentAccounts.filter((a) => a.accountId === action.accountId && (a.side === 'long' || a.side === 'short') && a.qty > 0)
         : currentAccounts.filter((a) => (a.side === 'long' || a.side === 'short') && a.qty > 0);
 
+    if (targets.some((acc) => acc.stale)) {
+      showToast({ message: tr('cm.stalePositions'), tone: 'warn', timeoutMs: 4000 });
+      return;
+    }
     if (!targets.length) {
       showToast({ message: tr('cm.noOpenPositions'), timeoutMs: 3000 });
       return;
@@ -2107,7 +2131,7 @@ export function createCopyMonitor({
           ? acc.openPositions
           : [
               {
-                positionId: acc.positionId || acc.accountId,
+                positionId: acc.positionId,
                 accountId: acc.accountId,
                 symbol: acc.symbol,
                 side: acc.side,

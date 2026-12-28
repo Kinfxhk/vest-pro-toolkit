@@ -119,7 +119,6 @@ function main() {
     throw new Error('Missing required Local MCP Server: mcp/vest-mcp-server.mjs');
   }
   const EXPECTED_HOSTS = [
-    'https://api.github.com/*',
     'https://next.vestmarkets.com/*',
     'https://propfirmsdrama.com/*',
     'https://server-prod.hz.vestmarkets.com/*',

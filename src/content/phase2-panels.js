@@ -14,7 +14,6 @@ import {
   COPY_MONITOR_POLL_PRESETS,
   sanitizeCopyMonitorPollSec,
 } from '../shared/settings.js';
-import { shouldShowUpdateBanner, sanitizeReleaseUrl } from '../shared/update-checker.js';
 import {
   CHART_MARKER_STYLES,
   CHART_COLOR_PRESETS,
@@ -533,66 +532,6 @@ export function buildCopierTab({ getSettings, saveSettings, getSymbol, getSymbol
 }
 
 /**
- * Compact, non-intrusive new-version notification banner (safe DOM via h()/textContent only).
- * Strictly read-only / notify-only: never auto-downloads or auto-opens tabs.
- * @param {{ getSettings:()=>object, getUpdateState:()=>object|null, saveSettings:(patch:object)=>Promise<void> }} deps
- */
-export function buildUpdateBanner({ getSettings, getUpdateState, saveSettings }) {
-  const el = h('div', { class: 'vpt-update-banner', role: 'status', style: { display: 'none' } });
-
-  function sync() {
-    const settings = getSettings();
-    const updateState = getUpdateState();
-    el.textContent = '';
-    if (!shouldShowUpdateBanner(settings, updateState)) {
-      el.style.display = 'none';
-      return;
-    }
-
-    const loc = settings.locale;
-    const tr = (k, v) => t(loc, k, v);
-    const latestTag = updateState.latestTag;
-    const releaseUrl = sanitizeReleaseUrl(updateState.releaseUrl);
-
-    const textEl = h('div', { class: 'vpt-update-text' }, tr('update.available', { version: latestTag }));
-    const openLink = h(
-      'a',
-      {
-        class: 'vpt-btn vpt-btn-primary vpt-btn-xs vpt-update-link',
-        href: releaseUrl,
-        target: '_blank',
-        rel: 'noopener noreferrer',
-      },
-      tr('update.openReleases'),
-    );
-    const skipBtn = h(
-      'button',
-      {
-        type: 'button',
-        class: 'vpt-btn vpt-btn-ghost vpt-btn-xs',
-        onClick: () => saveSettings({ dismissedUpdateVersion: latestTag }),
-      },
-      tr('update.skip'),
-    );
-    const disableBtn = h(
-      'button',
-      {
-        type: 'button',
-        class: 'vpt-btn vpt-btn-ghost vpt-btn-xs',
-        onClick: () => saveSettings({ features: { ...(settings.features || {}), updateNotifier: false } }),
-      },
-      tr('update.disable'),
-    );
-
-    el.append(textEl, h('div', { class: 'vpt-update-actions' }, openLink, skipBtn, disableBtn));
-    el.style.display = 'flex';
-  }
-
-  sync();
-  return { el, sync, destroy() {} };
-}
-
-/**
  * Vest-Native Chart Visuals settings section (pure DOM via h()/textContent only).
  * Controls execution marker styling, font size, opacity, active position/order fading & placement.
  * @param {{ getSettings:()=>object, saveSettings:(patch:object)=>Promise<void> }} deps
@@ -959,9 +898,7 @@ export function buildPartnerCodesSection({ getSettings }) {
           title: defaultLabel,
           onClick: async () => {
             try {
-              if (globalThis.navigator?.clipboard?.writeText) {
-                await globalThis.navigator.clipboard.writeText(partner.code);
-              }
+              await globalThis.navigator.clipboard.writeText(partner.code);
               copyBtn.textContent = tr('partners.copied');
               copyBtn.classList.add('vpt-partner-copied');
               showToast({
@@ -1121,9 +1058,7 @@ export function buildKeepAwakeSection({ getSettings, saveSettings }) {
       title: CHROME_PERFORMANCE_SETTINGS_URL,
       onClick: async () => {
         try {
-          if (globalThis.navigator?.clipboard?.writeText) {
-            await globalThis.navigator.clipboard.writeText(CHROME_PERFORMANCE_SETTINGS_URL);
-          }
+          await globalThis.navigator.clipboard.writeText(CHROME_PERFORMANCE_SETTINGS_URL);
           showToast({ message: tr('keepAwake.copiedChromeUrl'), tone: 'success', timeoutMs: 3200 });
         } catch {
           showToast({ message: tr('report.copyFailed'), timeoutMs: 2500 });
@@ -1209,9 +1144,7 @@ export function buildMcpSection({ getSettings, saveSettings, getMcpStatus = () =
             port: cur.port || DEFAULT_MCP_PORT,
             token,
           });
-          if (globalThis.navigator?.clipboard?.writeText) {
-            await globalThis.navigator.clipboard.writeText(jsonText);
-          }
+          await globalThis.navigator.clipboard.writeText(jsonText);
           showToast({ message: tr('mcp.copiedConfig'), tone: 'success', timeoutMs: 3000 });
         } catch {
           showToast({ message: tr('report.copyFailed'), timeoutMs: 2500 });

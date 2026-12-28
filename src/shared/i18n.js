@@ -195,12 +195,12 @@ const ROWS = [
   ['viewport.realWindowHint', 'Opens a real Chrome popup window at exact 390×844 / 768×1024 dimensions so Vest renders its genuine mobile/tablet UI (same login session).', '以真實 390×844 / 768×1024 視窗開啟目前 Vest 交易頁，完整觸發 Vest 原生手機／平板排版並共用登入狀態。', '以真實 390×844 / 768×1024 視窗開啟目前 Vest 交易頁，完整觸發 Vest 原生手機／平板排版並共用登入狀態。', '以真实 390×844 / 768×1024 窗口打开当前 Vest 交易页，完整触发 Vest 原生手机／平板排版并共享登录状态。', '実寸 390×844 / 768×1024 のポップアップで開き、ログイン共有のまま Vest 純正モバイル／タブレットUIを表示します。', '실제 390×844 / 768×1024 팝업 창으로 열어 로그인 세션을 공유하며 Vest 네이티브 모바일/태블릿 UI를 표시합니다.'],
 
   // ---- issue reporting / diagnostics ----
-  ['report.title', 'Privacy-First Issue Reporting', '私隱優先問題回報', '隱私優先問題回報', '隐私优先问题反馈', 'プライバシー配慮の不具合報告', '개인정보 보호 이슈 제보'],
-  ['report.github', 'Report on GitHub', '前往 GitHub 回報', '前往 GitHub 回報', '前往 GitHub 反馈', 'GitHub で報告', 'GitHub에서 제보'],
+  ['report.title', 'Local diagnostics', '本機診斷', '本機診斷', '本地诊断', 'ローカル診断', '로컬 진단'],
+  ['report.github', 'Source on GitHub', 'GitHub 原始碼', 'GitHub 原始碼', 'GitHub 源代码', 'GitHub ソースコード', 'GitHub 소스 코드'],
   ['report.copy', 'Copy Anonymous Diagnostics', '複製匿名診斷資料', '複製匿名診斷資料', '复制匿名诊断数据', '匿名診断情報をコピー', '익명 진단 정보 복사'],
   ['report.copied', 'Anonymous diagnostics copied (no balance, positions, or tokens).', '已複製匿名診斷資料（不含結餘、持倉或 Token）。', '已複製匿名診斷資料（不含餘額、持倉或 Token）。', '已复制匿名诊断数据（不含余额、持仓或 Token）。', '匿名診断情報をコピーしました（残高・ポジション・Tokenは含まれません）。', '익명 진단 정보가 복사되었습니다 (잔고·포지션·토큰 미포함).'],
   ['report.copyFailed', 'Could not copy to clipboard.', '無法複製到剪貼簿。', '無法複製到剪貼簿。', '无法复制到剪贴板。', 'クリップボードへのコピーに失敗しました。', '클립보드에 복사하지 못했습니다.'],
-  ['report.privacyHint', 'No telemetry. Diagnostics include only version, browser family, locale, theme, viewport & boolean flags.', '零遙測。診斷僅含版本、瀏覽器系列、語言、主題、視窗模式及功能開關。', '零遙測。診斷僅含版本、瀏覽器系列、語言、主題、視窗模式與功能開關。', '零遥测。诊断仅含版本、浏览器系列、语言、主题、视口模式及功能开关。', 'テレメトリなし。診断にはバージョン・ブラウザ種別・言語・テーマ・表示モード・機能フラグのみ含まれます。', '텔레메트리 없음. 진단 정보에는 버전·브라우저·언어·테마·화면 모드·기능 플래그만 포함됩니다.'],
+  ['report.privacyHint', 'Diagnostics may include scrubbed errors and bridge status. Review before sharing.', '診斷資料可能包括已遮蔽敏感內容的錯誤及橋接狀態。分享前請先檢查。', '診斷資料可能包含已遮蔽敏感內容的錯誤及橋接狀態。分享前請先檢查。', '诊断信息可能包含已脱敏的错误和桥接状态。分享前请检查。', '診断にはマスク済みエラーや接続状態が含まれます。共有前にご確認ください。', '진단에는 민감 정보를 가린 오류와 연결 상태가 포함될 수 있습니다. 공유 전에 확인하세요.'],
   ['errlog.title', 'Local Error Log', '本機錯誤日誌', '本機錯誤日誌', '本地错误日志', 'ローカルエラーログ', '로컬 오류 로그'],
   ['errlog.view', 'View Local Error Log ({n})', '檢視本機錯誤日誌（{n}）', '檢視本機錯誤日誌（{n}）', '查看本地错误日志（{n}）', 'ローカルエラーログを表示 ({n})', '로컬 오류 로그 보기 ({n})'],
   ['errlog.hide', 'Hide Local Error Log ({n})', '隱藏本機錯誤日誌（{n}）', '隱藏本機錯誤日誌（{n}）', '隐藏本地错误日志（{n}）', 'ローカルエラーログを隠す ({n})', '로컬 오류 로그 숨기기 ({n})'],
@@ -278,6 +278,12 @@ const ROWS = [
   ['risk.warn.feesUnknown', 'No taker fee in specs: fees assumed 0.', '合約規格無吃單費率：手續費以 0 計。', '合約規格無吃單費率：手續費以 0 計。', '合约规格无吃单费率：手续费按 0 计。', '仕様にテイカー手数料がないため手数料は 0 として計算します。', '사양에 테이커 수수료 정보가 없어 수수료를 0으로 계산합니다.'],
 
   // ---- red folder ----
+  ['cm.stalePositions', 'Position data is stale. Refresh before retrying.', '持倉資料已過期，請重新整理後再試。', '持倉資料已過期，請重新整理後再試。', '持仓数据已过期，请刷新后重试。', 'ポジション情報を更新してから再試行してください。', '포지션 정보를 새로 고친 후 다시 시도하세요.'],
+  ['rf.offline', 'OFFLINE', '離線', '離線', '离线', 'オフライン', '오프라인'],
+  ['rf.released', 'Released', '已公佈', '已公布', '已公布', '発表済', '발표 완료'],
+  ['popup.offline', 'Bundled calendar only. Verify event times independently.', '僅有離線日曆，請另行核實公佈時間。', '僅有離線日曆，請另行確認公布時間。', '仅有离线日历，请另行核实公布时间。', '内蔵カレンダーのみです。発表時刻をご確認ください。', '내장 일정만 사용 중입니다. 발표 시간을 확인하세요.'],
+  ['popup.expired', 'No current calendar. Verify upcoming news separately.', '日曆暫無有效資料，請另行查核近期新聞。', '日曆暫無有效資料，請另行查核近期新聞。', '日历暂无有效数据，请另行查询近期新闻。', '有効な予定がありません。最新の指標を別途ご確認ください。', '최신 일정이 없습니다. 예정된 뉴스를 별도로 확인하세요.'],
+  ['popup.storageError', 'Could not access local settings. Reopen the popup and retry.', '無法讀寫本機設定，請重新開啟彈出視窗再試。', '無法讀寫本機設定，請重新開啟彈出視窗再試。', '无法读写本地设置，请重新打开弹窗重试。', '設定にアクセスできません。ポップアップを開き直してください。', '설정에 접근할 수 없습니다. 팝업을 다시 열어 주세요.'],
   ['rf.badge', 'RED FOLDER', '紅色新聞', '紅色新聞', '红色新闻', '重要指標', '주요 지표'],
   ['rf.in', 'in {time}', '距離公布 {time}', '距離公布 {time}', '距离公布 {time}', '発表まで {time}', '발표까지 {time}'],
   ['rf.live', 'LIVE +{time}', '公布中 +{time}', '公布中 +{time}', '公布中 +{time}', '発表中 +{time}', '발표 중 +{time}'],
@@ -597,38 +603,6 @@ const ROWS = [
     '선택적 활성화: 공개 공지 및 긴 영문 문단(24자 이상)만 번역하며 주문창·가격·티커는 건드리지 않습니다.',
   ],
 
-  // ---- New Version Update Notifier (read-only, notify only) ----
-  [
-    'popup.feat.updateNotifier',
-    'New version alerts (notify only, no auto-update)',
-    '新版本提示（僅通知，不自動更新）',
-    '新版本提示（僅通知，不自動更新）',
-    '新版本提示（仅通知，不自动更新）',
-    '新バージョン通知（通知のみ・自動更新なし）',
-    '새 버전 알림 (알림 전용, 자동 업데이트 없음)',
-  ],
-  [
-    'update.available',
-    'New version {version} available (no auto-update)',
-    '有新版本 {version} 可用（不自動更新）',
-    '有新版本 {version} 可用（不自動更新）',
-    '有新版本 {version} 可用（不自动更新）',
-    '新バージョン {version} が利用可能です（自動更新なし）',
-    '새 버전 {version} 출시 (자동 업데이트 없음)',
-  ],
-  [
-    'update.openReleases',
-    'Open Releases',
-    '前往 GitHub 查看',
-    '前往 GitHub 查看',
-    '前往 GitHub 查看',
-    'GitHub で確認',
-    'GitHub에서 보기',
-  ],
-  ['update.skip', 'Skip', '略過此版本', '略過此版本', '跳过此版本', 'スキップ', '이 버전 건너뛰기'],
-  ['update.disable', 'Disable', '不再提示', '不再提示', '不再提示', '通知しない', '다시 알리지 않음'],
-  ['update.badge', 'NEW {version}', '新版 {version}', '新版 {version}', '新版 {version}', '新 {version}', '신버전 {version}'],
-
   // ---- v1.1.0-beta.1: Named Workspaces ----
   ['hud.tab.workspaces', 'Workspaces', '工作區', '工作區', '工作区', 'ワークスペース', '워크스페이스'],
   ['popup.feat.workspaces', 'Named Workspaces & Chart Snapshots', '命名工作區與圖表快照', '命名工作區與圖表快照', '命名工作区与图表快照', '名前付きワークスペース＆チャート保存', '이름 지정 워크스페이스 및 차트 스냅샷'],
@@ -755,7 +729,7 @@ const ROWS = [
   ['settings.tab.support', 'Support', '支援與診斷', '支援與診斷', '支持与诊断', 'サポート', '지원/진단'],
   ['settings.modules.core', 'Core Modules (Default ON)', '核心功能（預設開啟）', '核心功能（預設開啟）', '核心功能（默认开启）', 'コア機能（初期オン）', '핵심 기능 (기본 켜짐)'],
   ['settings.modules.optional', 'Optional Modules (On Demand)', '進階選配（按需開啟）', '進階選配（按需開啟）', '进阶选配（按需开启）', '拡張機能（任意オン）', '선택 기능 (필요 시 켜기)'],
-  ['settings.support.toggles', 'Support & Updates', '支持與版本通知', '支持與版本通知', '支持与版本通知', '支援・アップデート', '후원 및 업데이트'],
+  ['settings.support.toggles', 'Partner options', '合作設定', '合作設定', '合作设置', 'パートナー設定', '파트너 설정'],
   ['settings.viewport.resetDesktop', 'Reset Desktop', '重設桌面模式', '重設桌面模式', '重置桌面模式', 'デスクトップに戻す', '데스크톱 초기화'],
   ['settings.consent.title', 'Terms & Consent', '條款與授權', '條款與授權', '条款与授权', '規約・同意設定', '약관 및 동의'],
 

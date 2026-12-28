@@ -14,8 +14,7 @@
   "host_permissions": [
     "https://next.vestmarkets.com/*",
     "https://server-prod.hz.vestmarkets.com/*",
-    "https://propfirmsdrama.com/*",
-    "https://api.github.com/*"
+    "https://propfirmsdrama.com/*"
   ],
   "optional_host_permissions": [
     "https://translate.googleapis.com/*",
