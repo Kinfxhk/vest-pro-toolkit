@@ -1,16 +1,8 @@
-// Optional end-to-end DOM smoke test (jsdom + fake chrome.storage). Not part of `run-tests.mjs`, which has no dependencies.
-//   npm i --no-save jsdom && node tests/dom-smoke.mjs
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import assert from 'node:assert/strict';
 
-let JSDOM;
-try {
-  ({ JSDOM } = await import('jsdom'));
-} catch {
-  console.log('jsdom not installed: skipping DOM smoke test (npm i --no-save jsdom)');
-  process.exit(0);
-}
+import { JSDOM } from 'jsdom';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', 'src') + '/';
 const dom = new JSDOM(`<!doctype html><html><head><title>BTC-PERP 65,000 | Vest</title></head><body>
@@ -24,7 +16,14 @@ const dom = new JSDOM(`<!doctype html><html><head><title>BTC-PERP 65,000 | Vest<
   <code id="code">Funding Rate</code>
 </div></body></html>`, { url: 'https://next.vestmarkets.com/trade/BTC-PERP', pretendToBeVisual: true });
 const w = dom.window;
-for (const k of ['window', 'document', 'Node', 'NodeFilter', 'Event', 'MutationObserver', 'HTMLElement', 'requestAnimationFrame', 'cancelAnimationFrame', 'getComputedStyle', 'sessionStorage', 'location', 'navigator']) {
+async function waitFor(check, label) {
+  const deadline = Date.now() + 3000;
+  while (!check()) {
+    if (Date.now() >= deadline) assert.fail(label);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+for (const k of ['window', 'document', 'Node', 'NodeFilter', 'Event', 'CustomEvent', 'localStorage', 'HTMLInputElement', 'Element', 'Option', 'MutationObserver', 'HTMLElement', 'requestAnimationFrame', 'cancelAnimationFrame', 'getComputedStyle', 'sessionStorage', 'location', 'navigator']) {
   try { Object.defineProperty(globalThis, k, { value: w[k] ?? globalThis[k], configurable: true, writable: true }); } catch (e) { console.log('skip', k, e.message); }
 }
 w.Element.prototype.getClientRects = function () { return [{}]; };
@@ -48,12 +47,11 @@ globalThis.chrome = {
 };
 
 const imp = (p) => import(pathToFileURL(ROOT + p).href);
-const { buildConsentRecord } = await imp('shared/settings.js');
+const { buildWithdrawPatch } = await imp('shared/settings.js');
 await imp('content/main.js'); // auto-starts (chrome stub present)
 await new Promise((r) => setTimeout(r, 200));
 
 const now = Date.now();
-const iso = (ms) => new Date(ms + 8 * 3600_000).toISOString().replace('Z', '+08:00').replace(/\.\d+/, '');
 const evTime = (ms) => { const s = new Date(ms + 8 * 3600_000).toISOString(); return [s.slice(0, 10), s.slice(11, 16)]; };
 const [d1, t1] = evTime(now + 10 * 60_000);
 mem.cache_exchangeInfo = { fetchedAt: now, symbols: [
@@ -68,7 +66,9 @@ assert.ok(document.querySelector('.vpt-consent-overlay'), 'consent modal');
 assert.ok(!document.querySelector('#vpt-hud'), 'no HUD before consent');
 assert.equal(document.getElementById('l1').textContent, 'Cross Margin', 'no translation before consent');
 assert.equal(document.getElementById('promo').value, 'FRIEND10', 'no coupon swap before consent');
-const accept = [...document.querySelectorAll('.vpt-consent-card .vpt-btn-primary')][0];
+const accept = document.querySelector('[data-consent-action="dry-run"]');
+const live = document.querySelector('[data-consent-action="live"]');
+assert.equal(live.disabled, true);
 assert.equal(accept.disabled, true, 'accept disabled until scrolled');
 console.log('✓ consent gate blocks everything');
 
@@ -86,8 +86,15 @@ assert.equal(mem.locale, 'zh-HK');
 assert.ok(!document.querySelector('.vpt-consent-overlay'));
 console.log('✓ accepted; record =', JSON.stringify({ termsAccepted: mem.termsAccepted, termsVersion: mem.termsVersion, couponSwapEnabled: mem.couponSwapEnabled, locale: mem.locale }));
 
+assert.equal(mem.executionMode, 'dry_run');
+assert.equal(mem.copier.liveExecution, false);
+assert.equal(document.documentElement.dataset.vptBridgeInjected, '1');
+assert.ok(document.querySelector('#vpt-hud .vpt-capsule'));
+assert.equal(document.getElementById('l1').textContent, 'Cross Margin');
+await chrome.storage.local.set({ hudCollapsed: false, translationEnabled: true, redFolderEnabled: true, riskPanelEnabled: true });
+
 // 2. translator
-await new Promise((r) => setTimeout(r, 100));
+await waitFor(() => document.querySelector('.vpt-rf-bar'), 'Red Folder enabled');
 assert.equal(document.getElementById('l1').textContent, '全倉保證金');
 assert.equal(document.getElementById('l2').textContent, '標記價格');
 assert.equal(document.getElementById('l3').textContent, '65,000.5');
@@ -98,11 +105,11 @@ console.log('✓ translator zh-HK; numbers/tickers/code untouched');
 // React-ish update of a translated node
 const l1 = document.getElementById('l1').firstChild;
 l1.nodeValue = 'Funding Rate';
-await new Promise((r) => setTimeout(r, 80));
+await waitFor(() => l1.data !== 'Funding Rate', 'app text re-translation');
 assert.equal(l1.data, '資金費率', 'new text from app re-translated');
 // dynamically added node
 const span = document.createElement('span'); span.textContent = 'Order Book'; document.getElementById('app').append(span);
-await new Promise((r) => setTimeout(r, 80));
+await waitFor(() => span.textContent !== 'Order Book', 'new node translation');
 assert.equal(span.textContent, '掛單簿');
 
 // 3. coupon swap
@@ -115,7 +122,7 @@ assert.match(toast.textContent, /FRIEND10/);
 const undo = [...toast.querySelectorAll('button')].find((b) => b.textContent.includes('Undo'));
 undo.click();
 assert.equal(promo.value, 'FRIEND10', 'undo restores');
-await new Promise((r) => setTimeout(r, 3500));
+await new Promise((r) => setTimeout(r, 1100));
 assert.equal(promo.value, 'FRIEND10', 'stays paused after undo');
 console.log('✓ coupon swap + undo + pause');
 
@@ -130,6 +137,7 @@ console.log('  danger class (10min before, ±15):', bar.classList.contains('vpt-
 // 5. HUD
 const hud = document.querySelector('#vpt-hud');
 assert.ok(hud, 'HUD');
+hud.querySelector('.vpt-tab').click();
 await new Promise((r) => setTimeout(r, 1200));
 const inputs = [...hud.querySelectorAll('.vpt-tab-pane input.vpt-input')].map((i) => i.value);
 console.log('  HUD inputs:', inputs.slice(0, 6));
@@ -172,8 +180,30 @@ const ins = pane.querySelectorAll('input.vpt-input');
 // sim: side select + entry(0) qty(1) stop(2) mark(3) ; trigger value/offset inputs first
 console.log('  autobe inputs:', [...ins].map((i) => i.value));
 
+// Do not overwrite fresh page text with a late result or restore stale text on teardown.
+const { createNewsTranslator } = await imp('content/news-translator.js');
+const notice = document.createElement('p');
+notice.textContent = 'Temporary leverage limits are active ahead of FOMC volatility. Please monitor your margin ratio.';
+document.body.append(notice);
+let finish;
+globalThis.Translator = { create: async () => ({ translate: () => new Promise((resolve) => { finish = resolve; }) }) };
+const news = createNewsTranslator({ getSettings: () => ({ locale: 'ja', newsTranslateEngine: 'chrome_builtin' }) });
+news.start();
+await waitFor(() => finish, 'local news request');
+notice.firstChild.data = 'New';
+finish('stale');
+await new Promise((resolve) => setImmediate(resolve));
+assert.equal(notice.textContent, 'New');
+news.stop();
+
 // 8. withdraw consent => everything torn down
-await chrome.storage.local.set({ termsAccepted: false, termsVersion: null, acceptedAt: null });
+let teardown = 0;
+w.addEventListener('vpt:bridge-teardown', () => teardown++);
+await chrome.storage.local.set(buildWithdrawPatch());
+assert.equal(teardown, 1);
+assert.equal(document.documentElement.dataset.vptBridgeInjected, undefined);
+assert.equal(globalThis.__vptController.engines.copier.dryRun, true);
+assert.equal(document.querySelector('#vpt-toast-root'), null);
 await new Promise((r) => setTimeout(r, 300));
 assert.ok(!document.querySelector('#vpt-hud'));
 assert.ok(!document.querySelector('.vpt-rf-bar'));
@@ -181,4 +211,5 @@ assert.equal(document.getElementById('l2').textContent, 'Mark Price', 'translati
 assert.ok(document.querySelector('.vpt-consent-overlay'));
 console.log('✓ withdraw tears everything down and re-prompts');
 console.log('✓ DOM smoke test passed');
-process.exit(0);
+globalThis.__vptController.teardown();
+w.close();

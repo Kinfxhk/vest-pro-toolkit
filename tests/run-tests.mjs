@@ -6803,6 +6803,7 @@ describe('v1.3.0-beta.1: Full-Page Chunked SC->TC Translation, Keep-Awake & Loca
     // 3. vest_open_order blocked when notionalUsd > maxOrderNotionalUsd even with allowTrade=true
     const tradeEnabledSettings = settingsMod.mergeSettings({
       ...baseSettings,
+      executionMode: 'live', copier: { liveExecution: true },
       mcp: { ...baseSettings.mcp, allowTrade: true, maxOrderNotionalUsd: 100 },
     });
     const overCap = await mcpBridgeMod.handleMcpToolCall(
@@ -6845,7 +6846,7 @@ describe('v1.3.0-beta.1: Full-Page Chunked SC->TC Translation, Keep-Awake & Loca
       'vest_set_copier_followers',
       { masterAccountId: 'acc-1', followers: [{ accountId: 'follower-1', enabled: false, multiplier: 2 }] },
       {
-        getSettings: () => baseSettings,
+        getSettings: () => tradeEnabledSettings,
         saveSettings: async (p) => {
           savedPatch = p;
         },
@@ -8988,6 +8989,31 @@ describe('v1.3.3-beta.1: Real-Money Trading Safety Hardening (Grok 4.7 Audit P0/
 
     return { win, doc, nonce, responses, events, sendReq, FakeCustomEvent };
   }
+
+  it('withdrawal during account-token lookup aborts the request and cannot continue to the order endpoint', async () => {
+    let finish;
+    let signal;
+    let orders = 0;
+    const env = bootCustomBridgeVm(async (url, init) => {
+      if (url.endsWith('/account-token')) {
+        signal = init.signal;
+        return new Promise((resolve) => { finish = resolve; });
+      }
+      if (url.endsWith('/positions/open')) orders++;
+      return { ok: true, status: 200, text: async () => '{}' };
+    });
+    await env.win.fetch('https://api-gateway.hz.vestmarkets.com/v3/capital/accounts/active', {
+      method: 'GET', headers: { Authorization: makeTestJwt({ sub: 'fixture' }) },
+    });
+    env.sendReq('revoked', 'positions-open', { accountId: 'A', body: {} });
+    assert.ok(signal);
+    env.win.dispatchEvent(new env.FakeCustomEvent('vpt:bridge-teardown', { detail: JSON.stringify({ nonce: env.nonce }) }));
+    assert.equal(signal.aborted, true);
+    finish({ ok: true, text: async () => JSON.stringify({ token: makeTestJwt({ accountId: 'A' }) }) });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(orders, 0);
+    assert.equal(env.doc.documentElement.dataset.vptBridgeReady, undefined);
+  });
 
   it('[P0 #1] Follower close resolver returns null when only opposite-side position exists (NEVER closes opposite side)', async () => {
     const mockLiveAdapter = vestLiveAdapter.createVestLiveAdapter({

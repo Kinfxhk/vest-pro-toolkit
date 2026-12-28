@@ -144,11 +144,15 @@ export function injectVestPageBridge({
   script.async = false;
   script.dataset.vptUi = '1';
   script.dataset.vptNonce = nonce;
-  script.addEventListener('load', () => script.remove(), { once: true });
+  script.addEventListener('load', () => {
+    // A slow script may finish loading after the user has withdrawn consent.
+    if (activeBridgeNonce !== nonce) dispatchBridgeCommand('vpt:bridge-teardown', { reason: 'consent_revoked' }, { nonce });
+    script.remove();
+  }, { once: true });
   script.addEventListener(
     'error',
     () => {
-      if (doc.documentElement?.dataset) {
+      if (activeBridgeNonce === nonce && doc.documentElement?.dataset) {
         delete doc.documentElement.dataset.vptBridgeInjected;
       }
       if (activeBridgeNonce === nonce) activeBridgeNonce = null;
@@ -239,9 +243,23 @@ export function createBridgeTransport({
     });
   };
 
+  function onTeardown(event) {
+    const detail = parseBridgePayload(event?.detail);
+    if (!detail?.nonce || detail.nonce !== resolveNonce()) return;
+    target.removeEventListener?.('vpt:api-response', onResponse);
+    target.removeEventListener?.('vpt:bridge-teardown', onTeardown);
+    listening = false;
+    for (const entry of pending.values()) {
+      clearTimeout(entry.timer);
+      entry.resolve({ ok: false, status: 0, data: null, error: 'BRIDGE_TORN_DOWN' });
+    }
+    pending.clear();
+  }
+
   function ensureListener() {
     if (listening || !target?.addEventListener) return;
     target.addEventListener('vpt:api-response', onResponse);
+    target.addEventListener('vpt:bridge-teardown', onTeardown);
     listening = true;
   }
 
@@ -254,6 +272,7 @@ export function createBridgeTransport({
       return { ok: false, status: 0, data: null, error: 'BRIDGE_UNAVAILABLE' };
     }
     const currentNonce = resolveNonce();
+    if (!currentNonce) return { ok: false, status: 0, data: null, error: 'BRIDGE_UNAVAILABLE' };
     ensureListener();
     const reqId = `vpt-${Date.now()}-${++seq}`;
     return new Promise((resolve) => {
@@ -311,6 +330,9 @@ export function buildPlaceOrderRequest({
         : 'open';
 
   const hasPrice = price !== undefined && price !== null && price !== '' && Number.isFinite(toNum(price)) && toNum(price) > 0;
+  if (!['market', 'limit'].includes(String(orderType).toLowerCase())) throw new Error('invalid order type');
+  if (normOrderType === 'limit' && !hasPrice) throw new Error('positive limit price is required');
+  if (reduceOnly && !['reduce', 'close'].includes(resolvedAction)) throw new Error('reduceOnly requires a position');
   const levNum = leverage !== undefined && leverage !== null && leverage !== '' ? toNum(leverage) : NaN;
   const hasLeverage = Number.isFinite(levNum) && levNum > 0;
   const levField = hasLeverage ? { leverage: String(levNum) } : {};
@@ -482,7 +504,7 @@ export function buildSaveChartStateRequest(symbol, { layout, drawings } = {}) {
  * Create the Vest v3 Live Adapter backed by the page bridge or an injected `transport(req)` function.
  */
 export function createVestLiveAdapter({ transport } = {}) {
-  const send = typeof transport === 'function' ? transport : createBridgeTransport();
+  const send = typeof transport === 'function' ? transport : createBridgeTransport({ nonce: activeBridgeNonce });
 
   async function call(req) {
     const res = await send(req);
@@ -572,7 +594,7 @@ export function createVestLiveAdapter({ transport } = {}) {
           rawStatus === 'canceled' ||
           rawStatus === 'cancelled' ||
           rawStatus === 'rejected' ||
-          filledQty === 0
+          (filledQty === 0 && req.body.orderType === 'market')
         ) {
           return {
             ...res,

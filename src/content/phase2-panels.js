@@ -1169,15 +1169,9 @@ export function buildMcpSection({ getSettings, saveSettings, getMcpStatus = () =
   const statusBadge = h('span', { class: 'vpt-mode-badge vpt-mcp-badge-off' }, tr('mcp.status.disconnected'));
 
   const patchMcp = (partial) => {
-    const curSettings = getSettings();
-    const nextMcp = sanitizeMcpSettings({ ...cfg(), ...partial });
-    const nextFeatures = {
-      ...(curSettings?.features || {}),
-      mcpBridge: nextMcp.enabled,
-    };
     return saveSettings({
-      mcp: nextMcp,
-      features: nextFeatures,
+      mcp: partial.enabled === false ? { ...partial, allowTrade: false } : partial,
+      ...('enabled' in partial ? { features: { mcpBridge: partial.enabled } } : {}),
     });
   };
 

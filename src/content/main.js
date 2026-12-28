@@ -1,6 +1,6 @@
 // Content-script entry point (loaded by loader.js). Orchestrates features strictly behind the consent gate.
 // Zero telemetry: the only chrome.* usage is local storage, plus one refresh message to our own service worker.
-import { CACHE_KEYS, MSG } from '../shared/constants.js';
+import { CACHE_KEYS, MSG, TERMS_VERSION } from '../shared/constants.js';
 import { ERROR_LOG_KEY, installGlobalErrorCapture, recordError } from '../shared/error-log.js';
 import { loadSettings, saveSettings, isConsentValid, isFeatureActive, isCopierLive, isAutoBeLive } from '../shared/settings.js';
 import {
@@ -10,7 +10,7 @@ import {
   MASTER_DISARM_REASONS,
 } from '../shared/master-lock.js';
 import { DEFAULT_CHART_VISUALS, normalizeChartVisuals } from '../shared/chart-visuals.js';
-import { WORKSPACES_STORAGE_KEY, loadWorkspaces, saveWorkspaces, getWorkspaceColorHex } from '../shared/workspaces.js';
+import { loadWorkspaces, saveWorkspaces, getWorkspaceColorHex } from '../shared/workspaces.js';
 import { findSymbolSpec } from '../shared/data-sources.js';
 import { evaluateAccountGuards } from '../shared/copy-monitor-state.js';
 import { normalizeWatchlistSymbol } from '../shared/watchlist-presets.js';
@@ -81,6 +81,7 @@ export function createController() {
   let liveAdapter = null;
   let bridgeListenersAttached = false;
   let contextInvalidated = false;
+  let reloadGeneration = 0;
   let contextCheckTimer = null;
   let cachedBridgeStatus = {
     injected: false,
@@ -125,7 +126,17 @@ export function createController() {
       clearInterval(contextCheckTimer);
       contextCheckTimer = null;
     }
-    dispatchBridgeTeardown({ reason: 'context_invalidated' });
+    hideConsent();
+    teardownFeatures();
+  }
+
+  function disconnectBridge() {
+    if (bridgeReady) dispatchBridgeTeardown({ reason: contextInvalidated ? 'context_invalidated' : 'consent_revoked' });
+    liveAdapter = null;
+    engines.copier.setConfig({});
+    engines.autoBe.setConfig({});
+    engines.copier.adapter = simOrderAdapter;
+    engines.autoBe.adapter = simStopAdapter;
     bridgeReady = false;
     hasVestSession = false;
     cachedBridgeStatus = {
@@ -134,7 +145,6 @@ export function createController() {
       chartHookAttached: false,
       accountLockBlocking: false,
     };
-    teardownFeatures();
   }
 
   function ensureContextOrTeardown() {
@@ -329,8 +339,8 @@ export function createController() {
 
   function syncEngineAdapters() {
     if (!settings) return;
-    const copierLive = isCopierLive(settings) && hasVestSession && !!liveAdapter;
-    const autoBeLive = isAutoBeLive(settings) && hasVestSession && !!liveAdapter;
+    const copierLive = isFeatureActive(settings, 'tradeCopier') && isCopierLive(settings) && hasVestSession && !!liveAdapter;
+    const autoBeLive = isConsentValid(settings) && isAutoBeLive(settings) && hasVestSession && !!liveAdapter;
 
     engines.copier.adapter = copierLive ? createVestLiveOrderAdapter(liveAdapter) : simOrderAdapter;
     engines.copier.resolveFollowerPosition = copierLive
@@ -438,8 +448,9 @@ export function createController() {
 
   function ensureLiveBridge() {
     if (!ensureContextOrTeardown()) return;
-    if (!bridgeReady) {
+    if (!bridgeReady || !document.documentElement?.dataset?.vptBridgeInjected) {
       bridgeReady = injectVestPageBridge();
+      if (!bridgeReady) return;
       cachedBridgeStatus.injected = bridgeReady;
       liveAdapter = createVestLiveAdapter();
       lastChartVisualsPayloadKey = '';
@@ -451,10 +462,11 @@ export function createController() {
       bridgeListenersAttached = true;
     }
     if (liveAdapter && !hasVestSession) {
-      liveAdapter
+      const adapter = liveAdapter;
+      adapter
         .getSessionStatus()
         .then((res) => {
-          if (contextInvalidated) return;
+          if (contextInvalidated || adapter !== liveAdapter || !isConsentValid(settings)) return;
           cachedBridgeStatus = {
             injected: bridgeReady,
             hasPrimarySession: res?.hasPrimarySession === true || res?.hasSession === true,
@@ -475,6 +487,7 @@ export function createController() {
   }
 
   function teardownFeatures() {
+    disconnectBridge();
     f.translator?.stop();
     f.newsTranslator?.stop();
     f.coupon?.stop();
@@ -492,9 +505,7 @@ export function createController() {
       globalThis.window.removeEventListener('vpt:bridge-ready', onBridgeReady);
       bridgeListenersAttached = false;
     }
-    if (!contextInvalidated) {
-      syncChartVisuals(true);
-    }
+    requestedRefresh = false;
     lastChartVisualsPayloadKey = '';
     clearDocumentTheme();
     f.translator = f.newsTranslator = f.coupon = f.redFolder = f.hud = f.copyMonitor = f.accountLock = f.keepAwake = f.mcpBridge = f.layout = null;
@@ -519,8 +530,13 @@ export function createController() {
       currentSettings: settings,
       onAccept: async (record) => {
         consentUi = null;
-        await save(record);
-        await reload();
+        try {
+          await save(record);
+          await reload();
+        } catch (err) {
+          void recordError('global', err);
+          if (ensureContextOrTeardown() && !isConsentValid(settings)) openConsent();
+        }
       },
       onDecline: () => {
         consentUi = null;
@@ -618,7 +634,7 @@ export function createController() {
           onTurnOff: async () => {
             await save({
               couponSwapEnabled: false,
-              features: { ...(settings?.features || {}), couponSwap: false },
+              features: { couponSwap: false },
             });
             showToast({ message: t(settings.locale, 'coupon.turnedOff'), timeoutMs: 6000 });
           },
@@ -686,7 +702,7 @@ export function createController() {
         getAccountLock: () => f.accountLock,
         getCopyMonitor: () => f.copyMonitor,
         onStatusChange: () => {
-          if (settings && f.hud) f.hud.update({ settings, symbols, updateState, workspaces, activeWorkspaceId });
+          if (isConsentValid(settings) && f.hud) f.hud.update({ settings, symbols, updateState, workspaces, activeWorkspaceId });
         },
       });
       f.mcpBridge.sync();
@@ -738,13 +754,20 @@ export function createController() {
 
   async function reload() {
     if (!ensureContextOrTeardown()) return;
-    [settings, workspaces] = await Promise.all([loadSettings(), loadWorkspaces()]);
+    const generation = ++reloadGeneration;
+    const next = await Promise.all([loadSettings(), loadWorkspaces()]);
     const caches = await chrome.storage.local.get([
       CACHE_KEYS.exchangeInfo,
       CACHE_KEYS.econCalendar,
       CACHE_KEYS.updateState,
       CACHE_KEYS.masterLockState,
     ]);
+    if (generation !== reloadGeneration || !ensureContextOrTeardown()) return;
+    [settings, workspaces] = next;
+    if (!isConsentValid(settings)) {
+      apply();
+      return;
+    }
     symbols = caches[CACHE_KEYS.exchangeInfo]?.symbols || [];
     econ = caches[CACHE_KEYS.econCalendar] || null;
     updateState = caches[CACHE_KEYS.updateState] || null;
@@ -766,12 +789,29 @@ export function createController() {
           ensureContextOrTeardown();
         }, CONTEXT_CHECK_INTERVAL_MS);
       }
+      // Listen before the early injection and DOMContentLoaded. Revocation cannot
+      // wait for the normal settings debounce or a pending storage read.
+      chrome.storage.onChanged.addListener((changes, area) => {
+        if (area !== 'local' || !ensureContextOrTeardown()) return;
+        const keys = Object.keys(changes || {});
+        if (keys.length === 1 && keys[0] === ERROR_LOG_KEY) return;
+        if ((changes.termsAccepted && changes.termsAccepted.newValue !== true) ||
+            (changes.termsVersion && changes.termsVersion.newValue !== TERMS_VERSION)) {
+          ++reloadGeneration;
+          settings = { ...settings, termsAccepted: false, executionMode: 'dry_run' };
+          teardownFeatures();
+        }
+        if (ready) onChange();
+      });
+      let ready = false;
+      const initialGeneration = reloadGeneration;
       // Inject MAIN-world passive bearer sniffer as early as possible (document_start)
       // when user consent is already granted, so we capture Vest's initial /v3/auth/refresh
       // and avoid a 25s cold-reload 401 backoff.
       try {
-        settings = await loadSettings();
-        if (isConsentValid(settings)) {
+        const initial = await loadSettings();
+        if (initialGeneration === reloadGeneration && isConsentValid(initial)) {
+          settings = initial;
           ensureLiveBridge();
         }
       } catch {
@@ -787,7 +827,6 @@ export function createController() {
         });
         if (!ensureContextOrTeardown()) return;
       }
-      await reload();
       const onChange = debounce(
         () =>
           reload().catch((e) => {
@@ -797,13 +836,8 @@ export function createController() {
           }),
         60,
       );
-      chrome.storage.onChanged.addListener((changes, area) => {
-        if (!ensureContextOrTeardown()) return;
-        if (area !== 'local') return;
-        const keys = Object.keys(changes || {});
-        if (keys.length === 1 && keys[0] === ERROR_LOG_KEY) return;
-        onChange();
-      });
+      ready = true;
+      await reload();
     },
     reload,
     teardown: handleContextInvalidated,

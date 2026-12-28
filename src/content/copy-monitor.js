@@ -2118,6 +2118,7 @@ export function createCopyMonitor({
             ];
 
       for (const pos of positions) {
+        if (!root || !isLiveConnected() || isSamplePreview() || !isFeatureActive(settings, 'copyMonitor')) return;
         try {
           if (action.type === 'be' || action.type === 'all_be') {
             if (!pos.positionId || !(pos.entryPrice > 0)) continue;
@@ -2159,6 +2160,7 @@ export function createCopyMonitor({
       }
     }
 
+    if (!root || !isLiveConnected()) return;
     if (okCount > 0) {
       if (action.type === 'be') {
         const acc = targets[0];
@@ -3444,6 +3446,7 @@ export function createCopyMonitor({
     },
     kickImmediatePoll,
     update(nextSettings) {
+      if (settings && isLiveRequested() !== isCopierLive(nextSettings)) clearConfirmTimers();
       const prevPollSec = settings ? getPollSec() : null;
       settings = nextSettings;
       const nextPollSec = getPollSec();

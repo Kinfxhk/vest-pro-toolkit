@@ -187,7 +187,7 @@ export class AutoBeEngine {
     }
     try {
       const res = await this.adapter.modifyStopLoss({ ...req, dryRun: false });
-      if (res && res.ok === false) throw new Error(res.error || 'adapter rejected the request');
+      if (res?.ok !== true) throw new Error(res?.error || 'adapter rejected the request');
       this.inflight.delete(id);
       this.triggered.add(id);
       return this.#record({ status: 'triggered_live', dryRun: false, ...req, ...pick(ev) });

@@ -6,10 +6,13 @@
   "type": "module",
   "license": "MIT",
   "scripts": {
-    "test": "node tests/run-tests.mjs",
+    "test": "node tests/run-tests.mjs && node tests/wrap-up.mjs && npm run test:dom",
     "check": "node tools/check-syntax.mjs",
     "build": "node tools/build-packages.mjs",
     "test:dom": "node tests/dom-smoke.mjs",
     "icons": "node tools/gen-icons.mjs"
+  },
+  "devDependencies": {
+    "jsdom": "26.1.0"
   }
 }

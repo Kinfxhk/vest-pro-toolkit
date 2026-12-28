@@ -200,7 +200,7 @@ export function createNewsTranslator({ getSettings, root = () => document.body }
     const rec = records.get(el);
     if (!rec) return;
     rec.textNodes.forEach((n, i) => {
-      if (n.isConnected) n.data = rec.origNodeData[i];
+      if (n.isConnected && rec.showTranslated && n.data === (i === 0 ? rec.translatedText : '')) n.data = rec.origNodeData[i];
     });
     rec.controlsEl?.remove();
     if (el.dataset) delete el.dataset.vptMtDone;
@@ -229,6 +229,12 @@ export function createNewsTranslator({ getSettings, root = () => document.body }
     try {
       const res = await translateText(origText, locale, engine);
       if (!running || !el.isConnected || !res.ok) return;
+      const latest = getSettings();
+      if (locale !== latest.locale || engine !== normalizeTranslateEngine(latest.newsTranslateEngine) ||
+          textNodes.some((node, i) => !el.contains(node) || node.data !== origNodeData[i])) {
+        scheduleScan();
+        return;
+      }
       if (res.translated === origText) return;
 
       const pillBtn = h(

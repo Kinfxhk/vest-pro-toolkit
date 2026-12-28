@@ -551,7 +551,11 @@ export function acceptConsent({ liveExecution = false, locale, couponSwapEnabled
 
 /** Patch that revokes consent (all features go inactive and revert to Dry-Run). */
 export function buildWithdrawPatch() {
-  return { termsAccepted: false, termsVersion: null, acceptedAt: null, liveExecution: false, executionMode: 'dry_run' };
+  return {
+    termsAccepted: false, termsVersion: null, acceptedAt: null, liveExecution: false, executionMode: 'dry_run',
+    copier: { liveExecution: false }, autoBe: { liveExecution: false },
+    features: { mcpBridge: false }, mcp: { enabled: false, allowTrade: false },
+  };
 }
 
 function defaultArea() {

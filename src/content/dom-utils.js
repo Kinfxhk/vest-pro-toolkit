@@ -76,6 +76,8 @@ export function syncDocumentTheme(theme) {
 
 /** Remove the document-level theme attribute on teardown. */
 export function clearDocumentTheme() {
+  toastRoot?.remove();
+  toastRoot = null;
   const doc = globalThis.document;
   if (doc?.documentElement) {
     delete doc.documentElement.dataset.vptTheme;
