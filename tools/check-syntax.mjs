@@ -31,6 +31,20 @@ function collectManifestRefs(manifest) {
   }
   for (const v of Object.values(manifest.icons || {})) refs.add(v);
   for (const v of Object.values(manifest.action?.default_icon || {})) refs.add(v);
+  for (const group of manifest.web_accessible_resources || []) {
+    for (const resource of group.resources) {
+      if (resource.endsWith('/*.js')) {
+        const dir = dirname(resource);
+        const matches = files.map((file) => relative(root, file))
+          .filter((file) => dirname(file) === dir && file.endsWith('.js'));
+        if (matches.length) {
+          for (const file of matches) refs.add(file);
+          continue;
+        }
+      }
+      refs.add(resource);
+    }
+  }
   return refs;
 }
 

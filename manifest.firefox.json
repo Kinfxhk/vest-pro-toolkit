@@ -1,13 +1,13 @@
 {
   "manifest_version": 3,
-  "name": "Vest Pro Toolkit [Public Beta] (by KINFX / Propfirms Drama)",
-  "short_name": "Vest Toolkit Beta",
-  "version": "1.3.3",
+  "name": "Vest Pro Toolkit (KINFX / Propfirms Drama)",
+  "short_name": "Vest Toolkit",
+  "version": "1.3.4",
   "description": "Open-source, zero-telemetry Vest Markets helper: chart visuals, workspaces, account lock, copy monitor, Auto-BE & risk tools.",
   "browser_specific_settings": {
     "gecko": {
       "id": "vest-pro-toolkit@propfirmsdrama.com",
-      "strict_min_version": "121.0"
+      "strict_min_version": "128.0"
     }
   },
   "permissions": ["storage", "alarms", "notifications"],

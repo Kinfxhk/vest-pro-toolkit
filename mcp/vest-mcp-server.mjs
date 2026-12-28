@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 
 export const MCP_PROTOCOL_VERSION = '2024-11-05';
 export const MCP_SERVER_NAME = 'vest-pro-toolkit-mcp';
-export const MCP_SERVER_VERSION = '1.3.0';
+export const MCP_SERVER_VERSION = '1.3.4';
 export const LOCAL_BIND_HOST = '127.0.0.1';
 export const DEFAULT_MCP_PORT = 39123;
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';

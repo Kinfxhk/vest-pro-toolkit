@@ -2124,7 +2124,7 @@ describe('manifest & project hygiene', () => {
     assert.deepEqual(ff.browser_specific_settings, {
       gecko: {
         id: 'vest-pro-toolkit@propfirmsdrama.com',
-        strict_min_version: '121.0',
+        strict_min_version: '128.0',
       },
     });
 
@@ -2226,18 +2226,29 @@ describe('manifest & project hygiene', () => {
     assert.match(bg, /REFRESH_MINUTES\.econCalendar/);
   });
 
-  it('version bump consistency across manifests, package.json, popup.html, and constants (1.3.3 / 1.3.3-beta.1)', () => {
+  it('version bump consistency across manifests, package.json, popup.html, and constants (1.3.4)', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
     const ff = JSON.parse(readFileSync(join(ROOT, 'manifest.firefox.json'), 'utf8'));
     const popupHtml = readFileSync(join(ROOT, 'src/popup/popup.html'), 'utf8');
-    assert.equal(manifest.version, '1.3.3');
-    assert.equal(manifest.version_name, '1.3.3-beta.1');
-    assert.equal(ff.version, '1.3.3');
-    assert.equal(pkg.version, '1.3.3-beta.1');
-    assert.equal(constants.EXT_VERSION, '1.3.3');
-    assert.equal(constants.EXTENSION_VERSION, '1.3.3-beta.1');
-    assert.equal(constants.RELEASE_TAG, 'v1.3.3-beta.1');
-    assert.match(popupHtml, /v1\.3\.3-beta\.1/);
+    assert.equal(manifest.version, '1.3.4');
+    assert.equal(manifest.version_name, undefined);
+    assert.ok(manifest.name.length <= 45);
+    assert.ok(manifest.short_name.length <= 12);
+    const lock = JSON.parse(readFileSync(join(ROOT, 'package-lock.json'), 'utf8'));
+    assert.equal(lock.version, pkg.version);
+    assert.equal(lock.packages[''].version, pkg.version);
+    for (const [size, file] of Object.entries(manifest.icons)) {
+      const png = readFileSync(join(ROOT, file));
+      assert.equal(png.toString('ascii', 1, 4), 'PNG');
+      assert.equal(png.readUInt32BE(16), Number(size));
+      assert.equal(png.readUInt32BE(20), Number(size));
+    }
+    assert.equal(ff.version, '1.3.4');
+    assert.equal(pkg.version, '1.3.4');
+    assert.equal(constants.EXT_VERSION, '1.3.4');
+    assert.equal(constants.EXTENSION_VERSION, '1.3.4');
+    assert.equal(constants.RELEASE_TAG, 'v1.3.4');
+    assert.match(popupHtml, /v1\.3\.4/);
     assert.ok(manifest.web_accessible_resources[0].resources.includes('src/content/vest-page-bridge.js'));
     assert.ok(ff.web_accessible_resources[0].resources.includes('src/content/vest-page-bridge.js'));
   });
@@ -6502,7 +6513,7 @@ describe('v1.3.0-beta.1: Full-Page Chunked SC->TC Translation, Keep-Awake & Loca
       },
     });
     const initRes = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } });
-    assert.equal(initRes.result.serverInfo.version, '1.3.0');
+    assert.equal(initRes.result.serverInfo.version, constants.EXT_VERSION);
     assert.equal(await rpc({ jsonrpc: '2.0', method: 'notifications/initialized' }), null);
     const listRes = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
     assert.equal(listRes.result.tools.length, 7);
@@ -6997,9 +7008,9 @@ describe('v1.3.1-beta.1: Position Drift Warning, Cold-Start Syncing, Safe Auto-D
   });
 
   it('v1.3.1-beta.1 version constants, 6-locale i18n keys, and Copy Monitor UI safety invariants', () => {
-    assert.equal(constants.EXT_VERSION, '1.3.3');
-    assert.equal(constants.EXTENSION_VERSION, '1.3.3-beta.1');
-    assert.equal(constants.RELEASE_TAG, 'v1.3.3-beta.1');
+    assert.equal(constants.EXT_VERSION, '1.3.4');
+    assert.equal(constants.EXTENSION_VERSION, '1.3.4');
+    assert.equal(constants.RELEASE_TAG, 'v1.3.4');
 
     const v131Keys = ['cm.driftBadge', 'cm.driftTitle', 'cm.syncing', 'cm.newAccountsBanner', 'cm.newAccountsAddedToast'];
     for (const loc of i18n.SUPPORTED_LOCALES) {
