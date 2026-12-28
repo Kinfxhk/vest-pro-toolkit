@@ -277,3 +277,44 @@ it('localized UI keys and placeholders match in all six languages', async () => 
     }
   }
 });
+
+it('the standalone MCP CLI handles bad lines, replies to requests and exits on EOF', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { EXT_VERSION } = await import('../src/shared/constants.js');
+  const request = (method, id) => JSON.stringify({ jsonrpc: '2.0', method, id });
+  const result = spawnSync(process.execPath, ['mcp/vest-mcp-server.mjs'], {
+    env: { ...process.env, VPT_MCP_PORT: '39424', VPT_MCP_TOKEN: token },
+    input: ['{', request('initialize', 1), request('notifications/initialized'), request('tools/list', 2), ''].join('\n'),
+    encoding: 'utf8',
+    timeout: 5000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /127\.0\.0\.1:39424/);
+  assert.ok(!(result.stdout + result.stderr).includes(token));
+  const responses = result.stdout.trim().split('\n').map((line) => JSON.parse(line));
+  assert.equal(responses.length, 3);
+  assert.equal(responses.find((r) => r.id === null).error.code, -32700);
+  assert.equal(responses.find((r) => r.id === 1).result.serverInfo.version, EXT_VERSION);
+  assert.equal(responses.find((r) => r.id === 2).result.tools.length, 7);
+});
+
+it('release notes, maintenance status, package names and local documentation links stay valid', async () => {
+  const { readFileSync, existsSync } = await import('node:fs');
+  const { resolve, dirname } = await import('node:path');
+  const { RELEASE_TAG } = await import('../src/shared/constants.js');
+  const readme = readFileSync('README.md', 'utf8');
+  assert.ok(readme.startsWith('**Maintenance Discontinued — Final Community Wrap-Up Release（已暫停後續維護・最終收尾版）**'));
+  for (const suffix of ['chrome.zip', 'firefox.xpi']) {
+    assert.ok(readme.includes('vest-pro-toolkit-' + RELEASE_TAG + '-' + suffix));
+  }
+  assert.doesNotMatch(readme, /releases\/download\/v1\.3\.3|<img[^>]+hero-banner/);
+  for (const path of ['README.md', 'PRIVACY.md', 'docs/CLEANROOM_FEATURE_ROADMAP.md',
+    'docs/MAC-SCREENSHOTS.md', 'docs/cws-assets/CWS-SUBMISSION-GUIDE.md', 'docs/FINAL-AUDIT.md']) {
+    const markdown = readFileSync(path, 'utf8');
+    for (const [, url] of markdown.matchAll(/\]\(([^)]+)\)/g)) {
+      if (/^https?:|^#/.test(url)) continue;
+      const target = resolve(dirname(path), url.split('#')[0]);
+      assert.ok(target.startsWith(process.cwd() + '/') && existsSync(target), path + ' links to ' + url);
+    }
+  }
+});
