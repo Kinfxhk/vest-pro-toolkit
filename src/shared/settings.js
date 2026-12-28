@@ -71,7 +71,6 @@ export const DEFAULT_FEATURES = Object.freeze({
   copyMonitor: true,
   chartVisuals: true,
   couponSwap: true,
-  updateNotifier: true,
   partnerCodes: true,
   riskCalculator: false,
   redFolder: false,
@@ -134,7 +133,6 @@ export const DEFAULT_SETTINGS = Object.freeze({
   uiTweaks: DEFAULT_UI_TWEAKS,
   chartVisuals: DEFAULT_CHART_VISUALS,
   mcp: DEFAULT_MCP_SETTINGS,
-  dismissedUpdateVersion: '',
 
   autoBe: DEFAULT_AUTO_BE,
   copier: DEFAULT_COPIER,
@@ -232,7 +230,6 @@ export function sanitizeFeatures(raw) {
     copyMonitor: bool(r.copyMonitor, DEFAULT_FEATURES.copyMonitor),
     chartVisuals: bool(r.chartVisuals, DEFAULT_FEATURES.chartVisuals),
     couponSwap: bool(r.couponSwap, DEFAULT_FEATURES.couponSwap),
-    updateNotifier: bool(r.updateNotifier, DEFAULT_FEATURES.updateNotifier),
     partnerCodes: bool(r.partnerCodes, DEFAULT_FEATURES.partnerCodes),
     riskCalculator: bool(r.riskCalculator, DEFAULT_FEATURES.riskCalculator),
     redFolder: bool(r.redFolder, DEFAULT_FEATURES.redFolder),
@@ -304,7 +301,7 @@ export function buildFeatureTogglePatch(currentSettings, key, enabled) {
   if (key === 'mcpBridge') {
     return {
       features: { mcpBridge: val },
-      mcp: { enabled: val },
+      mcp: { enabled: val, allowTrade: false },
     };
   }
   if (key in DEFAULT_FEATURES) {
@@ -356,8 +353,6 @@ export function mergeSettings(stored) {
   };
   const uiTweaks = sanitizeUiTweaks(s.uiTweaks);
   const chartVisuals = sanitizeChartVisuals(s.chartVisuals);
-  const dismissedUpdateVersion =
-    typeof s.dismissedUpdateVersion === 'string' ? s.dismissedUpdateVersion.trim().slice(0, 64) : d.dismissedUpdateVersion;
 
   let executionMode;
   if (EXECUTION_MODES.includes(s.executionMode)) {
@@ -419,7 +414,6 @@ export function mergeSettings(stored) {
     uiTweaks,
     chartVisuals,
     mcp,
-    dismissedUpdateVersion,
 
     autoBe,
     copier,
@@ -464,7 +458,6 @@ const FEATURE_SPECS = Object.freeze({
   autoBe: { top: 'autoBeEnabled', feat: 'autoBe' },
   tradeCopier: { top: 'tradeCopierEnabled', feat: 'tradeCopier' },
   couponSwap: { top: 'couponSwapEnabled', feat: 'couponSwap' },
-  updateNotifier: { feat: 'updateNotifier' },
   workspaces: { feat: 'workspaces' },
   accountLock: { feat: 'accountLock' },
   chartVisuals: { feat: 'chartVisuals' },
@@ -528,12 +521,14 @@ export function acceptConsent({ liveExecution = false, locale, couponSwapEnabled
   const modePatch = buildExecutionModePatch(cur, isLive);
   const preservedFeatures = {
     ...cur.features,
+    mcpBridge: false,
     autoBe: false,
     couponSwap: record.couponSwapEnabled,
   };
   return {
     ...record,
     ...modePatch,
+    mcp: { ...cur.mcp, enabled: false, allowTrade: false },
     autoBe: { ...modePatch.autoBe, liveExecution: false },
     features: preservedFeatures,
     hudVisible: cur.hudVisible,
@@ -551,7 +546,11 @@ export function acceptConsent({ liveExecution = false, locale, couponSwapEnabled
 
 /** Patch that revokes consent (all features go inactive and revert to Dry-Run). */
 export function buildWithdrawPatch() {
-  return { termsAccepted: false, termsVersion: null, acceptedAt: null, liveExecution: false, executionMode: 'dry_run' };
+  return {
+    termsAccepted: false, termsVersion: null, acceptedAt: null, liveExecution: false, executionMode: 'dry_run',
+    copier: { liveExecution: false }, autoBe: { liveExecution: false },
+    features: { mcpBridge: false }, mcp: { enabled: false, allowTrade: false },
+  };
 }
 
 function defaultArea() {

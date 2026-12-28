@@ -1,3 +1,4 @@
+import { pageStorage } from '../shared/page-storage.js';
 // Transparent Coupon Code Swap. Runs ONLY when termsAccepted === true AND couponSwap is enabled
 // (the controller in main.js enforces this via isFeatureActive; shouldApplyCoupon re-checks defensively).
 // Swaps empty or pre-filled non-KINFX promo inputs on next.vestmarkets.com to KINFX, saves previousValue,
@@ -36,7 +37,7 @@ export function shouldApplyCoupon({
   return true;
 }
 
-function readDeclined(storage = globalThis.sessionStorage) {
+function readDeclined(storage = pageStorage('sessionStorage')) {
   try {
     return storage?.getItem(DECLINED_SESSION_KEY) === '1' || storage?.getItem(LEGACY_PAUSE_KEY) === '1';
   } catch {
@@ -44,7 +45,7 @@ function readDeclined(storage = globalThis.sessionStorage) {
   }
 }
 
-function writeDeclined(v, storage = globalThis.sessionStorage) {
+function writeDeclined(v, storage = pageStorage('sessionStorage')) {
   try {
     if (v) {
       storage?.setItem(DECLINED_SESSION_KEY, '1');
@@ -78,7 +79,7 @@ export function createCouponSwap({
   const records = new WeakMap(); // input -> { previousValue, userEdited, attempts, toasted }
   let observer = null;
   let interval = null;
-  const getStorage = () => storage || globalThis.sessionStorage;
+  const getStorage = () => storage || pageStorage('sessionStorage');
   let paused = readDeclined(getStorage());
   let running = false;
   let isSwapping = false;
@@ -107,7 +108,7 @@ export function createCouponSwap({
       records.set(el, rec);
       // Only real user typing/editing counts as a manual edit (synthetic events from us/React are ignored).
       el.addEventListener?.('input', (ev) => {
-        if (isSwapping) return;
+        if (!running || isSwapping) return;
         if (ev?.isTrusted || ev?.userInitiated) {
           rec.userEdited = true;
           paused = true;

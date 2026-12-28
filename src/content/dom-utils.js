@@ -57,6 +57,7 @@ export function isOwnUi(node) {
 import { DEFAULT_THEME } from '../shared/constants.js';
 
 let toastRoot = null;
+const activeToasts = new Set();
 let currentTheme = DEFAULT_THEME;
 
 /** Apply a theme attribute to any toolkit root element. */
@@ -76,6 +77,9 @@ export function syncDocumentTheme(theme) {
 
 /** Remove the document-level theme attribute on teardown. */
 export function clearDocumentTheme() {
+  for (const dismiss of activeToasts) dismiss();
+  toastRoot?.remove();
+  toastRoot = null;
   const doc = globalThis.document;
   if (doc?.documentElement) {
     delete doc.documentElement.dataset.vptTheme;
@@ -125,6 +129,7 @@ export function showToast({ message, detail = '', actions = [], timeoutMs = 20_0
   const root = ensureToastRoot();
   let timer = null;
   const dismiss = () => {
+    activeToasts.delete(dismiss);
     if (timer) clearTimeout(timer);
     el.remove();
   };
@@ -153,10 +158,12 @@ export function showToast({ message, detail = '', actions = [], timeoutMs = 20_0
     h('div', { class: 'vpt-toast-actions' }, ...buttons, closeBtn),
   );
   const arm = () => {
-    if (timeoutMs > 0) timer = setTimeout(dismiss, timeoutMs);
+    if (timer) clearTimeout(timer);
+    if (timeoutMs > 0 && activeToasts.has(dismiss)) timer = setTimeout(dismiss, timeoutMs);
   };
   el.addEventListener('mouseenter', () => timer && clearTimeout(timer));
   el.addEventListener('mouseleave', arm);
+  activeToasts.add(dismiss);
   root.append(el);
   arm();
   return { dismiss, el };

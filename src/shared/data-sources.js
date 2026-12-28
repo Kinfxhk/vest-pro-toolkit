@@ -73,6 +73,7 @@ export async function fetchOptInTranslationJson(url, { method = 'GET', headers =
   try {
     const init = {
       method,
+      redirect: 'error',
       credentials: 'omit',
       cache: 'no-store',
       headers,

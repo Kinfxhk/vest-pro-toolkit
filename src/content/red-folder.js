@@ -2,7 +2,6 @@
 // Read-only overlay: never hard-locks the user, never touches Vest's React tree.
 import { t } from '../shared/i18n.js';
 import {
-  normalizeEvents,
   selectRedFolderEvents,
   pickPrimaryEvent,
   getEventStatus,
@@ -10,11 +9,10 @@ import {
   formatLocalTime,
   localizedEventName,
 } from '../shared/econ-calendar.js';
-import { mergeWithOfflineFallback } from '../shared/offline-macro-schedule.js';
+import { createCalendarResolver } from '../shared/offline-macro-schedule.js';
 import { DEFAULT_THEME, ZERO_OBSTRUCTION_LAYOUT } from '../shared/constants.js';
 import { h } from './dom-utils.js';
 import { requestLayoutReflow } from './layout-coordinator.js';
-import { findOrderInputs } from './page-readers.js';
 
 /** Pure zero-obstruction default dock position for the compact Red Folder header pill (unit-testable in Node). */
 export function getRedFolderDefaultDock(viewportWidth = 1440) {
@@ -24,14 +22,12 @@ export function getRedFolderDefaultDock(viewportWidth = 1440) {
 
 export function createRedFolder() {
   let settings = null;
-  let events = [];
+  let resolveCalendar;
   let timer = null;
   let bar = null;
   let badge = null;
   let refs = null;
   let dismissed = null; // { id, danger }
-  let anchorEl = null;
-  let anchorAt = 0;
   let lastLayoutSig = '';
 
   const alertOpts = () => ({ beforeMin: settings.redFolderAlertMinutes, afterMin: settings.redFolderAlertMinutes });
@@ -57,15 +53,6 @@ export function createRedFolder() {
     render();
   }
 
-  function locateAnchor() {
-    const now = Date.now();
-    if (anchorEl?.isConnected && now - anchorAt < 3000) return anchorEl;
-    const inputs = findOrderInputs(document);
-    anchorEl = inputs.qty || inputs.price || null;
-    anchorAt = now;
-    return anchorEl;
-  }
-
   function placeBadge() {
     if (badge?.dataset?.vptManaged === '1') return;
     // Dock cleanly beside the bottom-left Red Folder pill so it NEVER covers the order ticket, leverage, or order book
@@ -84,6 +71,7 @@ export function createRedFolder() {
     if (!settings) return;
     const now = Date.now();
     const opts = alertOpts();
+    const { events, source } = resolveCalendar(now, opts.afterMin);
     const list = selectRedFolderEvents(events, now, { windowHours: 24, ...opts });
     const primary = pickPrimaryEvent(list, now, opts);
     if (!primary) {
@@ -103,6 +91,7 @@ export function createRedFolder() {
     const status = getEventStatus(primary, now, opts);
     current = { event: primary, status };
     const loc = settings.locale;
+    const label = t(loc, source === 'offline_bundled' ? 'rf.offline' : 'rf.badge');
 
     const hidden = dismissed && dismissed.id === primary.id && dismissed.danger === status.inDanger;
     if (hidden) {
@@ -119,13 +108,13 @@ export function createRedFolder() {
       const ms = status.msUntilStart;
       const countdownText =
         status.phase === 'active'
-          ? t(loc, 'rf.live', { time: '' }).replace(/\s+$/, '')
+          ? t(loc, 'rf.live', { time: formatCountdown(status.msSinceStart) })
           : status.phase === 'alert_after'
-            ? (loc.startsWith('zh') ? '已公佈' : loc === 'ja' ? '発表済' : loc === 'ko' ? '발표 완료' : 'Released')
+            ? t(loc, 'rf.released')
             : t(loc, 'rf.in', { time: formatCountdown(ms) });
       const isActiveDanger = status.inDanger && status.phase !== 'alert_after';
       const moreText = list.length > 1 ? t(loc, 'rf.more', { n: list.length - 1 }) : '';
-      setTextIfChanged(refs.badge, t(loc, 'rf.badge'));
+      setTextIfChanged(refs.badge, label);
       setTextIfChanged(refs.name, name.primary);
       setTextIfChanged(refs.sub, name.secondary);
       setTextIfChanged(refs.time, localTimeText);
@@ -136,7 +125,7 @@ export function createRedFolder() {
       const dismissLabel = t(loc, 'rf.dismiss');
       if (refs.close.title !== dismissLabel) refs.close.title = dismissLabel;
       const barTitle = [
-        t(loc, 'rf.badge'),
+        label,
         name.primary,
         name.secondary,
         `${localTimeText} (${localLabel})`,
@@ -178,7 +167,7 @@ export function createRedFolder() {
   return {
     update({ settings: s, econCalendar }) {
       settings = s;
-      events = normalizeEvents(mergeWithOfflineFallback(econCalendar));
+      resolveCalendar = createCalendarResolver(econCalendar);
       if (!timer) timer = setInterval(render, 1000);
       render();
     },

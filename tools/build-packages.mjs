@@ -1,43 +1,85 @@
 // Builds clean, ready-to-load Chrome (.zip) and Firefox (.xpi) MV3 packages into dist/.
 // Usage: node tools/build-packages.mjs
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, lstatSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
+import { EXT_VERSION, EXTENSION_VERSION, RELEASE_TAG } from '../src/shared/constants.js';
+
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = join(ROOT, 'dist');
 
-const RUNTIME_ENTRIES = ['src', 'icons', 'LICENSE'];
+// Keep backups, local files and developer tools out of browser distributions.
+const RUNTIME_ENTRIES = [
+  'LICENSE',
+  'src/background.js',
+  'src/content/account-lock.js',
+  'src/content/auto-be.js',
+  'src/content/consent.js',
+  'src/content/copy-monitor.js',
+  'src/content/coupon-swap.js',
+  'src/content/dom-utils.js',
+  'src/content/keep-awake.js',
+  'src/content/layout-coordinator.js',
+  'src/content/loader.js',
+  'src/content/main.js',
+  'src/content/mcp-bridge.js',
+  'src/content/news-translator.js',
+  'src/content/page-readers.js',
+  'src/content/phase2-panels.js',
+  'src/content/red-folder.js',
+  'src/content/risk-panel.js',
+  'src/content/styles.css',
+  'src/content/trade-copier.js',
+  'src/content/translator.js',
+  'src/content/vest-live-adapter.js',
+  'src/content/vest-page-bridge.js',
+  'src/content/viewport-mode.js',
+  'src/content/workspace-panel.js',
+  'src/popup/popup.css',
+  'src/popup/popup.html',
+  'src/popup/popup.js',
+  'src/shared/chart-visuals.js',
+  'src/shared/constants.js',
+  'src/shared/copy-monitor-state.js',
+  'src/shared/currency.js',
+  'src/shared/data-sources.js',
+  'src/shared/diagnostics.js',
+  'src/shared/discipline-lock.js',
+  'src/shared/econ-calendar.js',
+  'src/shared/error-log.js',
+  'src/shared/format.js',
+  'src/shared/glossary.js',
+  'src/shared/i18n.js',
+  'src/shared/layout-manager.js',
+  'src/shared/magnetic-dock.js',
+  'src/shared/master-lock.js',
+  'src/shared/mcp-config.js',
+  'src/shared/news-translate.js',
+  'src/shared/offline-macro-schedule.js',
+  'src/shared/page-storage.js',
+  'src/shared/partner-codes.js',
+  'src/shared/risk-math.js',
+  'src/shared/settings.js',
+  'src/shared/watchlist-presets.js',
+  'src/shared/workspaces.js',
+];
 
 function readJson(path) {
   return JSON.parse(readFileSync(path, 'utf8'));
 }
 
-function getReleaseTag(chromeManifest) {
-  const fromVersionName = typeof chromeManifest.version_name === 'string'
-    ? chromeManifest.version_name.trim().split(/\s+/)[0]
-    : '';
-  const tag = fromVersionName && /^[\w.-]+$/.test(fromVersionName)
-    ? fromVersionName
-    : chromeManifest.version;
-  return tag.startsWith('v') ? tag : `v${tag}`;
-}
-
-function copyRuntimeFiles(targetDir, manifestSourcePath) {
+function copyRuntimeFiles(targetDir, manifestSourcePath, icons) {
+  rmSync(targetDir, { recursive: true, force: true });
   mkdirSync(targetDir, { recursive: true });
-  // Copy selected manifest as manifest.json inside the package
-  writeFileSync(join(targetDir, 'manifest.json'), readFileSync(manifestSourcePath, 'utf8'));
-
-  for (const entry of RUNTIME_ENTRIES) {
+  copyFileSync(manifestSourcePath, join(targetDir, 'manifest.json'));
+  for (const entry of [...RUNTIME_ENTRIES, ...Object.values(icons)]) {
     const srcPath = join(ROOT, entry);
-    if (!existsSync(srcPath)) {
-      throw new Error(`Missing required runtime path: ${entry}`);
-    }
-    cpSync(srcPath, join(targetDir, entry), {
-      recursive: true,
-      filter: (p) => !basename(p).startsWith('.'),
-    });
+    if (!lstatSync(srcPath).isFile()) throw new Error('Invalid runtime file: ' + entry);
+    const dest = join(targetDir, entry);
+    mkdirSync(dirname(dest), { recursive: true });
+    copyFileSync(srcPath, dest);
   }
 }
 
@@ -71,20 +113,15 @@ function main() {
   if (chromeManifest.manifest_version !== 3 || firefoxManifest.manifest_version !== 3) {
     throw new Error('Both manifest.json and manifest.firefox.json must be Manifest V3.');
   }
-  const versionTag = getReleaseTag(chromeManifest);
-  const releaseSemver = versionTag.replace(/^v/, '');
-  if (
-    chromeManifest.version !== firefoxManifest.version ||
-    (pkg.version !== chromeManifest.version && pkg.version !== releaseSemver)
-  ) {
-    throw new Error(`Version mismatch: manifest.json (${chromeManifest.version}), manifest.firefox.json (${firefoxManifest.version}), package.json (${pkg.version})`);
+  const versionTag = RELEASE_TAG;
+  const parts = EXT_VERSION.split('.');
+  if (parts.length > 4 || !parts.every((n) => /^(0|[1-9]\d*)$/.test(n) && Number(n) <= 65535)
+      || !parts.some(Number)) {
+    throw new Error('Invalid extension version: ' + EXT_VERSION);
   }
-  const constantsSrc = readFileSync(join(ROOT, 'src/shared/constants.js'), 'utf8');
-  if (!constantsSrc.includes(`EXT_VERSION = '${chromeManifest.version}'`)) {
-    throw new Error(`Version mismatch: src/shared/constants.js EXT_VERSION does not match manifest.json (${chromeManifest.version})`);
-  }
-  if (!constantsSrc.includes(`RELEASE_TAG = '${versionTag}'`)) {
-    throw new Error(`Version mismatch: src/shared/constants.js RELEASE_TAG does not match manifest.json (${versionTag})`);
+  if ([pkg.version, chromeManifest.version, firefoxManifest.version, EXTENSION_VERSION]
+    .some((version) => version !== EXT_VERSION) || versionTag !== 'v' + EXT_VERSION) {
+    throw new Error('Package, browser and source release versions must match.');
   }
   if (!firefoxManifest.browser_specific_settings?.gecko?.id) {
     throw new Error('manifest.firefox.json is missing browser_specific_settings.gecko.id');
@@ -94,32 +131,10 @@ function main() {
   if (!hasBridge(chromeManifest) || !hasBridge(firefoxManifest)) {
     throw new Error('Both manifests must expose src/content/vest-page-bridge.js in web_accessible_resources.');
   }
-  if (!existsSync(join(ROOT, 'src/shared/chart-visuals.js'))) {
-    throw new Error('Missing required Chart Visuals module: src/shared/chart-visuals.js');
-  }
-  if (!existsSync(join(ROOT, 'src/shared/currency.js'))) {
-    throw new Error('Missing required Multi-Currency module: src/shared/currency.js');
-  }
-  if (!existsSync(join(ROOT, 'src/shared/magnetic-dock.js'))) {
-    throw new Error('Missing required Magnetic Dock module: src/shared/magnetic-dock.js');
-  }
-  if (!existsSync(join(ROOT, 'src/shared/partner-codes.js'))) {
-    throw new Error('Missing required Partner Codes module: src/shared/partner-codes.js');
-  }
-  if (!existsSync(join(ROOT, 'src/shared/mcp-config.js'))) {
-    throw new Error('Missing required MCP Config module: src/shared/mcp-config.js');
-  }
-  if (!existsSync(join(ROOT, 'src/content/keep-awake.js'))) {
-    throw new Error('Missing required Keep-Awake module: src/content/keep-awake.js');
-  }
-  if (!existsSync(join(ROOT, 'src/content/mcp-bridge.js'))) {
-    throw new Error('Missing required MCP Bridge module: src/content/mcp-bridge.js');
-  }
   if (!existsSync(join(ROOT, 'mcp/vest-mcp-server.mjs'))) {
     throw new Error('Missing required Local MCP Server: mcp/vest-mcp-server.mjs');
   }
   const EXPECTED_HOSTS = [
-    'https://api.github.com/*',
     'https://next.vestmarkets.com/*',
     'https://propfirmsdrama.com/*',
     'https://server-prod.hz.vestmarkets.com/*',
@@ -138,12 +153,11 @@ function main() {
   const cwsZip = join(DIST, `vest-pro-toolkit-${versionTag}-cws-upload.zip`);
   const firefoxXpi = join(DIST, `vest-pro-toolkit-${versionTag}-firefox.xpi`);
 
-  // Start clean
-  rmSync(DIST, { recursive: true, force: true });
+  // Replace only this build's output. Leave unrelated files in dist alone.
   mkdirSync(DIST, { recursive: true });
 
   // 1. Chrome package: unwrapped folder + zip wrapping vest-pro-toolkit-chrome/ for 1-step Load unpacked
-  copyRuntimeFiles(chromeDir, chromeManifestPath);
+  copyRuntimeFiles(chromeDir, chromeManifestPath, chromeManifest.icons);
   const chromeBytes = runZip({
     cwd: DIST,
     archivePath: chromeZip,
@@ -158,7 +172,7 @@ function main() {
   });
 
   // 2. Firefox package: unwrapped folder + .xpi with manifest.json at archive root (required by Firefox)
-  copyRuntimeFiles(firefoxDir, firefoxManifestPath);
+  copyRuntimeFiles(firefoxDir, firefoxManifestPath, firefoxManifest.icons);
   const firefoxBytes = runZip({
     cwd: firefoxDir,
     archivePath: firefoxXpi,

@@ -1,15 +1,18 @@
 {
   "name": "vest-pro-toolkit",
-  "version": "1.3.3-beta.1",
-  "description": "Vest Pro Toolkit (by KINFX / Propfirms Drama) - open-source Chrome MV3 extension. No runtime dependencies.",
+  "version": "1.3.4",
+  "description": "Vest Pro Toolkit (by KINFX / Propfirms Drama) - open-source Chrome and Firefox MV3 extension. No runtime dependencies.",
   "private": true,
   "type": "module",
   "license": "MIT",
   "scripts": {
-    "test": "node tests/run-tests.mjs",
+    "test": "node tests/run-tests.mjs && node tests/wrap-up.mjs && npm run test:dom",
     "check": "node tools/check-syntax.mjs",
-    "build": "node tools/build-packages.mjs",
-    "test:dom": "node tests/dom-smoke.mjs",
+    "build": "node tools/build-packages.mjs && node tests/verify-packages.mjs",
+    "test:dom": "node tests/dom-smoke.mjs && node tests/popup-smoke.mjs",
     "icons": "node tools/gen-icons.mjs"
+  },
+  "devDependencies": {
+    "jsdom": "26.1.0"
   }
 }

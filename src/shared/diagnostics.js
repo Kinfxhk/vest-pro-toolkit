@@ -1,4 +1,4 @@
-// Privacy-preserving diagnostics & GitHub issue link builder.
+// Privacy-preserving diagnostics & source link.
 // Pure module: zero telemetry, zero network requests, no DOM/chrome access at import time.
 // Explicitly excludes all PII, account balances, followers, prices, positions, tokens, emails, and URL query strings.
 import { GITHUB_REPO, THEMES, DEFAULT_THEME, VIEWPORT_MODES, DEFAULT_VIEWPORT_MODE } from './constants.js';
@@ -180,30 +180,5 @@ export function formatDiagnosticsMarkdown(diagnostics, recentErrors) {
   return lines.join('\n');
 }
 
-const VALID_REPO_SLUG = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-
-/**
- * Build a pre-filled GitHub New Issue URL containing only the sanitized diagnostics block.
- * Opened only on explicit user click; never contacted programmatically.
- */
-export function buildGitHubIssueUrl(diagnostics, repoSlug = GITHUB_REPO) {
-  const slug = typeof repoSlug === 'string' && VALID_REPO_SLUG.test(repoSlug.trim()) ? repoSlug.trim() : GITHUB_REPO;
-  const diagMd = formatDiagnosticsMarkdown(diagnostics);
-  const body = [
-    '### What happened?',
-    '<!-- Please describe the issue or suggestion. Do NOT include API keys, tokens, or personal data. -->',
-    '',
-    '### Steps to reproduce',
-    '1. ',
-    '2. ',
-    '',
-    diagMd,
-  ].join('\n');
-
-  const params = new URLSearchParams({
-    labels: 'bug',
-    title: '[Bug]: ',
-    body,
-  });
-  return `https://github.com/${slug}/issues/new?${params.toString()}`;
-}
+// Static source link. Local diagnostics never enter the URL.
+export const SOURCE_URL = `https://github.com/${GITHUB_REPO}`;

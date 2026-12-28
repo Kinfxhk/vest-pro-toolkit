@@ -3,6 +3,8 @@
 // All timestamps are stored in HKT (UTC+08:00) matching `econ-calendar.js` contract
 // so they normalize and localize cleanly into any user timezone with zero external requests.
 
+import { normalizeEvents, getEventStatus } from './econ-calendar.js';
+
 export const OFFLINE_MACRO_VERSION = '2026.12';
 
 const OFFLINE_EVENTS = Object.freeze([
@@ -66,13 +68,17 @@ export function getOfflineMacroCalendar() {
   };
 }
 
-/**
- * Use the remote calendar when it contains usable events; otherwise fall back seamlessly
- * to the bundled offline US macro schedule so the countdown works even with zero network.
- */
-export function mergeWithOfflineFallback(remoteCalendar) {
-  if (remoteCalendar && Array.isArray(remoteCalendar.events) && remoteCalendar.events.length > 0) {
-    return remoteCalendar;
-  }
-  return getOfflineMacroCalendar();
+// Normalize once per cache change. A tab can remain open past the final event
+// in either feed. Never roll dates forward or treat an empty calendar as safe.
+export function createCalendarResolver(remoteCalendar) {
+  const usable = (cal) => normalizeEvents(cal).filter((ev) =>
+    ev.impact === 'high' && (ev.nameEn.trim() || ev.nameZh.trim()) && Number.isFinite(ev.endMs));
+  const remote = usable(remoteCalendar);
+  const bundled = usable(getOfflineMacroCalendar());
+  return (nowMs, afterMin = 15) => {
+    const current = (ev) => getEventStatus(ev, nowMs, { afterMin }).phase !== 'past';
+    if (remote.some(current)) return { source: 'remote', events: remote };
+    if (bundled.some(current)) return { source: 'offline_bundled', events: bundled };
+    return { source: 'unavailable', events: [] };
+  };
 }

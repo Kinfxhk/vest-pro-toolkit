@@ -366,7 +366,7 @@ export function evaluateMasterCopyPermission(
     if (evtAcct !== st.masterAccountId) {
       return { allowed: false, reason: 'non_master_account' };
     }
-    if (st.masterTabId !== null && tid !== null && tid !== st.masterTabId) {
+    if (st.masterTabId !== null && tid !== st.masterTabId) {
       return { allowed: false, reason: 'non_master_tab' };
     }
     return { allowed: true, reason: null };

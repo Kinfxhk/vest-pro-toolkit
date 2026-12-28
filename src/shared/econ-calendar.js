@@ -99,8 +99,12 @@ export function selectRedFolderEvents(events, nowMs, { windowHours = 24, beforeM
 export function pickPrimaryEvent(events, nowMs, opts = {}) {
   if (!events.length) return null;
   const sorted = [...events].sort((a, b) => a.startMs - b.startMs);
-  const danger = sorted.find((ev) => getEventStatus(ev, nowMs, opts).inDanger);
-  return danger || sorted.find((ev) => ev.startMs >= nowMs) || sorted[0];
+  // A just-released event should never hide a live or imminent warning.
+  const phase = (ev) => getEventStatus(ev, nowMs, opts).phase;
+  return sorted.find((ev) => phase(ev) === 'active') ||
+    sorted.find((ev) => phase(ev) === 'alert_before') ||
+    sorted.find((ev) => phase(ev) === 'alert_after') ||
+    sorted.find((ev) => ev.startMs >= nowMs) || null;
 }
 
 /** Format a non-negative millisecond span as "HH:MM:SS" (or "Nd HH:MM:SS" for >= 1 day). */

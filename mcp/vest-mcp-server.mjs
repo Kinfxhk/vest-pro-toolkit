@@ -2,7 +2,7 @@
 // Vest Pro Toolkit Local MCP Server (Zero external runtime dependencies; Node 20+ built-ins only).
 // - Implements MCP JSON-RPC 2.0 over stdio (initialize, notifications/initialized, ping, tools/list, tools/call).
 // - Hosts a lightweight RFC 6455 WebSocket server bound STRICTLY to 127.0.0.1 (NEVER 0.0.0.0).
-// - Authenticated via VPT_MCP_TOKEN (query param ?token=... or header x-vpt-mcp-token / Authorization: Bearer).
+// - Browser authentication uses the WebSocket handshake. Also accepts legacy query and native headers.
 // - Routes the 7 Vest Pro Toolkit tools to the connected Vest browser tab (tokens stay strictly in browser RAM).
 import http from 'node:http';
 import crypto from 'node:crypto';
@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 
 export const MCP_PROTOCOL_VERSION = '2024-11-05';
 export const MCP_SERVER_NAME = 'vest-pro-toolkit-mcp';
-export const MCP_SERVER_VERSION = '1.3.0';
+export const MCP_SERVER_VERSION = '1.3.4';
 export const LOCAL_BIND_HOST = '127.0.0.1';
 export const DEFAULT_MCP_PORT = 39123;
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -49,7 +49,7 @@ export const MCP_TOOLS = Object.freeze([
   },
   {
     name: 'vest_set_copier_followers',
-    description: 'Config: toggle enabled/paused followers, adjust multipliers/sizing, switch Master account, or toggle Kill-Switch.',
+    description: 'Requires Live mode and MCP trade permission. Configure followers, change Master, or engage the Kill-Switch. Clear it manually in the toolkit.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -63,6 +63,7 @@ export const MCP_TOOLS = Object.freeze([
             type: 'object',
             properties: {
               accountId: { type: 'string' },
+              label: { type: 'string' },
               enabled: { type: 'boolean' },
               paused: { type: 'boolean' },
               sizingMode: { type: 'string', enum: ['fixed', 'multiplier', 'equity_ratio'] },
@@ -73,6 +74,7 @@ export const MCP_TOOLS = Object.freeze([
               dailyProfitLockUsd: { type: 'number' },
             },
             required: ['accountId'],
+            additionalProperties: false,
           },
         },
       },
@@ -82,7 +84,7 @@ export const MCP_TOOLS = Object.freeze([
   {
     name: 'vest_open_order',
     description:
-      'Trade (requires mcp.allowTrade === true): open a Vest order. Enforces notionalUsd <= mcp.maxOrderNotionalUsd, Account Lock, and Kill-Switch.',
+      'Trade (requires Live mode and mcp.allowTrade === true): open a Vest order. Enforces notionalUsd <= mcp.maxOrderNotionalUsd, Account Lock, and Kill-Switch.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -91,7 +93,7 @@ export const MCP_TOOLS = Object.freeze([
         side: { type: 'string', enum: ['long', 'short', 'buy', 'sell'], description: 'Order side.' },
         qty: { type: 'number', description: 'Positive order quantity.' },
         orderType: { type: 'string', enum: ['market', 'limit'], description: 'Order type (default market).' },
-        price: { type: 'number', description: 'Limit price (required for limit orders; optional reference for market).' },
+        price: { type: 'number', description: 'Required for limit orders. Market order checks use the Vest ticker.' },
         notionalUsd: { type: 'number', description: 'Optional explicit order notional USD (validated against maxOrderNotionalUsd).' },
         leverage: { type: 'number', description: 'Optional leverage override.' },
         timeInForce: { type: 'string', description: 'Optional timeInForce.' },
@@ -102,7 +104,7 @@ export const MCP_TOOLS = Object.freeze([
   },
   {
     name: 'vest_close_position',
-    description: 'Trade (requires mcp.allowTrade === true): close a specific open Vest position.',
+    description: 'Trade (requires Live mode and mcp.allowTrade === true): close a specific open Vest position.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -117,7 +119,7 @@ export const MCP_TOOLS = Object.freeze([
   },
   {
     name: 'vest_flatten_all',
-    description: 'Trade (requires mcp.allowTrade === true): market-close all open Vest positions (optionally filtered by accountId or symbol).',
+    description: 'Trade (requires Live mode and mcp.allowTrade === true): market-close all open Vest positions (optionally filtered by accountId or symbol).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -129,7 +131,21 @@ export const MCP_TOOLS = Object.freeze([
   },
 ]);
 
-const VALID_TOOL_NAMES = new Set(MCP_TOOLS.map((t) => t.name));
+// Enforce the advertised schemas before forwarding. A misspelled filter must
+// never turn a scoped request into an unfiltered flatten.
+function matchesSchema(value, schema) {
+  if (schema.type === 'object') {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    if (schema.required?.some((key) => !Object.hasOwn(value, key))) return false;
+    return Object.entries(value).every(([key, item]) =>
+      Object.hasOwn(schema.properties, key) && matchesSchema(item, schema.properties[key]));
+  }
+  if (schema.type === 'array') return Array.isArray(value) && value.every((item) => matchesSchema(item, schema.items));
+  if (typeof value !== schema.type) return false;
+  if (schema.type === 'string' && !value.trim()) return false;
+  if (schema.type === 'number' && !Number.isFinite(value)) return false;
+  return !schema.enum || schema.enum.includes(value);
+}
 
 export function parsePort(raw) {
   const n = Number(raw);
@@ -149,16 +165,17 @@ export function validateTokenConstantTime(provided, expected) {
 
 /**
  * Allow WebSocket upgrades only when Origin is absent/empty (CLI/native clients)
- * or strictly a localhost origin (http/https on localhost, 127.0.0.1, or [::1]).
+ * or the toolkit content script's exact HTTPS origin or a localhost origin (http/https on localhost, 127.0.0.1, or [::1]).
  * Prevents cross-site localhost WebSocket hijacking from arbitrary web pages.
  */
 export function isAllowedWsOrigin(origin) {
   if (origin === undefined || origin === null) return true;
   const raw = String(origin).trim();
-  if (!raw) return true;
+  if (!raw || raw === 'https://next.vestmarkets.com') return true;
   try {
     const u = new URL(raw);
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    if (u.origin !== raw) return false;
     const host = u.hostname.toLowerCase();
     return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
   } catch {
@@ -166,7 +183,7 @@ export function isAllowedWsOrigin(origin) {
   }
 }
 
-/** Extract token from ?token=... query string, x-vpt-mcp-token header, or Authorization: Bearer header. */
+/** Read the browser subprotocol token or a legacy client query/header token. */
 export function extractRequestToken(req) {
   try {
     const u = new URL(req.url || '/', `http://${LOCAL_BIND_HOST}`);
@@ -175,6 +192,9 @@ export function extractRequestToken(req) {
   } catch {
     /* ignore malformed URL */
   }
+  const protocols = req.headers?.['sec-websocket-protocol']?.split(',').map((p) => p.trim());
+  const authProtocol = protocols?.find((p) => p.startsWith('vpt-token.'));
+  if (authProtocol && protocols.includes('vpt')) return authProtocol.slice('vpt-token.'.length);
   const hdr = req.headers?.['x-vpt-mcp-token'];
   if (typeof hdr === 'string' && hdr.trim()) return hdr.trim();
   const auth = req.headers?.authorization;
@@ -245,20 +265,24 @@ export function createLocalWsBridgeServer({ port = DEFAULT_MCP_PORT, token = '',
     }
   }
 
-  function attachWsSocket(socket) {
-    if (activeSocket && activeSocket !== socket) {
-      try {
-        activeSocket.write(encodeWsFrame(Buffer.alloc(0), 0x8));
-        activeSocket.end();
-      } catch {
-        /* ignore */
-      }
+  function attachWsSocket(socket, head) {
+    // Settings are shared across tabs. Keep in-flight calls on the first
+    // connection instead of having tabs continuously replace each other.
+    if (activeSocket && !activeSocket.destroyed) {
+      const busy = Buffer.alloc(2);
+      busy.writeUInt16BE(1013); // Try Again Later
+      socket.end(encodeWsFrame(busy, 0x8), () => socket.destroy());
+      return;
     }
+    if (activeSocket) rejectAllPending('extension_disconnected');
     activeSocket = socket;
+    logger('Vest extension connected to local MCP bridge.');
     let recvBuf = Buffer.alloc(0);
     let fragChunks = [];
+    let messageBytes = 0;
 
     socket.on('data', (chunk) => {
+      if (socket !== activeSocket) return;
       recvBuf = Buffer.concat([recvBuf, chunk]);
       while (recvBuf.length >= 2) {
         const b0 = recvBuf[0];
@@ -268,6 +292,12 @@ export function createLocalWsBridgeServer({ port = DEFAULT_MCP_PORT, token = '',
         const masked = (b1 & 0x80) !== 0;
         let payloadLen = b1 & 0x7f;
         let offset = 2;
+        if (!masked || (b0 & 0x70) || ![0, 1, 8, 9, 10].includes(opcode) ||
+            (opcode >= 8 && (!fin || payloadLen > 125)) ||
+            (opcode === 0 && !fragChunks.length) || (opcode === 1 && fragChunks.length)) {
+          socket.destroy();
+          return;
+        }
 
         if (payloadLen === 126) {
           if (recvBuf.length < 4) return;
@@ -322,10 +352,16 @@ export function createLocalWsBridgeServer({ port = DEFAULT_MCP_PORT, token = '',
           continue; // Pong
         }
         if (opcode === 0x1 || opcode === 0x0) {
+          messageBytes += payload.length;
+          if (messageBytes > 16 * 1024 * 1024 || fragChunks.length >= 4096) {
+            socket.destroy();
+            return;
+          }
           fragChunks.push(payload);
           if (fin) {
             const fullText = Buffer.concat(fragChunks).toString('utf8');
             fragChunks = [];
+            messageBytes = 0;
             handleExtensionJson(fullText);
           }
         }
@@ -341,6 +377,8 @@ export function createLocalWsBridgeServer({ port = DEFAULT_MCP_PORT, token = '',
     };
     socket.on('close', onDisconnect);
     socket.on('error', onDisconnect);
+    socket.on('end', () => socket.destroy());
+    if (head?.length) socket.emit('data', head);
   }
 
   const server = http.createServer((_req, res) => {
@@ -348,7 +386,8 @@ export function createLocalWsBridgeServer({ port = DEFAULT_MCP_PORT, token = '',
     res.end('Upgrade Required: Vest Pro Toolkit Local MCP WebSocket Bridge (127.0.0.1 only)');
   });
 
-  server.on('upgrade', (req, socket) => {
+  server.on('upgrade', (req, socket, head) => {
+    socket.on('error', () => socket.destroy());
     if (!isAllowedWsOrigin(req.headers?.origin)) {
       socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       socket.destroy();
@@ -361,7 +400,8 @@ export function createLocalWsBridgeServer({ port = DEFAULT_MCP_PORT, token = '',
       return;
     }
     const wsKey = req.headers['sec-websocket-key'];
-    if (typeof wsKey !== 'string' || !wsKey.trim()) {
+    if (req.method !== 'GET' || req.headers.upgrade?.toLowerCase() !== 'websocket' ||
+        req.headers['sec-websocket-version'] !== '13' || !/^[a-zA-Z0-9+/]{22}==$/.test(wsKey || '')) {
       socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
       socket.destroy();
       return;
@@ -372,12 +412,13 @@ export function createLocalWsBridgeServer({ port = DEFAULT_MCP_PORT, token = '',
         'HTTP/1.1 101 Switching Protocols',
         'Upgrade: websocket',
         'Connection: Upgrade',
+        ...(req.headers['sec-websocket-protocol']?.split(',').some((p) => p.trim() === 'vpt')
+          ? ['Sec-WebSocket-Protocol: vpt'] : []),
         `Sec-WebSocket-Accept: ${acceptKey}`,
         '\r\n',
       ].join('\r\n'),
     );
-    attachWsSocket(socket);
-    logger('Vest extension connected to local MCP bridge.');
+    attachWsSocket(socket, head);
   });
 
   return {
@@ -453,19 +494,21 @@ export function createMcpStdioHandler({ callExtensionTool }) {
     }
 
     const { id, method, params } = msg;
-    const isNotification = id === undefined;
-
-    if (method === 'notifications/initialized') {
-      return null;
+    if (typeof method !== 'string' || (id !== undefined && typeof id !== 'string' && !Number.isSafeInteger(id))) {
+      return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } };
+    }
+    // Notifications never produce output or invoke trading tools.
+    if (id === undefined) return null;
+    if (params !== undefined && (!params || typeof params !== 'object' || Array.isArray(params))) {
+      return { jsonrpc: '2.0', id, error: { code: -32602, message: 'Invalid params' } };
     }
 
     if (method === 'initialize') {
-      const clientProto = typeof params?.protocolVersion === 'string' ? params.protocolVersion : MCP_PROTOCOL_VERSION;
       return {
         jsonrpc: '2.0',
         id,
         result: {
-          protocolVersion: clientProto,
+          protocolVersion: MCP_PROTOCOL_VERSION,
           capabilities: {
             tools: {},
           },
@@ -478,7 +521,7 @@ export function createMcpStdioHandler({ callExtensionTool }) {
     }
 
     if (method === 'ping') {
-      return isNotification ? null : { jsonrpc: '2.0', id, result: {} };
+      return { jsonrpc: '2.0', id, result: {} };
     }
 
     if (method === 'tools/list') {
@@ -493,15 +536,21 @@ export function createMcpStdioHandler({ callExtensionTool }) {
 
     if (method === 'tools/call') {
       const toolName = params?.name;
-      const toolArgs = params?.arguments && typeof params.arguments === 'object' ? params.arguments : {};
-      if (typeof toolName !== 'string' || !VALID_TOOL_NAMES.has(toolName)) {
+      const toolArgs = params?.arguments === undefined ? {} : params.arguments;
+      const tool = MCP_TOOLS.find((candidate) => candidate.name === toolName);
+      if (!tool || !matchesSchema(toolArgs, tool.inputSchema)) {
         return {
           jsonrpc: '2.0',
           id,
-          error: { code: -32602, message: `Unknown tool: ${String(toolName)}` },
+          error: { code: -32602, message: tool ? 'Invalid tool arguments' : 'Unknown tool' },
         };
       }
-      const res = await callExtensionTool(toolName, toolArgs);
+      let res;
+      try {
+        res = await callExtensionTool(toolName, toolArgs);
+      } catch {
+        return { jsonrpc: '2.0', id, error: { code: -32603, message: 'Tool dispatch failed' } };
+      }
       const body = res?.ok
         ? { ok: true, data: res.data ?? null }
         : { ok: false, error: res?.error || 'tool_call_failed', ...(res?.data ? { data: res.data } : {}) };
@@ -515,7 +564,6 @@ export function createMcpStdioHandler({ callExtensionTool }) {
       };
     }
 
-    if (isNotification) return null;
     return {
       jsonrpc: '2.0',
       id,
@@ -584,16 +632,17 @@ async function runCli() {
     }
   });
 
+  let closing = false;
   const shutdown = async () => {
+    if (closing) return;
+    closing = true;
     rl.close();
     await wsBridge.close();
-    process.exit(0);
+    process.exitCode = 0;
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
-  rl.on('close', () => {
-    void wsBridge.close().then(() => process.exit(0));
-  });
+  rl.on('close', shutdown);
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {

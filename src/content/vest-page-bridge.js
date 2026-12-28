@@ -29,6 +29,7 @@
     }
   }
 
+  if (!activeNonce) return;
   root.dataset.vptBridgeReady = '1';
 
   const GATEWAY_ORIGIN = 'https://api-gateway.hz.vestmarkets.com';
@@ -45,6 +46,7 @@
   let silentRefreshInFlight = null;
   let lastSilentRefreshAttemptAt = 0;
   const accountTokenCache = new Map(); // accountId -> { token: string, expiresAt: number }
+  const activeRequests = new Set();
   const accountTokenInflight = new Map(); // accountId -> Promise<string>
   let externalAuthRefreshWait = null;
   let primaryProbeInFlight = null;
@@ -643,6 +645,7 @@
 
   // ---- 3. Authenticated Vest v3 request executor (RAM-only token + 4-min per-account JWT cache) ----
   async function fetchWithTimeout(url, init = {}, timeoutMs = FETCH_TIMEOUT_MS) {
+    if (tornDown) throw new Error('BRIDGE_TORN_DOWN');
     if (!origFetch) throw new Error('FETCH_UNAVAILABLE');
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     let timer = null;
@@ -650,6 +653,7 @@
     const fetchInit = controller ? { ...init, signal: controller.signal } : { ...init };
 
     const fetchPromise = origFetch(url, fetchInit);
+    if (controller) activeRequests.add(controller);
     const timeoutPromise = new Promise((_, reject) => {
       timer = setTimeout(() => {
         timedOut = true;
@@ -681,6 +685,7 @@
       }
       throw err;
     } finally {
+      activeRequests.delete(controller);
       if (timer !== null) clearTimeout(timer);
     }
   }
@@ -834,6 +839,7 @@
       body: JSON.stringify({ accountId: key }),
     });
     const text = await res.text();
+    if (tornDown) throw new Error('BRIDGE_TORN_DOWN');
     const json = parseJsonSafe(text);
     if (!res.ok) {
       accountTokenCache.delete(key);
@@ -2039,6 +2045,9 @@
   function teardownBridge() {
     if (tornDown) return;
     tornDown = true;
+    for (const controller of activeRequests) controller.abort();
+    activeRequests.clear();
+    accountTokenInflight.clear();
 
     // Clear all RAM-only tokens and state immediately
     primaryBearerToken = null;

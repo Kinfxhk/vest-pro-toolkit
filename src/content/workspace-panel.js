@@ -1,3 +1,4 @@
+import { pageStorage } from '../shared/page-storage.js';
 // Named Workspaces UI: HUD Workspaces tab + compact 1-click capsule switcher popover.
 // Pure DOM construction via h()/textContent only (zero top-level DOM/chrome access).
 import { DEFAULT_THEME, DEFAULT_VIEWPORT_MODE, DEFAULT_COPY_MONITOR_MODE } from '../shared/constants.js';
@@ -20,7 +21,7 @@ import { h, showToast } from './dom-utils.js';
 
 export const ACTIVE_WORKSPACE_SESSION_KEY = 'vpt_active_workspace_id';
 
-export function readActiveWorkspaceId(sessionStore = globalThis.sessionStorage) {
+export function readActiveWorkspaceId(sessionStore = pageStorage('sessionStorage')) {
   try {
     const val = sessionStore?.getItem?.(ACTIVE_WORKSPACE_SESSION_KEY);
     return typeof val === 'string' && val.trim() ? val.trim() : null;
@@ -29,7 +30,7 @@ export function readActiveWorkspaceId(sessionStore = globalThis.sessionStorage) 
   }
 }
 
-export function writeActiveWorkspaceId(id, sessionStore = globalThis.sessionStorage) {
+export function writeActiveWorkspaceId(id, sessionStore = pageStorage('sessionStorage')) {
   try {
     if (!sessionStore) return;
     if (typeof id === 'string' && id.trim()) {

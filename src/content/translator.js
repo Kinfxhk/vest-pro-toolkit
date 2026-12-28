@@ -28,6 +28,9 @@ export function isOwnExtensionNode(node) {
     if (typeof cur.hasAttribute === 'function' && cur.hasAttribute('data-vpt-ui')) return true;
     if (cur.dataset?.vptUi !== undefined) return true;
     if (typeof cur.id === 'string' && cur.id.startsWith('vpt-')) return true;
+    // Root flags (e.g. vpt-has-rf and compact mode) describe the page,
+    // not extension-owned subtrees.
+    if (cur.tagName === 'HTML' || cur.tagName === 'BODY') return false;
     if (cur.classList) {
       for (const cls of cur.classList) {
         if (typeof cls === 'string' && cls.startsWith('vpt-')) return true;

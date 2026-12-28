@@ -311,15 +311,17 @@ export class TradeCopierEngine {
     };
 
     const results = [];
+    const snapshot = JSON.stringify(this.config);
     for (const follower of this.config.followers) {
-      results.push(await this.#copyTo(follower, normalizedEvent));
+      results.push(await this.#copyTo(follower, normalizedEvent, snapshot));
     }
     return results;
   }
 
-  async #copyTo(follower, event) {
+  async #copyTo(follower, event, snapshot) {
     const base = { followerId: follower.accountId, masterEventId: event.id };
     if (this.killed) return this.#record({ ...base, status: 'kill_switch' });
+    if (JSON.stringify(this.config) !== snapshot) return this.#record({ ...base, status: 'settings_changed' });
     if (follower.enabled === false) return { ...base, status: 'follower_disabled' };
     if (follower.paused === true) return { ...base, status: 'follower_paused' };
 
@@ -416,6 +418,11 @@ export class TradeCopierEngine {
       ...(followerPositionId ? { positionId: followerPositionId } : {}),
     };
 
+    // The resolver can yield while the user changes mode, pauses a follower or disarms the Master.
+    if (this.killed || JSON.stringify(this.config) !== snapshot) {
+      this.seen.delete(key);
+      return this.#record({ ...base, status: this.killed ? 'kill_switch' : 'settings_changed' });
+    }
     if (this.dryRun) return this.#record({ ...base, status: 'copied_dry_run', dryRun: true, key, order });
 
     if (!this.adapter || typeof this.adapter.placeOrder !== 'function') {
@@ -424,7 +431,8 @@ export class TradeCopierEngine {
     }
     try {
       const res = await this.adapter.placeOrder(order);
-      if (res && res.ok === false) {
+      if (!res || res.ok !== true) {
+        if (!res) return this.#record({ ...base, status: 'failed', error: 'empty_response', key });
         if (isDefinitivePreExecutionRejection(res, null)) {
           this.seen.delete(key);
         }

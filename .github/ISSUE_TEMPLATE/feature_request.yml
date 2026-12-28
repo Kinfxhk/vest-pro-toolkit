@@ -1,12 +1,12 @@
-name: Feature Request
-description: Suggest an improvement, new translation term, theme, or trading workflow enhancement.
+name: Fork feature proposal
+description: For maintained forks only. Upstream development has ended.
 title: "[Feature]: "
 labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
       value: |
-        Share an idea for **Vest Pro Toolkit** (zero-telemetry, open-source community extension for Vest Markets).
+        The upstream roadmap is archived. Use this form only in a fork that accepts proposals. Exclude all real account data and credentials.
   - type: dropdown
     id: area
     attributes:
@@ -16,7 +16,7 @@ body:
         - Red Folder Economic Calendar
         - UI Translation / Glossary (zh-HK / zh-TW / zh-CN / en / ja / ko)
         - Themes & Draggable HUD UX
-        - Desktop / Tablet / Mobile Viewport Switcher
+        - Tablet and mobile browser windows
         - Auto-BE / Trade Copier
         - Other
     validations:

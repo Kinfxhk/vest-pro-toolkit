@@ -1,3 +1,4 @@
+import { pageStorage } from './page-storage.js';
 // Pure Magnetic Dock Zones + Linked Capsules geometry & persistence module.
 // Zero top-level DOM / chrome.* access (100% unit-testable in Node).
 
@@ -283,7 +284,7 @@ export function computeLinkedPairPositions({
 }
 
 /** Read persisted magnetic dock metadata (`{ zone, linked, order }`) safely from localStorage. */
-export function readMagneticDockState(storage = globalThis.localStorage) {
+export function readMagneticDockState(storage = pageStorage('localStorage')) {
   const fallback = { zone: null, linked: false, order: 'hud-left' };
   try {
     if (!storage || typeof storage.getItem !== 'function') return fallback;
@@ -302,7 +303,7 @@ export function readMagneticDockState(storage = globalThis.localStorage) {
 }
 
 /** Persist magnetic dock metadata (`{ zone, linked, order }`) safely into localStorage. */
-export function writeMagneticDockState(patch, storage = globalThis.localStorage) {
+export function writeMagneticDockState(patch, storage = pageStorage('localStorage')) {
   const prev = readMagneticDockState(storage);
   const next = {
     zone: patch && 'zone' in patch ? (VALID_DOCK_ZONES.includes(patch.zone) ? patch.zone : null) : prev.zone,

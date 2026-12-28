@@ -1,12 +1,12 @@
-name: Bug Report
-description: Report a bug or unexpected behaviour in Vest Pro Toolkit (zero PII).
+name: Fork bug report
+description: For maintained forks only. Upstream maintenance has ended.
 title: "[Bug]: "
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thank you for helping improve **Vest Pro Toolkit**!
+        Upstream maintenance ended with v1.3.4. Use this form only in a fork that accepts reports.
         **Privacy reminder:** Please NEVER paste session tokens, API keys, wallet addresses, emails, or account balances.
   - type: textarea
     id: description
@@ -22,7 +22,7 @@ body:
       label: Steps to reproduce
       description: How can we reproduce this behaviour?
       value: |
-        1. Open Vest Markets (`next.vestmarkets.com`)
+        1. Start from a local fixture with synthetic data.
         2.
         3.
     validations:
@@ -30,8 +30,8 @@ body:
   - type: textarea
     id: diagnostics
     attributes:
-      label: Anonymous Diagnostics
-      description: Paste the output from "Copy Anonymous Diagnostics" inside the HUD Settings tab or Popup (contains only version, browser family, locale, theme, viewport mode & feature flags).
+      label: Reviewed diagnostics (optional)
+      description: Review any copied text and recent errors. Remove personal data, MCP settings, API keys, tokens, account details, order IDs and private URLs.
       render: markdown
     validations:
       required: false

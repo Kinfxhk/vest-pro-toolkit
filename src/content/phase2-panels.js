@@ -14,7 +14,6 @@ import {
   COPY_MONITOR_POLL_PRESETS,
   sanitizeCopyMonitorPollSec,
 } from '../shared/settings.js';
-import { shouldShowUpdateBanner, sanitizeReleaseUrl } from '../shared/update-checker.js';
 import {
   CHART_MARKER_STYLES,
   CHART_COLOR_PRESETS,
@@ -217,7 +216,7 @@ export function buildAutoBeTab({ getSettings, saveSettings, getSymbol, getSymbol
       executionMode: anyLive ? 'live' : 'dry_run',
       autoBe: { ...cfg(), liveExecution: on },
       ...(on ? buildFeatureTogglePatch(cur, 'autoBeEnabled', true) : {}),
-    }).then(() => setTimeout(refreshBadge, 150));
+    }).then(() => setTimeout(refreshBadge, 150), () => { el.checked = isAutoBeLive(getSettings()); });
   });
 
   const runTick = async () => {
@@ -440,7 +439,7 @@ export function buildCopierTab({ getSettings, saveSettings, getSymbol, getSymbol
     }).then(() => {
       badgeHolder.textContent = '';
       badgeHolder.append(dryBadge(loc, on));
-    });
+    }, () => { el.checked = isCopierLive(getSettings()); });
   });
 
   const describe = (r) => {
@@ -530,66 +529,6 @@ export function buildCopierTab({ getSettings, saveSettings, getSymbol, getSymbol
   paintKill();
   renderFollowers();
   return { el, destroy() {} };
-}
-
-/**
- * Compact, non-intrusive new-version notification banner (safe DOM via h()/textContent only).
- * Strictly read-only / notify-only: never auto-downloads or auto-opens tabs.
- * @param {{ getSettings:()=>object, getUpdateState:()=>object|null, saveSettings:(patch:object)=>Promise<void> }} deps
- */
-export function buildUpdateBanner({ getSettings, getUpdateState, saveSettings }) {
-  const el = h('div', { class: 'vpt-update-banner', role: 'status', style: { display: 'none' } });
-
-  function sync() {
-    const settings = getSettings();
-    const updateState = getUpdateState();
-    el.textContent = '';
-    if (!shouldShowUpdateBanner(settings, updateState)) {
-      el.style.display = 'none';
-      return;
-    }
-
-    const loc = settings.locale;
-    const tr = (k, v) => t(loc, k, v);
-    const latestTag = updateState.latestTag;
-    const releaseUrl = sanitizeReleaseUrl(updateState.releaseUrl);
-
-    const textEl = h('div', { class: 'vpt-update-text' }, tr('update.available', { version: latestTag }));
-    const openLink = h(
-      'a',
-      {
-        class: 'vpt-btn vpt-btn-primary vpt-btn-xs vpt-update-link',
-        href: releaseUrl,
-        target: '_blank',
-        rel: 'noopener noreferrer',
-      },
-      tr('update.openReleases'),
-    );
-    const skipBtn = h(
-      'button',
-      {
-        type: 'button',
-        class: 'vpt-btn vpt-btn-ghost vpt-btn-xs',
-        onClick: () => saveSettings({ dismissedUpdateVersion: latestTag }),
-      },
-      tr('update.skip'),
-    );
-    const disableBtn = h(
-      'button',
-      {
-        type: 'button',
-        class: 'vpt-btn vpt-btn-ghost vpt-btn-xs',
-        onClick: () => saveSettings({ features: { ...(settings.features || {}), updateNotifier: false } }),
-      },
-      tr('update.disable'),
-    );
-
-    el.append(textEl, h('div', { class: 'vpt-update-actions' }, openLink, skipBtn, disableBtn));
-    el.style.display = 'flex';
-  }
-
-  sync();
-  return { el, sync, destroy() {} };
 }
 
 /**
@@ -959,9 +898,7 @@ export function buildPartnerCodesSection({ getSettings }) {
           title: defaultLabel,
           onClick: async () => {
             try {
-              if (globalThis.navigator?.clipboard?.writeText) {
-                await globalThis.navigator.clipboard.writeText(partner.code);
-              }
+              await globalThis.navigator.clipboard.writeText(partner.code);
               copyBtn.textContent = tr('partners.copied');
               copyBtn.classList.add('vpt-partner-copied');
               showToast({
@@ -1121,9 +1058,7 @@ export function buildKeepAwakeSection({ getSettings, saveSettings }) {
       title: CHROME_PERFORMANCE_SETTINGS_URL,
       onClick: async () => {
         try {
-          if (globalThis.navigator?.clipboard?.writeText) {
-            await globalThis.navigator.clipboard.writeText(CHROME_PERFORMANCE_SETTINGS_URL);
-          }
+          await globalThis.navigator.clipboard.writeText(CHROME_PERFORMANCE_SETTINGS_URL);
           showToast({ message: tr('keepAwake.copiedChromeUrl'), tone: 'success', timeoutMs: 3200 });
         } catch {
           showToast({ message: tr('report.copyFailed'), timeoutMs: 2500 });
@@ -1169,26 +1104,25 @@ export function buildMcpSection({ getSettings, saveSettings, getMcpStatus = () =
   const statusBadge = h('span', { class: 'vpt-mode-badge vpt-mcp-badge-off' }, tr('mcp.status.disconnected'));
 
   const patchMcp = (partial) => {
-    const curSettings = getSettings();
-    const nextMcp = sanitizeMcpSettings({ ...cfg(), ...partial });
-    const nextFeatures = {
-      ...(curSettings?.features || {}),
-      mcpBridge: nextMcp.enabled,
-    };
     return saveSettings({
-      mcp: nextMcp,
-      features: nextFeatures,
+      mcp: 'enabled' in partial ? { ...partial, allowTrade: false } : partial,
+      ...('enabled' in partial ? { features: { mcpBridge: partial.enabled } } : {}),
     });
   };
 
   const { row: enableRow, input: enableBox } = buildToggleRow(tr('mcp.enable'), false, (checked) => {
     const cur = cfg();
-    const token = checked && !cur.token ? generateMcpToken() : cur.token;
-    void patchMcp({ enabled: checked, token });
+    try {
+      const token = checked && !cur.token ? generateMcpToken() : cur.token;
+      void patchMcp({ enabled: checked, token }).catch(sync);
+    } catch {
+      sync();
+      showToast({ message: tr('report.copyFailed'), tone: 'error' });
+    }
   });
 
   const { row: allowTradeRow, input: allowTradeBox } = buildToggleRow(tr('mcp.allowTrade'), false, (checked) => {
-    void patchMcp({ allowTrade: checked });
+    if (cfg().enabled) void patchMcp({ allowTrade: checked }).catch(sync);
   });
 
   const maxNotionalInput = numInput(cfg().maxOrderNotionalUsd, (raw) => {
@@ -1215,9 +1149,7 @@ export function buildMcpSection({ getSettings, saveSettings, getMcpStatus = () =
             port: cur.port || DEFAULT_MCP_PORT,
             token,
           });
-          if (globalThis.navigator?.clipboard?.writeText) {
-            await globalThis.navigator.clipboard.writeText(jsonText);
-          }
+          await globalThis.navigator.clipboard.writeText(jsonText);
           showToast({ message: tr('mcp.copiedConfig'), tone: 'success', timeoutMs: 3000 });
         } catch {
           showToast({ message: tr('report.copyFailed'), timeoutMs: 2500 });
@@ -1233,8 +1165,12 @@ export function buildMcpSection({ getSettings, saveSettings, getMcpStatus = () =
       type: 'button',
       class: 'vpt-btn vpt-btn-ghost vpt-btn-xs',
       onClick: async () => {
-        const nextToken = generateMcpToken();
-        await patchMcp({ token: nextToken });
+        try {
+          await patchMcp({ token: generateMcpToken(), allowTrade: false });
+        } catch {
+          showToast({ message: tr('report.copyFailed'), tone: 'error' });
+          return;
+        }
         showToast({ message: tr('mcp.tokenRegenerated'), tone: 'info', timeoutMs: 3200 });
       },
     },
@@ -1264,7 +1200,8 @@ export function buildMcpSection({ getSettings, saveSettings, getMcpStatus = () =
   function sync() {
     const c = cfg();
     enableBox.checked = c.enabled === true;
-    allowTradeBox.checked = c.allowTrade === true;
+    allowTradeBox.disabled = !c.enabled;
+    allowTradeBox.checked = c.enabled && c.allowTrade === true;
     if (globalThis.document?.activeElement !== maxNotionalInput) {
       maxNotionalInput.value = String(c.maxOrderNotionalUsd);
     }

@@ -3,11 +3,11 @@
 //
 // SECURITY INVARIANTS:
 // - Connects ONLY when isConsentValid(settings) && settings.mcp?.enabled === true && settings.mcp?.token.
-// - Connects STRICTLY to ws://127.0.0.1:<port>/?token=... (never any remote host or 0.0.0.0).
+// - Connects STRICTLY to ws://127.0.0.1:<port>/ (never any remote host or 0.0.0.0).
 // - Vest Bearer tokens NEVER leave vest-page-bridge.js RAM closure; all Vest calls go through liveAdapter.
 // - Trade tools require settings.mcp.allowTrade === true and enforce maxOrderNotionalUsd, Kill-Switch & Account Lock.
 import { MAX_FOLLOWERS } from '../shared/constants.js';
-import { isConsentValid, sanitizeCopier, sanitizeFollower } from '../shared/settings.js';
+import { isConsentValid, isCopierLive, isAutoBeLive, sanitizeCopier, sanitizeFollower } from '../shared/settings.js';
 import {
   buildMcpWsUrl,
   isStrictLoopbackWsUrl,
@@ -51,16 +51,17 @@ async function fetchSnapshot(liveAdapter, settings) {
     throw new Error(accountsRes?.error || 'NO_VEST_SESSION');
   }
   const positions = await fetchAllAccountsPositions(liveAdapter, accountsRes.data);
+  if (positions.failedAccountIds?.length) throw new Error('incomplete_position_snapshot');
   const livePrices = extractTickerPrices(tickerRes?.ok ? tickerRes.data : null);
   const titlePx = parseVestTitlePrice(globalThis.document?.title || '');
   if (titlePx && titlePx.price > 0 && !livePrices[titlePx.symbol]) {
     livePrices[titlePx.symbol] = titlePx.price;
   }
-  const activeAccountId = readVestActiveAccountFromStorage()?.accountId || '';
+  const activeAccountId = readVestActiveAccountFromStorage(undefined, undefined, { sessionOnly: true })?.accountId || '';
   const accounts = normalizeVestAccountsAndPositions(
     accountsRes.data,
     positions,
-    settings?.copier || {},
+    { ...settings?.copier, strictMasterLock: true },
     {
       livePricesBySymbol: livePrices,
       activeAccountId,
@@ -91,7 +92,34 @@ export async function handleMcpToolCall(name, args = {}, deps = {}) {
   if (!mcpCfg.enabled || settings?.features?.mcpBridge !== true) {
     return { ok: false, error: 'mcp_bridge_disabled' };
   }
-  const safeArgs = args && typeof args === 'object' ? args : {};
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return { ok: false, error: 'invalid_arguments' };
+  const safeArgs = args;
+  for (const key of ['accountId', 'positionId', 'symbol', 'masterAccountId']) {
+    if (key in args && (typeof args[key] !== 'string' || !args[key].trim())) return { ok: false, error: 'invalid_arguments' };
+  }
+
+  // Re-read the gates after every asynchronous lookup and before each leg.
+  function writeError(accountId, requireTarget = false) {
+    const current = getSettings();
+    if (!isConsentValid(current)) return 'consent_required';
+    const cfg = sanitizeMcpSettings(current.mcp);
+    if (!cfg.enabled || !current.features?.mcpBridge || cfg.token !== mcpCfg.token) return 'mcp_bridge_disabled';
+    if (!cfg.allowTrade) return 'trade_disabled';
+    if (!isCopierLive(current) && !isAutoBeLive(current)) return 'dry_run';
+    if (current.copier?.killSwitch) return 'kill_switch_active';
+    const lock = getAccountLock?.()?.getState?.();
+    if (lock?.locked && (lock.mismatch || (requireTarget && !accountId) || (accountId && String(lock.lockedAccountId) !== accountId))) {
+      return 'account_lock_mismatch';
+    }
+    return null;
+  }
+
+  if (['vest_set_copier_followers', 'vest_open_order', 'vest_close_position', 'vest_flatten_all'].includes(name)) {
+    const error = writeError(safeArgs.accountId?.trim());
+    if (error) return { ok: false, error };
+    if (args.orderType !== undefined && !['market', 'limit'].includes(args.orderType)) return { ok: false, error: 'invalid_order_type' };
+    if (args.orderType === 'limit' && !(Number.isFinite(args.price) && args.price > 0)) return { ok: false, error: 'invalid_limit_price' };
+  }
 
   if (name === 'vest_get_copier_config') {
     const copier = sanitizeCopier(settings?.copier);
@@ -149,7 +177,11 @@ export async function handleMcpToolCall(name, args = {}, deps = {}) {
       followers: nextFollowers,
     });
     await saveSettings({
-      copier: explicitMaster ? { ...nextCopier, _explicitMasterChange: true } : nextCopier,
+      copier: {
+        ...(explicitMaster ? { masterAccountId: nextMaster, _explicitMasterChange: true } : {}),
+        ...(typeof safeArgs.killSwitch === 'boolean' ? { killSwitch: nextKillSwitch } : {}),
+        ...(Array.isArray(safeArgs.followers) ? { followers: nextCopier.followers } : {}),
+      },
     });
     return { ok: true, data: { copier: nextCopier } };
   }
@@ -224,56 +256,35 @@ export async function handleMcpToolCall(name, args = {}, deps = {}) {
   if (name === 'vest_open_order') {
     const symbol = typeof safeArgs.symbol === 'string' ? normalizeWatchlistSymbol(safeArgs.symbol) : '';
     const side = normalizeSide(safeArgs.side);
-    const qty = toNum(safeArgs.qty ?? safeArgs.quantity);
-    const orderType = String(safeArgs.orderType || 'market').toLowerCase() === 'limit' ? 'limit' : 'market';
-    const price = toNum(safeArgs.price);
+    const qty = safeArgs.qty;
+    const orderType = safeArgs.orderType ?? 'market';
+    const price = orderType === 'limit' ? safeArgs.price : undefined;
     const leverage = toNum(safeArgs.leverage);
-    const accountId =
-      typeof safeArgs.accountId === 'string' && safeArgs.accountId.trim() ? safeArgs.accountId.trim() : undefined;
-
-    // Check Account Lock mismatch before placing any order
-    const lockState = getAccountLock?.()?.getState?.() || null;
-    const accountLockMismatch = Boolean(
-      lockState?.locked === true &&
-        (lockState.mismatch === true ||
-          (accountId && lockState.lockedAccountId && accountId !== String(lockState.lockedAccountId))),
-    );
-
-    // Resolve notionalUsd strictly (explicit notionalUsd or qty * reference price)
-    let notionalUsd = toNum(safeArgs.notionalUsd);
-    if (!(Number.isFinite(notionalUsd) && notionalUsd > 0) && Number.isFinite(qty) && qty > 0) {
-      let refPrice = Number.isFinite(price) && price > 0 ? price : NaN;
-      if (!(refPrice > 0) && symbol && liveAdapter?.fetchTicker24hr) {
-        try {
-          const tRes = await liveAdapter.fetchTicker24hr();
-          const pxMap = extractTickerPrices(tRes?.ok ? tRes.data : null);
-          if (pxMap[symbol] > 0) refPrice = pxMap[symbol];
-        } catch {
-          /* ignore */
-        }
-      }
-      if (!(refPrice > 0) && symbol) {
-        const titlePx = parseVestTitlePrice(globalThis.document?.title || '');
-        if (titlePx && titlePx.symbol === symbol && titlePx.price > 0) refPrice = titlePx.price;
-      }
-      if (Number.isFinite(refPrice) && refPrice > 0) {
-        notionalUsd = qty * refPrice;
-      }
-    }
-
-    const gate = validateMcpOrderRisk({
-      notionalUsd,
-      allowTrade: mcpCfg.allowTrade === true,
-      maxOrderNotionalUsd: mcpCfg.maxOrderNotionalUsd,
-      killSwitch: settings?.copier?.killSwitch === true,
-      accountLockMismatch,
-    });
-    if (!gate.allowed) {
-      return { ok: false, error: gate.reason };
-    }
+    const accountId = safeArgs.accountId?.trim() || getAccountLock?.()?.getState?.()?.lockedAccountId;
     if (!symbol) return { ok: false, error: 'invalid_symbol' };
     if (!side) return { ok: false, error: 'invalid_side' };
-    if (!(qty > 0)) return { ok: false, error: 'invalid_qty' };
+    if (!Number.isFinite(qty) || qty <= 0) return { ok: false, error: 'invalid_qty' };
+
+    // Caller-supplied notional or reference prices must never lower the cap check.
+    let refPrice = price;
+    if (orderType === 'market') {
+      try {
+        const ticker = await liveAdapter?.fetchTicker24hr?.();
+        refPrice = extractTickerPrices(ticker?.ok ? ticker.data : null)[symbol];
+      } catch {
+        return { ok: false, error: 'price_unavailable' };
+      }
+    }
+    if (!(refPrice > 0)) return { ok: false, error: 'price_unavailable' };
+    const error = writeError(accountId, true);
+    if (error) return { ok: false, error };
+    const notionalUsd = Math.max(qty * refPrice, safeArgs.notionalUsd ?? 0);
+    const gate = validateMcpOrderRisk({
+      notionalUsd,
+      allowTrade: true,
+      maxOrderNotionalUsd: sanitizeMcpSettings(getSettings().mcp).maxOrderNotionalUsd,
+    });
+    if (!gate.allowed) return { ok: false, error: gate.reason };
     if (!liveAdapter?.placeOrder) return { ok: false, error: 'live_adapter_unavailable' };
 
     try {
@@ -297,47 +308,30 @@ export async function handleMcpToolCall(name, args = {}, deps = {}) {
   }
 
   if (name === 'vest_close_position') {
-    if (mcpCfg.allowTrade !== true) {
-      return { ok: false, error: 'trade_disabled' };
-    }
     if (!liveAdapter?.placeOrder) {
       return { ok: false, error: 'live_adapter_unavailable' };
     }
     const symbol = typeof safeArgs.symbol === 'string' ? normalizeWatchlistSymbol(safeArgs.symbol) : '';
-    const accountId =
-      typeof safeArgs.accountId === 'string' && safeArgs.accountId.trim() ? safeArgs.accountId.trim() : undefined;
-    let positionId =
-      typeof safeArgs.positionId === 'string' && safeArgs.positionId.trim() ? safeArgs.positionId.trim() : '';
-    let resolvedSymbol = symbol;
-
-    if (!positionId) {
-      try {
-        const { accounts } = await fetchSnapshot(liveAdapter, settings);
-        for (const acc of accounts) {
-          if (accountId && acc.accountId !== accountId) continue;
-          const match = (acc.openPositions || []).find((p) => !symbol || p.symbol === symbol);
-          if (match && match.positionId) {
-            positionId = match.positionId;
-            if (!resolvedSymbol) resolvedSymbol = match.symbol;
-            break;
-          }
-        }
-      } catch (err) {
-        return { ok: false, error: String(err?.message || err) };
-      }
-    }
-
-    if (!positionId || !resolvedSymbol) {
-      return { ok: false, error: 'position_not_found' };
-    }
-
+    if (!symbol && !safeArgs.positionId) return { ok: false, error: 'position_required' };
     try {
+      const { accounts } = await fetchSnapshot(liveAdapter, settings);
+      const matches = accounts.flatMap((acc) => {
+        if (safeArgs.accountId && acc.accountId !== safeArgs.accountId.trim()) return [];
+        return acc.openPositions.filter((pos) => pos.positionId && pos.symbol &&
+          (!symbol || normalizeWatchlistSymbol(pos.symbol) === symbol) &&
+          (!safeArgs.positionId || String(pos.positionId) === safeArgs.positionId.trim()))
+          .map((pos) => ({ accountId: acc.accountId, positionId: pos.positionId, resolvedSymbol: pos.symbol }));
+      });
+      if (matches.length !== 1) return { ok: false, error: matches.length ? 'ambiguous_position' : 'position_not_found' };
+      const { accountId, positionId, resolvedSymbol } = matches[0];
+      const error = writeError(accountId);
+      if (error) return { ok: false, error };
       const res = await liveAdapter.placeOrder({
         accountId,
         symbol: resolvedSymbol,
         positionId,
-        orderType: String(safeArgs.orderType || 'market').toLowerCase() === 'limit' ? 'limit' : 'market',
-        price: toNum(safeArgs.price) > 0 ? toNum(safeArgs.price) : undefined,
+        orderType: safeArgs.orderType ?? 'market',
+        price: safeArgs.orderType === 'limit' ? safeArgs.price : undefined,
         action: 'close',
       });
       getCopyMonitor?.()?.refreshNow?.();
@@ -349,9 +343,6 @@ export async function handleMcpToolCall(name, args = {}, deps = {}) {
   }
 
   if (name === 'vest_flatten_all') {
-    if (mcpCfg.allowTrade !== true) {
-      return { ok: false, error: 'trade_disabled' };
-    }
     if (!liveAdapter?.placeOrder) {
       return { ok: false, error: 'live_adapter_unavailable' };
     }
@@ -371,8 +362,14 @@ export async function handleMcpToolCall(name, args = {}, deps = {}) {
           targets.push({ accountId: acc.accountId, symbol: p.symbol, positionId: p.positionId });
         }
       }
+      for (const item of targets) {
+        const error = writeError(item.accountId);
+        if (error) return { ok: false, error };
+      }
       const results = [];
       for (const item of targets) {
+        const error = writeError(item.accountId);
+        if (error) return { ok: false, error, data: { results } };
         try {
           const res = await liveAdapter.placeOrder({
             accountId: item.accountId,
@@ -500,7 +497,11 @@ export function createMcpBridge({
     activeUrl = url;
     setStatus('connecting');
     try {
-      const sock = new WsCtor(url);
+      // Keep secrets out of browser connection errors and console URL logs.
+      const endpoint = new URL(url);
+      const token = endpoint.searchParams.get('token');
+      endpoint.search = '';
+      const sock = new WsCtor(endpoint.href, ['vpt', 'vpt-token.' + token]);
       ws = sock;
       sock.onopen = () => {
         if (ws !== sock) return;
@@ -526,13 +527,13 @@ export function createMcpBridge({
         }
         if (msg.type === 'tool_call' && msg.id && typeof msg.name === 'string') {
           const result = await handleMcpToolCall(msg.name, msg.arguments, {
-            getSettings,
+            getSettings: () => ws === sock && shouldRun ? getSettings() : null,
             saveSettings,
             liveAdapter,
             getHasSession,
             getAccountLock,
             getCopyMonitor,
-          });
+          }).catch(() => ({ ok: false, error: 'tool_call_failed' }));
           if (ws === sock) {
             try {
               sock.send?.(
@@ -553,8 +554,9 @@ export function createMcpBridge({
       sock.onerror = () => {
         // Error is followed by onclose; avoid noisy logs when local MCP server is simply not running yet.
       };
-      sock.onclose = () => {
+      sock.onclose = (event) => {
         if (ws !== sock) return;
+        if (event?.code === 1013) backoffMs = MCP_BACKOFF_MAX_MS;
         ws = null;
         activeUrl = null;
         setStatus('disconnected');
@@ -580,7 +582,7 @@ export function createMcpBridge({
         return;
       }
       shouldRun = true;
-      if (activeUrl !== url || (!ws && reconnectTimer === null)) {
+      if ((activeUrl && activeUrl !== url) || (!ws && reconnectTimer === null)) {
         backoffMs = MCP_BACKOFF_INITIAL_MS;
         connectNow();
       }

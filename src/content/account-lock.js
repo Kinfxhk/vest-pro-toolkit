@@ -1,3 +1,4 @@
+import { pageStorage } from '../shared/page-storage.js';
 // Per-Tab Account Lock Guard: prevents wrong-account orders across multi-tab trading.
 // Pure helpers are unit-testable in Node; zero top-level DOM/chrome access, pure createElement/textContent DOM.
 import { DEFAULT_THEME } from '../shared/constants.js';
@@ -99,8 +100,8 @@ function collectMatchingKeys(store, prefix) {
  * Pass `{ sessionOnly: true }` when strict per-tab isolation is required (avoids cross-tab localStorage bleed).
  */
 export function readVestActiveAccountFromStorage(
-  sessionStore = globalThis.sessionStorage,
-  localStore = globalThis.localStorage,
+  sessionStore = pageStorage('sessionStorage'),
+  localStore = pageStorage('localStorage'),
   { sessionOnly = false } = {},
 ) {
   const stores = sessionOnly
@@ -132,8 +133,8 @@ export function readVestActiveAccountFromStorage(
  */
 export function writeVestActiveAccountToStorage(
   accountId,
-  sessionStore = globalThis.sessionStorage,
-  localStore = globalThis.localStorage,
+  sessionStore = pageStorage('sessionStorage'),
+  localStore = pageStorage('localStorage'),
 ) {
   const id = normalizeAccountId(accountId);
   if (!id || !sessionStore || typeof sessionStore.setItem !== 'function') return false;
@@ -177,7 +178,7 @@ export function writeVestActiveAccountToStorage(
 }
 
 /** Read per-tab lock record from `sessionStorage`. */
-export function readTabLock(sessionStore = globalThis.sessionStorage) {
+export function readTabLock(sessionStore = pageStorage('sessionStorage')) {
   try {
     const raw = sessionStore?.getItem?.(TAB_LOCK_STORAGE_KEY);
     if (!raw) return null;
@@ -197,7 +198,7 @@ export function readTabLock(sessionStore = globalThis.sessionStorage) {
 }
 
 /** Write per-tab lock record to `sessionStorage`. */
-export function writeTabLock({ accountId, label = '', color = DEFAULT_WORKSPACE_COLOR, now = new Date() } = {}, sessionStore = globalThis.sessionStorage) {
+export function writeTabLock({ accountId, label = '', color = DEFAULT_WORKSPACE_COLOR, now = new Date() } = {}, sessionStore = pageStorage('sessionStorage')) {
   const id = normalizeAccountId(accountId);
   if (!id) return null;
   const record = {
@@ -215,7 +216,7 @@ export function writeTabLock({ accountId, label = '', color = DEFAULT_WORKSPACE_
 }
 
 /** Clear per-tab lock record from `sessionStorage`. */
-export function clearTabLock(sessionStore = globalThis.sessionStorage) {
+export function clearTabLock(sessionStore = pageStorage('sessionStorage')) {
   try {
     sessionStore?.removeItem?.(TAB_LOCK_STORAGE_KEY);
   } catch {

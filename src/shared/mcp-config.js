@@ -52,9 +52,7 @@ export function generateMcpToken(cryptoObj = globalThis.crypto) {
   if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
     cryptoObj.getRandomValues(bytes);
   } else {
-    for (let i = 0; i < bytes.length; i += 1) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
+    throw new Error('Secure random generation unavailable');
   }
   let hex = '';
   for (let i = 0; i < bytes.length; i += 1) {
