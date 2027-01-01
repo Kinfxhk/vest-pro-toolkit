@@ -65,7 +65,7 @@ export function createController() {
   let settings = null;
   let symbols = [];
   let econ = null;
-  let masterLockState = sanitizeMasterLockState(null);
+  let masterLockState = null; // Unread until the first complete storage snapshot.
   let currentTabId = null;
   let lastRegisteredAccountId = '';
   let workspaces = [];
@@ -132,6 +132,7 @@ export function createController() {
   function disconnectBridge() {
     if (bridgeReady) dispatchBridgeTeardown({ reason: contextInvalidated ? 'context_invalidated' : 'consent_revoked' });
     liveAdapter = null;
+    masterLockState = null;
     currentTabId = null;
     lastRegisteredAccountId = '';
     engines.copier.setConfig({});
@@ -299,22 +300,38 @@ export function createController() {
     };
   }
 
-  function isMasterLockDisarmed() {
-    return Boolean(masterLockState?.masterAccountId) && masterLockState.armed !== true;
+  function masterCopyPermission(eventAccountId) {
+    if (!masterLockState) return { allowed: false, reason: MASTER_DISARM_REASONS.UNCONFIRMED };
+    return evaluateMasterCopyPermission(masterLockState, {
+      configuredMasterId: settings.copier?.masterAccountId,
+      eventAccountId,
+      tabId: currentTabId,
+    });
   }
 
   async function sendMasterLockMsg(payload) {
     if (!ensureContextOrTeardown() || !isConsentValid(settings)) return null;
     if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return null;
+    const accountId = payload.accountId ?? payload.masterAccountId;
+    if (accountId) {
+      // Registration and confirmation need a fresh binding. Leave failures retryable.
+      lastRegisteredAccountId = accountId;
+      currentTabId = null;
+      syncEngineAdapters();
+    }
     try {
       const adapter = liveAdapter;
+      const lockAtSend = masterLockState;
       const res = await chrome.runtime.sendMessage(payload);
       if (contextInvalidated || !isConsentValid(settings) || adapter !== liveAdapter) return null;
-      if (res && typeof res.tabId === 'number') {
+      if (accountId && accountId !== lastRegisteredAccountId) return null;
+      if (!res?.ok || res.ignored) return res;
+      if (accountId && typeof res.tabId === 'number') {
         currentTabId = res.tabId;
       }
-      if (res?.state) {
-        masterLockState = sanitizeMasterLockState(res.state);
+      if (res.state) {
+        // A storage change can deliver a newer lock before this reply arrives.
+        if (masterLockState === lockAtSend) masterLockState = sanitizeMasterLockState(res.state);
         syncEngineAdapters();
         if (settings && f.copyMonitor) f.copyMonitor.update(settings);
       }
@@ -329,14 +346,12 @@ export function createController() {
     if (!isValidCanonicalAccountId(accountId)) return null;
     const clean = String(accountId).trim();
     if (clean === lastRegisteredAccountId && currentTabId !== null) return null;
-    lastRegisteredAccountId = clean;
     return sendMasterLockMsg({ type: MSG.masterLockRegister, accountId: clean });
   }
 
   async function confirmMasterIdentity(masterAccountId, { bindTab = true } = {}) {
     if (!isValidCanonicalAccountId(masterAccountId)) return null;
     const clean = String(masterAccountId).trim();
-    lastRegisteredAccountId = clean;
     return sendMasterLockMsg({ type: MSG.masterLockConfirm, masterAccountId: clean, bindTab });
   }
 
@@ -353,6 +368,8 @@ export function createController() {
     if (!settings) return;
     const copierLive = isFeatureActive(settings, 'tradeCopier') && isCopierLive(settings) && hasVestSession && !!liveAdapter;
     const autoBeLive = isConsentValid(settings) && isAutoBeLive(settings) && hasVestSession && !!liveAdapter;
+    // Include tab ownership in the copier's settings check after async position lookups.
+    const permission = masterCopyPermission(settings.copier?.masterAccountId);
 
     engines.copier.adapter = copierLive ? createVestLiveOrderAdapter(liveAdapter) : simOrderAdapter;
     engines.copier.resolveFollowerPosition = copierLive
@@ -367,8 +384,8 @@ export function createController() {
     engines.copier.setConfig({
       ...settings.copier,
       liveExecution: copierLive,
-      masterLockDisarmed: isMasterLockDisarmed(),
-      masterLockReason: masterLockState?.disarmedReason || null,
+      masterLockDisarmed: !permission.allowed,
+      masterLockReason: permission.reason,
     });
   }
 
@@ -404,13 +421,9 @@ export function createController() {
     const enrichedEvt = livePrice !== undefined ? { ...masterEvt, currentPrice: livePrice } : masterEvt;
 
     // Fail-closed Master-Lock check before copying ANY order to followers
-    const perm = evaluateMasterCopyPermission(masterLockState, {
-      configuredMasterId: settings.copier?.masterAccountId || '',
-      eventAccountId: enrichedEvt.accountId || '',
-      tabId: currentTabId,
-    });
+    const perm = masterCopyPermission(enrichedEvt.accountId);
     if (!perm.allowed) {
-      if (isMasterLockDisarmed()) {
+      if (masterLockState?.masterAccountId && !masterLockState.armed) {
         showToast({
           message: t(settings.locale, 'cm.masterLock.blockedToast', { reason: perm.reason || 'disarmed' }),
           tone: 'warn',
@@ -781,11 +794,11 @@ export function createController() {
     symbols = caches[CACHE_KEYS.exchangeInfo]?.symbols || [];
     econ = caches[CACHE_KEYS.econCalendar] || null;
     masterLockState = sanitizeMasterLockState(caches[CACHE_KEYS.masterLockState]);
+    apply();
     const activeFromStorage = readVestActiveAccountFromStorage(undefined, undefined, { sessionOnly: true })?.accountId;
     if (isValidCanonicalAccountId(activeFromStorage)) {
       void registerTabAccountIfValid(activeFromStorage);
     }
-    apply();
   }
 
   return {
@@ -819,7 +832,7 @@ export function createController() {
           const wasLive = isCopierLive(settings);
           const patch = Object.fromEntries(keys.map((key) => [key, changes[key].newValue]));
           settings = mergeSettings({ ...settings, ...patch });
-          if (changes[CACHE_KEYS.masterLockState]) {
+          if (masterLockState && changes[CACHE_KEYS.masterLockState]) {
             masterLockState = sanitizeMasterLockState(patch[CACHE_KEYS.masterLockState]);
           }
           syncEngineAdapters();

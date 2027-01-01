@@ -9906,6 +9906,27 @@ describe('fail-closed master-lock: SW restart, reload race, tab close, mismatch,
     };
   }
 
+  it('a failed storage read cannot erase a paused Master and the next registration can recover', async () => {
+    const ml = await import('../src/shared/master-lock.js');
+    const area = makeMemoryStorage();
+    const service = ml.createMasterLockService({ area });
+    await service.confirmMaster({ masterAccountId: 'A', tabId: 101 });
+    const paused = await service.disarm();
+    const get = area.get;
+    area.get = async () => { throw new Error('read failed'); };
+    const register = () => service.registerTab({ tabId: 202, accountId: 'B' });
+    await assert.rejects(register(), /read failed/);
+    assert.deepEqual(area.store[ml.MASTER_LOCK_STORAGE_KEY], paused.state);
+    area.get = get;
+    const { state } = await register();
+    assert.equal(state.masterAccountId, 'A');
+    assert.equal(state.armed, false);
+    assert.equal(state.disarmedReason, ml.MASTER_DISARM_REASONS.DISCONNECTED);
+    assert.equal(state.tabRegistry['202'].accountId, 'B');
+    delete area.set;
+    await assert.rejects(service.confirmMaster({ masterAccountId: 'B', tabId: 202 }), /storage/i);
+  });
+
   it('SW restart (sleep/wake): restores persisted Master from chrome.storage.local and NEVER lets follower heartbeats hijack Master', async () => {
     const ml = await import('../src/shared/master-lock.js');
     const bg = await import('../src/background.js');

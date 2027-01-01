@@ -385,18 +385,15 @@ function defaultArea() {
 }
 
 export async function loadMasterLockState(area = defaultArea()) {
-  if (!area || typeof area.get !== 'function') return sanitizeMasterLockState(null);
-  try {
-    const stored = await area.get([MASTER_LOCK_STORAGE_KEY]);
-    return sanitizeMasterLockState(stored?.[MASTER_LOCK_STORAGE_KEY]);
-  } catch {
-    return sanitizeMasterLockState(null);
-  }
+  // Only a successful read can establish that no lock has been configured.
+  if (typeof area?.get !== 'function') throw new Error('Master lock storage unavailable');
+  const stored = await area.get([MASTER_LOCK_STORAGE_KEY]);
+  return sanitizeMasterLockState(stored[MASTER_LOCK_STORAGE_KEY]);
 }
 
 export async function saveMasterLockState(state, area = defaultArea()) {
   const clean = sanitizeMasterLockState(state);
-  if (!area || typeof area.set !== 'function') return clean;
+  if (typeof area?.set !== 'function') throw new Error('Master lock storage unavailable');
   await area.set({ [MASTER_LOCK_STORAGE_KEY]: clean });
   return clean;
 }
