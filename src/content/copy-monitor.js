@@ -3035,7 +3035,14 @@ export function createCopyMonitor({
               type: 'button',
               class: 'vpt-btn vpt-btn-xs vpt-btn-primary vpt-cm-masterlock-btn',
               onClick: async () => {
-                await onConfirmMaster(lockState.masterAccountId);
+                const result = await onConfirmMaster(lockState.masterAccountId);
+                if (!root) return;
+                if (!result?.ok) {
+                  showToast({ message: tr('popup.storageError'), tone: 'error' });
+                  return;
+                }
+                const current = getMasterLockState();
+                if (!current?.armed || current.masterAccountId !== lockState.masterAccountId) return;
                 showToast({
                   message: tr('cm.masterLock.confirmedToast', { account: masterLabel }),
                   tone: 'success',

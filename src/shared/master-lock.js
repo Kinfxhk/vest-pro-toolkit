@@ -49,6 +49,7 @@ export const DEFAULT_MASTER_LOCK_STATE = Object.freeze({
   confirmedAt: null,
   disarmedAt: null,
   updatedAt: null,
+  revision: 0,
   tabRegistry: Object.freeze({}),
 });
 
@@ -115,6 +116,7 @@ export function sanitizeMasterLockState(raw) {
     confirmedAt: typeof r.confirmedAt === 'string' ? r.confirmedAt : null,
     disarmedAt: typeof r.disarmedAt === 'string' ? r.disarmedAt : null,
     updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : null,
+    revision: Number.isSafeInteger(r.revision) && r.revision > 0 ? r.revision : 0,
     tabRegistry: sanitizeTabRegistry(r.tabRegistry),
   };
 }
@@ -385,18 +387,19 @@ function defaultArea() {
 }
 
 export async function loadMasterLockState(area = defaultArea()) {
-  if (!area || typeof area.get !== 'function') return sanitizeMasterLockState(null);
-  try {
-    const stored = await area.get([MASTER_LOCK_STORAGE_KEY]);
-    return sanitizeMasterLockState(stored?.[MASTER_LOCK_STORAGE_KEY]);
-  } catch {
-    return sanitizeMasterLockState(null);
-  }
+  // Only a successful read can establish that no lock has been configured.
+  if (typeof area?.get !== 'function') throw new Error('Master lock storage unavailable');
+  const stored = await area.get([MASTER_LOCK_STORAGE_KEY]);
+  return sanitizeMasterLockState(stored[MASTER_LOCK_STORAGE_KEY]);
 }
 
 export async function saveMasterLockState(state, area = defaultArea()) {
   const clean = sanitizeMasterLockState(state);
-  if (!area || typeof area.set !== 'function') return clean;
+  if (typeof area?.set !== 'function') throw new Error('Master lock storage unavailable');
+  // The service serializes read/modify/write. Persist the order of writes even
+  // when the clock repeats a millisecond or the worker restarts.
+  if (clean.revision === Number.MAX_SAFE_INTEGER) throw new Error('Master lock revision exhausted');
+  clean.revision += 1;
   await area.set({ [MASTER_LOCK_STORAGE_KEY]: clean });
   return clean;
 }

@@ -251,6 +251,118 @@ assert.ok(!document.querySelector('.vpt-rf-bar'));
 assert.equal(document.getElementById('l2').textContent, 'Mark Price', 'translation reverted on withdraw');
 assert.ok(document.querySelector('.vpt-consent-overlay'));
 console.log('✓ withdraw tears everything down and re-prompts');
-console.log('✓ DOM smoke test passed');
 globalThis.__vptController.teardown();
+
+// Returning Live tab. Only the fixture below receives bridge requests.
+const { createController } = await imp('content/main.js');
+const { CACHE_KEYS, MSG, TERMS_VERSION } = await imp('shared/constants.js');
+const armed = { masterAccountId: 'A', masterTabId: 10, armed: true };
+const paused = { ...armed, armed: false, disarmedReason: 'master_disconnected' };
+Object.assign(mem, {
+  termsAccepted: true, termsVersion: TERMS_VERSION, executionMode: 'live',
+  copier: { masterAccountId: 'A', liveExecution: true, followers: [{ accountId: 'B' }] },
+  copyMonitorEnabled: false, hudVisible: false, features: { floatingCapsule: false, keepAwake: false },
+  [CACHE_KEYS.masterLockState]: armed,
+});
+sessionStorage.setItem('vest-active-account:fixture', 'A');
+let finishRegistration, finishLookup;
+const registered = [];
+chrome.runtime.sendMessage = (msg) => {
+  if (msg.type !== MSG.masterLockRegister) return Promise.resolve({});
+  registered.push(msg.accountId);
+  return new Promise((resolve) => { finishRegistration = resolve; });
+};
+const emit = (type, detail) => w.dispatchEvent(new w.CustomEvent(type, { detail: JSON.stringify(detail) }));
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+const order = (id, action = 'open') => emit('vpt:master-order', {
+  action, accountId: 'A', requestBody: { symbol: 'BTC-PERP', side: 'long', quantity: 1 }, responseBody: { id },
+});
+const writes = [];
+w.addEventListener('vpt:api-request', ({ detail }) => {
+  const { reqId, op, payload } = JSON.parse(detail);
+  const reply = (data) => emit('vpt:api-response', { reqId, ok: true, data });
+  if (op === 'session-status') {
+    emit('vpt:session-state', { hasSession: true });
+    order('early');
+    reply({ hasSession: true });
+  } else if (op === 'get-opened-positions') {
+    finishLookup = () => reply([{ positionId: 'pos', symbol: 'BTC-PERP', side: 'long', qty: 1 }]);
+  } else {
+    writes.push(payload.body.clientOrderId);
+    reply({});
+  }
+});
+const controller = createController();
+await controller.start();
+// A redundant reload reads the old armed value while registration is still in flight.
+const pendingRegistration = finishRegistration;
+await controller.reload();
+pendingRegistration({ ok: true, tabId: 10, state: paused });
+await settle();
+order('after-stale-snapshot');
+await settle();
+assert.equal(controller.engines.copier.config.masterLockReason, 'master_disconnected');
+assert.deepEqual(writes, [], 'a snapshot cannot suppress the newer disarm reply');
+await chrome.storage.local.set({ [CACHE_KEYS.masterLockState]: paused });
+finishRegistration({ ok: true, tabId: 10, state: armed });
+await settle();
+order('stale');
+await chrome.storage.local.set({ [CACHE_KEYS.masterLockState]: armed });
+order('allowed');
+order('rebound', 'close');
+await chrome.storage.local.set({ [CACHE_KEYS.masterLockState]: { ...armed, masterTabId: 20 } });
+finishLookup();
+await settle();
+assert.deepEqual(writes, ['allowed-B-open'], 'only the verified Master may issue a follower request');
+
+await chrome.storage.local.set({ [CACHE_KEYS.masterLockState]: armed });
+sessionStorage.setItem('vest-active-account:fixture', 'C');
+await controller.reload();
+finishRegistration({ ok: false, error: 'read failed' });
+await settle();
+order('unverified');
+await controller.reload();
+assert.deepEqual(registered, ['A', 'A', 'C', 'C'], 'a failed account change must be retried');
+assert.deepEqual(writes, ['allowed-B-open'], 'failed registration must not reuse the previous identity');
+const superseded = finishRegistration;
+sessionStorage.setItem('vest-active-account:fixture', 'D');
+await controller.reload();
+superseded({ ok: true, tabId: 10, state: paused });
+await settle();
+assert.equal(controller.engines.copier.config.masterLockReason, 'non_master_tab', 'ignore the previous account reply');
+finishRegistration({ ok: true, tabId: 10, state: paused });
+await settle();
+
+// Even an actual storage notification can precede a newer serialized service write.
+sessionStorage.setItem('vest-active-account:fixture', 'A');
+await controller.reload();
+await chrome.storage.local.set({ [CACHE_KEYS.masterLockState]: { ...armed, revision: 1 } });
+finishRegistration({ ok: true, tabId: 10, state: { ...armed, masterTabId: 20, revision: 2 } });
+await settle();
+order('after-stale-notification');
+await controller.reload();
+order('after-stale-reread');
+await settle();
+assert.equal(controller.engines.copier.config.masterLockReason, 'non_master_tab');
+assert.deepEqual(writes, ['allowed-B-open'], 'an older notification or snapshot must not undo a tab change');
+
+Object.assign(mem, {
+  [CACHE_KEYS.masterLockState]: { ...paused, revision: 3 }, executionMode: 'dry_run',
+  copyMonitorEnabled: true, copyMonitorMode: 'expanded',
+});
+await controller.reload();
+sessionStorage.setItem('vest-active-account:fixture', 'A');
+chrome.runtime.sendMessage = async () => ({ ok: false, error: 'write failed' });
+const reconfirm = document.querySelector('.vpt-cm-masterlock-btn');
+reconfirm.click();
+await settle();
+assert.ok(document.querySelector('.vpt-toast:last-child.vpt-toast-error'), 'failed confirmation must not report success');
+chrome.runtime.sendMessage = async () => ({ ok: true, tabId: 10, state: { ...armed, revision: 4 } });
+reconfirm.click();
+await settle();
+assert.ok(document.querySelector('.vpt-toast:last-child.vpt-toast-success'), 'successful confirmation is acknowledged');
+assert.equal(document.querySelector('.vpt-cm-masterlock-btn'), null);
+controller.teardown();
+console.log('✓ Master verification during startup, delayed registration, tab changes and storage failure');
+console.log('✓ DOM smoke test passed');
 w.close();
