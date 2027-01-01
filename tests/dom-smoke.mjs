@@ -294,6 +294,15 @@ w.addEventListener('vpt:api-request', ({ detail }) => {
 });
 const controller = createController();
 await controller.start();
+// A redundant reload reads the old armed value while registration is still in flight.
+const pendingRegistration = finishRegistration;
+await controller.reload();
+pendingRegistration({ ok: true, tabId: 10, state: paused });
+await settle();
+order('after-stale-snapshot');
+await settle();
+assert.equal(controller.engines.copier.config.masterLockReason, 'master_disconnected');
+assert.deepEqual(writes, [], 'a snapshot cannot suppress the newer disarm reply');
 await chrome.storage.local.set({ [CACHE_KEYS.masterLockState]: paused });
 finishRegistration({ ok: true, tabId: 10, state: armed });
 await settle();
@@ -313,7 +322,7 @@ finishRegistration({ ok: false, error: 'read failed' });
 await settle();
 order('unverified');
 await controller.reload();
-assert.deepEqual(registered, ['A', 'C', 'C'], 'a failed account change must be retried');
+assert.deepEqual(registered, ['A', 'A', 'C', 'C'], 'a failed account change must be retried');
 assert.deepEqual(writes, ['allowed-B-open'], 'failed registration must not reuse the previous identity');
 const superseded = finishRegistration;
 sessionStorage.setItem('vest-active-account:fixture', 'D');
@@ -324,8 +333,21 @@ assert.equal(controller.engines.copier.config.masterLockReason, 'non_master_tab'
 finishRegistration({ ok: true, tabId: 10, state: paused });
 await settle();
 
+// Even an actual storage notification can precede a newer serialized service write.
+sessionStorage.setItem('vest-active-account:fixture', 'A');
+await controller.reload();
+await chrome.storage.local.set({ [CACHE_KEYS.masterLockState]: { ...armed, revision: 1 } });
+finishRegistration({ ok: true, tabId: 10, state: { ...armed, masterTabId: 20, revision: 2 } });
+await settle();
+order('after-stale-notification');
+await controller.reload();
+order('after-stale-reread');
+await settle();
+assert.equal(controller.engines.copier.config.masterLockReason, 'non_master_tab');
+assert.deepEqual(writes, ['allowed-B-open'], 'an older notification or snapshot must not undo a tab change');
+
 Object.assign(mem, {
-  [CACHE_KEYS.masterLockState]: paused, executionMode: 'dry_run',
+  [CACHE_KEYS.masterLockState]: { ...paused, revision: 3 }, executionMode: 'dry_run',
   copyMonitorEnabled: true, copyMonitorMode: 'expanded',
 });
 await controller.reload();
@@ -335,7 +357,7 @@ const reconfirm = document.querySelector('.vpt-cm-masterlock-btn');
 reconfirm.click();
 await settle();
 assert.ok(document.querySelector('.vpt-toast:last-child.vpt-toast-error'), 'failed confirmation must not report success');
-chrome.runtime.sendMessage = async () => ({ ok: true, tabId: 10, state: armed });
+chrome.runtime.sendMessage = async () => ({ ok: true, tabId: 10, state: { ...armed, revision: 4 } });
 reconfirm.click();
 await settle();
 assert.ok(document.querySelector('.vpt-toast:last-child.vpt-toast-success'), 'successful confirmation is acknowledged');

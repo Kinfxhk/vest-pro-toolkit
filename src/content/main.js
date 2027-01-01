@@ -66,6 +66,7 @@ export function createController() {
   let symbols = [];
   let econ = null;
   let masterLockState = null; // Unread until the first complete storage snapshot.
+  let lockUpdates = 0;
   let currentTabId = null;
   let lastRegisteredAccountId = '';
   let workspaces = [];
@@ -309,6 +310,16 @@ export function createController() {
     });
   }
 
+  function applyMasterLock(raw, updatesAtStart, snapshot = false) {
+    const next = sanitizeMasterLockState(raw);
+    // Revisions order writes across reloads, notifications and worker replies.
+    // For legacy locks, only a live update can supersede another in-flight read.
+    if (masterLockState && next.revision < masterLockState.revision) return;
+    if (next.revision === 0 && updatesAtStart !== lockUpdates) return;
+    masterLockState = next;
+    if (!snapshot) ++lockUpdates;
+  }
+
   async function sendMasterLockMsg(payload) {
     if (!ensureContextOrTeardown() || !isConsentValid(settings)) return null;
     if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return null;
@@ -321,7 +332,7 @@ export function createController() {
     }
     try {
       const adapter = liveAdapter;
-      const lockAtSend = masterLockState;
+      const updatesAtSend = lockUpdates;
       const res = await chrome.runtime.sendMessage(payload);
       if (contextInvalidated || !isConsentValid(settings) || adapter !== liveAdapter) return null;
       if (accountId && accountId !== lastRegisteredAccountId) return null;
@@ -330,8 +341,7 @@ export function createController() {
         currentTabId = res.tabId;
       }
       if (res.state) {
-        // A storage change can deliver a newer lock before this reply arrives.
-        if (masterLockState === lockAtSend) masterLockState = sanitizeMasterLockState(res.state);
+        applyMasterLock(res.state, updatesAtSend);
         syncEngineAdapters();
         if (settings && f.copyMonitor) f.copyMonitor.update(settings);
       }
@@ -779,6 +789,7 @@ export function createController() {
   async function reload() {
     if (!ensureContextOrTeardown()) return;
     const generation = ++reloadGeneration;
+    const updatesAtStart = lockUpdates;
     const next = await Promise.all([loadSettings(), loadWorkspaces()]);
     const caches = await chrome.storage.local.get([
       CACHE_KEYS.exchangeInfo,
@@ -793,7 +804,7 @@ export function createController() {
     }
     symbols = caches[CACHE_KEYS.exchangeInfo]?.symbols || [];
     econ = caches[CACHE_KEYS.econCalendar] || null;
-    masterLockState = sanitizeMasterLockState(caches[CACHE_KEYS.masterLockState]);
+    applyMasterLock(caches[CACHE_KEYS.masterLockState], updatesAtStart, true);
     apply();
     const activeFromStorage = readVestActiveAccountFromStorage(undefined, undefined, { sessionOnly: true })?.accountId;
     if (isValidCanonicalAccountId(activeFromStorage)) {
@@ -833,7 +844,7 @@ export function createController() {
           const patch = Object.fromEntries(keys.map((key) => [key, changes[key].newValue]));
           settings = mergeSettings({ ...settings, ...patch });
           if (masterLockState && changes[CACHE_KEYS.masterLockState]) {
-            masterLockState = sanitizeMasterLockState(patch[CACHE_KEYS.masterLockState]);
+            applyMasterLock(patch[CACHE_KEYS.masterLockState], lockUpdates);
           }
           syncEngineAdapters();
           if (wasLive && !isCopierLive(settings)) f.copyMonitor?.update(settings);
